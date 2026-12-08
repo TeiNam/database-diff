@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { all, one, run, type Db } from '../db/connection';
 import { AppError } from '../errors';
 import { isUniqueViolation } from './users';
@@ -37,10 +38,15 @@ export function getDatabase(db: Db, id: number): DatabaseRow {
   return toDatabase(r);
 }
 
+// Database 고유 식별자: 소문자 hex 32자 (마이그레이션 010 의 lower(hex(randomblob(16))) 와 같은 형식)
+export function newDatabaseUid(): string {
+  return randomBytes(16).toString('hex');
+}
+
 export function createDatabase(db: Db, input: { name: string; description?: string }): DatabaseRow {
   try {
-    const { lastInsertRowid } = run(db, 'INSERT INTO databases (name, description, created_at) VALUES (?, ?, ?)',
-      input.name, input.description ?? null, new Date().toISOString());
+    const { lastInsertRowid } = run(db, 'INSERT INTO databases (uid, name, description, created_at) VALUES (?, ?, ?, ?)',
+      newDatabaseUid(), input.name, input.description ?? null, new Date().toISOString());
     return getDatabase(db, lastInsertRowid);
   } catch (e) {
     if (isUniqueViolation(e)) throw DUPLICATE();
@@ -76,7 +82,7 @@ export function deleteSchema(db: Db, id: number, confirmName: string): void {
 export function ensureDatabase(db: Db, name: string): number {
   const found = one<{ id: number }>(db, 'SELECT id FROM databases WHERE name = ?', name);
   if (found) return Number(found.id);
-  return run(db, 'INSERT INTO databases (name, created_at) VALUES (?, ?)', name, new Date().toISOString()).lastInsertRowid;
+  return run(db, 'INSERT INTO databases (uid, name, created_at) VALUES (?, ?, ?)', newDatabaseUid(), name, new Date().toISOString()).lastInsertRowid;
 }
 
 export function ensureSchema(db: Db, databaseId: number, name: string): number {
@@ -121,4 +127,18 @@ export function getTree(db: Db): TreeDatabase[] {
     });
   }
   return [...byId.values()];
+}
+
+// rename·DMS 매핑으로 이어진 서로 다른 Database id 쌍 (a < b, 중복 없음, 정렬)
+export function databaseLinks(db: Db): [number, number][] {
+  const versionDb = '(SELECT s.database_id FROM schema_versions v JOIN schemas s ON s.id = v.schema_id WHERE v.id = ';
+  const schemaDb = '(SELECT database_id FROM schemas WHERE id = ';
+  const rows = all<{ a: number; b: number }>(db, `
+    SELECT DISTINCT min(a, b) AS a, max(a, b) AS b FROM (
+      SELECT ${versionDb}base_version_id) AS a, ${versionDb}target_version_id) AS b FROM rename_mappings
+      UNION ALL SELECT ${versionDb}base_version_id), ${versionDb}target_version_id) FROM rename_mapping_sets
+      UNION ALL SELECT ${schemaDb}from_schema_id), ${schemaDb}to_schema_id) FROM migration_mappings
+      UNION ALL SELECT ${schemaDb}from_schema_id), ${schemaDb}to_schema_id) FROM migration_pairs
+    ) WHERE a <> b ORDER BY a, b`);
+  return rows.map((r) => [r.a, r.b]);
 }

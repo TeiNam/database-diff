@@ -14,6 +14,7 @@ import { catalogRoutes } from './routes/databases';
 import { diffRoutes } from './routes/diff';
 import { migrationRoutes } from './routes/migrations';
 import { objectRoutes } from './routes/objects';
+import { transferRoutes } from './routes/transfer';
 import { uploadRoutes } from './routes/uploads';
 import { userRoutes } from './routes/users';
 import { versionRoutes } from './routes/versions';
@@ -42,6 +43,7 @@ export const ROUTES: [string, RouteModule][] = [
   ['/api/diff', diffRoutes],
   ['/api/objects', objectRoutes],
   ['/api', migrationRoutes],
+  ['/api', transferRoutes],
 ];
 
 // HTTP 모드(cookieSecure=false)에서는 HSTS와 https 승격을 꺼서 평문 배포가 https로 끌려가지 않게 한다
@@ -53,7 +55,7 @@ function helmetOptions(config: Config): FastifyHelmetOptions {
 
 export async function buildApp(deps: { db: Db; config: Config }, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: opts.logger ?? { redact: ['req.headers.cookie', 'req.body.password'] },
+    logger: opts.logger ?? { redact: ['req.headers.cookie', 'req.body.password', 'req.body.passphrase'] },
     bodyLimit: JSON_BODY_LIMIT,
     // 런타임은 홉 수(number)도 받지만 Fastify 타입 정의에는 빠져 있어 좁혀서 넘긴다
     trustProxy: (deps.config.trustProxy ?? false) as string | boolean,

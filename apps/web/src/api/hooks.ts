@@ -2,11 +2,12 @@ import type { RenameMapping } from '@tdm/core';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, ApiError } from './client';
-import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, DiffResponse, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
+import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
 
 export const queryKeys = {
   me: ['me'] as const,
   tree: ['tree'] as const,
+  databaseLinks: ['databaseLinks'] as const,
   schema: (id?: number) => ['schema', id] as const,
   versions: (schemaId?: number) => ['versions', schemaId] as const,
   version: (id?: number) => ['version', id] as const,
@@ -48,6 +49,9 @@ export function useLogout() {
     },
   });
 }
+
+// 매핑으로 이어진 Database id 쌍 (admin·dba 전용)
+export const useDatabaseLinks = () => useQuery({ queryKey: queryKeys.databaseLinks, queryFn: () => api<[number, number][]>('/databases/links') });
 
 export const useTree = () => useQuery({ queryKey: queryKeys.tree, queryFn: () => api<TreeDatabase[]>('/tree') });
 
@@ -121,6 +125,40 @@ export function useUpload() {
       client.invalidateQueries({ queryKey: queryKeys.tree });
       client.invalidateQueries({ queryKey: ['versions'] });
       client.invalidateQueries({ queryKey: ['object-history'] }); // 새 버전으로 객체 리비전이 늘어난다
+    },
+  });
+}
+
+export interface ImportInput {
+  file: File;
+  choices: Record<string, ImportChoice>;
+  passphrase: string; // 파일 암호는 요청 본문으로만 보낸다 (URL·쿼리 키에 넣지 않는다)
+}
+
+const postImport = (path: string, { file, choices, passphrase }: ImportInput) => {
+  const form = new FormData();
+  form.append('choices', JSON.stringify(choices));
+  form.append('passphrase', passphrase);
+  form.append('files', file, file.name);
+  return api<ImportReport>(path, { method: 'POST', form });
+};
+
+// 가져오기 두 훅은 gcTime 0: 대화상자를 닫으면 암호가 든 입력을 MutationCache 에서 바로 지운다 (onSuccess 는 그대로 돈다)
+// 가져오기 미리보기 (dry run, 아무것도 쓰지 않는다)
+export function useImportPreview() {
+  return useMutation<ImportReport, ApiError, ImportInput>({ mutationFn: (input) => postImport('/databases/import/preview', input), gcTime: 0 });
+}
+
+export function useImportDatabases() {
+  const client = useQueryClient();
+  return useMutation<ImportReport, ApiError, ImportInput>({
+    mutationFn: (input) => postImport('/databases/import', input),
+    gcTime: 0,
+    // 덮어쓰기는 Schema·버전 id 를 새로 매기고 매핑도 바뀌므로 열려 있는 모든 화면의 캐시를 버린다.
+    // 지운 행의 id 를 새 행이 다시 받을 수 있어 id 로 캐시한 내용은 무효화가 아니라 지운다 (다시 열 때 옛 내용이 먼저 보이지 않게)
+    onSuccess: () => {
+      for (const queryKey of CATALOG_CACHE_KEYS) client.removeQueries({ queryKey });
+      return client.invalidateQueries();
     },
   });
 }

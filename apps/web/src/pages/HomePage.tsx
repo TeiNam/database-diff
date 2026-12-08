@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import { useDeleteDatabase, useMe, useTree } from '../api/hooks';
+import { ExportDialog } from '../features/transfer/ExportDialog';
+import { ImportDialog } from '../features/transfer/ImportDialog';
 import { confirmByName } from '../lib/confirm-name';
 import { canEdit } from '../lib/roles';
 import s from './Page.module.css';
@@ -19,6 +22,8 @@ export function HomePage() {
 function DatabaseList() {
   const tree = useTree();
   const remove = useDeleteDatabase();
+  const [exportIds, setExportIds] = useState<number[]>();
+  const [isImporting, setIsImporting] = useState(false);
   const list = tree.data ?? [];
   const onDelete = (id: number, name: string) => {
     if (!confirmByName('Database', name)) return;
@@ -28,6 +33,7 @@ function DatabaseList() {
   return (
     <>
       <h2 className={s.title}>Database 목록</h2>
+      <p><button type="button" className={s.btn} onClick={() => setIsImporting(true)}>Database 가져오기</button></p>
       {tree.error && <p role="alert" className={s.error}>{tree.error.message}</p>}
       {list.length > 0 && (
         <table className={s.table} aria-label="Database 목록">
@@ -38,6 +44,7 @@ function DatabaseList() {
                 <td className="mono">{d.name}</td>
                 <td>{d.schemas.length}</td>
                 <td>
+                  <button type="button" className={s.btn} aria-label={`${d.name} 내보내기`} onClick={() => setExportIds([d.id])}>내보내기</button>{' '}
                   <button type="button" className={`${s.btn} ${s.danger}`} aria-label={`${d.name} 삭제`} disabled={remove.isPending}
                     onClick={() => onDelete(d.id, d.name)}>삭제</button>
                 </td>
@@ -46,6 +53,8 @@ function DatabaseList() {
           </tbody>
         </table>
       )}
+      {exportIds && <ExportDialog initialIds={exportIds} onClose={() => setExportIds(undefined)} />}
+      {isImporting && <ImportDialog onClose={() => setIsImporting(false)} />}
       {remove.error && <p role="alert" className={s.error}>{remove.error.message}</p>}
     </>
   );

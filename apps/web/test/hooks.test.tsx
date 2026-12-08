@@ -1,8 +1,8 @@
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DIFF_REFETCH_MS, DIFF_STALE_MS, queryKeys, useDeleteDatabase, useDeleteMigration, useDeleteSchema, useDeleteVersion, useDiff, useIsVersionMissing, useMigrationFlow, useRefreshVersions, useUpload, useUploadMigration } from '../src/api/hooks';
+import { DIFF_REFETCH_MS, DIFF_STALE_MS, type ImportInput, queryKeys, useDeleteDatabase, useDeleteMigration, useDeleteSchema, useDeleteVersion, useDiff, useImportDatabases, useImportPreview, useIsVersionMissing, useMigrationFlow, useRefreshVersions, useUpload, useUploadMigration } from '../src/api/hooks';
 import { version } from './alter-fixtures';
 import { mockApi } from './render';
 
@@ -32,6 +32,41 @@ describe('삭제 훅의 캐시 정리', () => {
     expect(cached(client)).toEqual([undefined, undefined, undefined]);
     // 버전 삭제는 스키마가 그대로 남는다
     expect(client.getQueryData(queryKeys.schema(7))).toEqual(isSchemaRemoved ? undefined : { id: 7 });
+  });
+});
+
+// 덮어쓰기는 지운 행 바로 뒤에 다시 넣으므로 SQLite 가 옛 id 를 새 버전에 줄 수 있다
+describe('가져오기 훅의 캐시 정리', () => {
+  it('적용에 성공하면 id 로 캐시한 version 을 지우고 나머지는 무효화한다', async () => {
+    mockApi({ 'POST /api/databases/import': { databases: [], dropped: [], warnings: [], addedRefs: 0, applied: true } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(queryKeys.version(12), { id: 12 });
+    client.setQueryData(queryKeys.tree, []);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useImportDatabases(), { wrapper });
+    result.current.mutate({ file: new File(['x'], 'shop.tdm'), choices: {}, passphrase: 'abcd1234!' });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(client.getQueryState(queryKeys.version(12))).toBeUndefined();
+    expect(client.getQueryState(queryKeys.tree)?.isInvalidated).toBe(true);
+  });
+
+  // 암호는 화면 상태에만 둔다 — 대화상자를 닫은 뒤 MutationCache 에 입력(암호)이 남으면 안 된다
+  it('언마운트한 뒤에도 적용 onSuccess 가 돌고, 암호를 실은 mutation 은 캐시에서 지워진다', async () => {
+    const empty = { databases: [], dropped: [], warnings: [], addedRefs: 0 };
+    mockApi({ 'POST /api/databases/import/preview': { ...empty, applied: false }, 'POST /api/databases/import': { ...empty, applied: true } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(queryKeys.version(12), { id: 12 });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, unmount } = renderHook(() => ({ preview: useImportPreview(), apply: useImportDatabases() }), { wrapper });
+    const input: ImportInput = { file: new File(['x'], 'shop.tdm'), choices: {}, passphrase: 'abcd1234!' };
+    const passphrases = () => client.getMutationCache().getAll().map((m) => (m.state.variables as ImportInput | undefined)?.passphrase);
+    await act(() => result.current.preview.mutateAsync(input));
+    const applied = result.current.apply.mutateAsync(input);
+    expect(passphrases()).toEqual(['abcd1234!', 'abcd1234!']); // 열려 있는 동안에는 입력이 캐시에 있다
+    unmount(); // 적용 응답이 오기 전에 닫는다
+    await applied;
+    expect(client.getQueryState(queryKeys.version(12))).toBeUndefined();
+    await waitFor(() => expect(passphrases()).toEqual([]));
   });
 });
 

@@ -53,6 +53,11 @@ function migrationFiles(): { version: number; file: string }[] {
     .map((file) => ({ version: Number(MIGRATION_FILE.exec(file)![1]), file }));
 }
 
+// 이 앱이 아는 가장 높은 마이그레이션 번호
+export function latestMigrationVersion(): number {
+  return migrationFiles().at(-1)?.version ?? 0;
+}
+
 // PRAGMA user_version 보다 번호가 크고 target 이하인 migrations/NNN_*.sql 을 순서대로 적용한다
 export function migrate(db: Db, target = Number.POSITIVE_INFINITY): void {
   const current = one<{ user_version: number }>(db, 'PRAGMA user_version')?.user_version ?? 0;

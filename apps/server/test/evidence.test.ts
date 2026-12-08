@@ -38,7 +38,7 @@ function v5Db(uploads: { schema: string; text: string }[]): number[] {
     const r = ingest(db, { databaseName: 'db', schemaName: schema, filename: `${schema}.sql`, text, userId });
     return r.versionId;
   });
-  db.exec('DROP TABLE schema_version_derivations; DROP TABLE schema_version_evidence; PRAGMA user_version = 5');
+  db.exec('DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; DROP TABLE schema_version_derivations; DROP TABLE schema_version_evidence; PRAGMA user_version = 5');
   db.close();
   return ids;
 }
@@ -51,7 +51,7 @@ describe('기동 시 재판정 (006 이전 버전)', () => {
       { schema: 'shop', text: SHOP_0152 }, { schema: 'shop', text: SHOP_NO_VIEW },
     ]);
     const db = openDb(path);
-    expect(one<{ user_version: number }>(db, 'PRAGMA user_version')!.user_version).toBe(9);
+    expect(one<{ user_version: number }>(db, 'PRAGMA user_version')!.user_version).toBe(10);
     expect(evidenceRows(db)).toEqual([
       { version_id: full0130, level: 'complete', judged_by: 'backfill' },
       { version_id: cut0130, level: 'incomplete', judged_by: 'backfill' },

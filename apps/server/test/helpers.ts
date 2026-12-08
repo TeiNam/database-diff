@@ -4,8 +4,9 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app';
 import { hashPassword } from '../src/auth/password';
 import type { Config } from '../src/config';
-import { openDb, type Db } from '../src/db/connection';
+import { all, openDb, type Db } from '../src/db/connection';
 import { createUser, type Role } from '../src/repos/users';
+import { applyAlter } from '../src/services/alter';
 import { ingest } from '../src/services/ingest';
 
 export const PASSWORD = 'password-1234';
@@ -76,9 +77,22 @@ export function dmsFixture(name: 'mapping.json' | 'as-is.sql' | 'to-be.sql'): st
 // 지워 옛 앱이 남긴 상태(증거 행 없음)로 되돌린다
 export function ingestLegacy(db: Db, input: Parameters<typeof ingest>[1]): ReturnType<typeof ingest> {
   db.exec(`CREATE TABLE schema_version_evidence (version_id INTEGER PRIMARY KEY, level TEXT NOT NULL, evidence_json TEXT NOT NULL, judged_by TEXT NOT NULL, judge_rev INTEGER NOT NULL DEFAULT 0, stale_reason TEXT) STRICT`);
+  // 010 이전 스키마에는 databases.uid 도 없다 — ensureDatabase 가 uid 를 쓰므로 그 열도 잠시 만든다
+  const needsUid = !all<{ name: string }>(db, 'PRAGMA table_info(databases)').some((c) => c.name === 'uid');
+  if (needsUid) db.exec("ALTER TABLE databases ADD COLUMN uid TEXT NOT NULL DEFAULT ''");
   try {
     return ingest(db, input);
   } finally {
     db.exec('DROP TABLE schema_version_evidence');
+    if (needsUid) db.exec('ALTER TABLE databases DROP COLUMN uid');
   }
+}
+
+// ALTER 적용으로 파생 버전을 만든다 (미리보기가 돌려준 기준 지문으로 저장)
+export function deriveVersion(db: Db, baseId: number, script: string) {
+  const preview = applyAlter(db, { baseId, script, dryRun: true, userId: 1 });
+  if (preview.status !== 'preview') throw new Error('미리보기가 아닙니다');
+  const saved = applyAlter(db, { baseId, script, expectedBase: preview.base, userId: 1 });
+  if (saved.status !== 'ok') throw new Error('새 버전을 만들지 않았습니다');
+  return saved;
 }

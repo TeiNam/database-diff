@@ -21,7 +21,7 @@ export type IngestResult =
   | { status: 'ok'; versionId: number; versionNo: number; warnings: ParseWarning[] }
   | { status: 'duplicate'; versionId: number; versionNo: number; warnings: ParseWarning[] };
 
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 // model_hash가 저장되므로 로케일과 무관한 코드 유닛 비교를 쓴다
 const byName = <T extends { name: string }>(items: T[]) => [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
@@ -137,7 +137,7 @@ const FIND_OBJECT = 'SELECT id FROM objects WHERE schema_id = ? AND kind = ? AND
 
 // 루틴 객체 id (objectKey → id). 루틴은 이름 대소문자만 바뀌어도 같은 객체다 — SQLite NOCASE 는 ASCII 만 접으므로
 // core 와 같은 키(routineNameKey)로 JS 에서 맞춘다. 객체 이름은 처음 표기를 유지하고 리비전 모델에 새 표기가 남는다
-function routineObjectIds(db: Db, schemaId: number): Map<string, number> {
+export function routineObjectIds(db: Db, schemaId: number): Map<string, number> {
   const rows = all<{ id: number; kind: 'function' | 'procedure'; name: string }>(db,
     "SELECT id, kind, name FROM objects WHERE schema_id = ? AND kind IN ('function', 'procedure') ORDER BY id", schemaId);
   const out = new Map<string, number>();

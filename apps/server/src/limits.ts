@@ -8,3 +8,5 @@ export const MIGRATION_BODY_LIMIT = MAX_UPLOAD_BYTES * 2;
 // ALTER 적용 스크립트 (JSON 문자열). 본문 한도는 이스케이프로 늘어나는 만큼 여유를 둔다
 export const MAX_ALTER_SCRIPT = 1_000_000;
 export const ALTER_BODY_LIMIT = 4 * 1024 * 1024;
+// Database 가져오기(.tdm) 파일: 파일 하나를 임시 파일로 흘려 받는다
+export const MAX_TRANSFER_BYTES = 512 * 1024 * 1024;
