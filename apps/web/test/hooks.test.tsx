@@ -2,7 +2,7 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DIFF_REFETCH_MS, DIFF_STALE_MS, queryKeys, useDeleteDatabase, useDeleteMigration, useDeleteSchema, useDeleteVersion, useDiff, useIsVersionMissing, useMigrationFlow, useRefreshVersions, useUpload, useUploadMigration } from '../src/api/hooks';
+import { DIFF_REFETCH_MS, DIFF_STALE_MS, queryKeys, useDeleteDatabase, useDeleteMigration, useDeleteSchema, useDeleteVersion, useDiff, useImportDatabases, useIsVersionMissing, useMigrationFlow, useRefreshVersions, useUpload, useUploadMigration } from '../src/api/hooks';
 import { version } from './alter-fixtures';
 import { mockApi } from './render';
 
@@ -32,6 +32,22 @@ describe('삭제 훅의 캐시 정리', () => {
     expect(cached(client)).toEqual([undefined, undefined, undefined]);
     // 버전 삭제는 스키마가 그대로 남는다
     expect(client.getQueryData(queryKeys.schema(7))).toEqual(isSchemaRemoved ? undefined : { id: 7 });
+  });
+});
+
+// 덮어쓰기는 지운 행 바로 뒤에 다시 넣으므로 SQLite 가 옛 id 를 새 버전에 줄 수 있다
+describe('가져오기 훅의 캐시 정리', () => {
+  it('적용에 성공하면 id 로 캐시한 version 을 지우고 나머지는 무효화한다', async () => {
+    mockApi({ 'POST /api/databases/import': { databases: [], dropped: [], warnings: [], addedRefs: 0, applied: true } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(queryKeys.version(12), { id: 12 });
+    client.setQueryData(queryKeys.tree, []);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useImportDatabases(), { wrapper });
+    result.current.mutate({ file: new File(['x'], 'shop.tdm'), choices: {} });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(client.getQueryState(queryKeys.version(12))).toBeUndefined();
+    expect(client.getQueryState(queryKeys.tree)?.isInvalidated).toBe(true);
   });
 });
 

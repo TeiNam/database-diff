@@ -9,16 +9,39 @@ import s from './transfer.module.css';
 
 type Choices = Record<string, ImportChoice>;
 
-const addedCount = (d: DatabaseImportReport) => d.schemas.reduce((n, sc) => n + sc.addedVersions.length, 0);
+type SchemaReport = DatabaseImportReport['schemas'][number];
 
-const schemaLine = (sc: DatabaseImportReport['schemas'][number]): string => {
+const addedCount = (d: DatabaseImportReport) => d.schemas.reduce((n, sc) => n + sc.addedVersions.length, 0);
+const versionList = (sc: SchemaReport) => sc.addedVersions.map((v) => `v${v}`).join(', ');
+
+const schemaLine = (sc: SchemaReport): string => {
   switch (sc.status) {
-    case 'appended': return `${sc.schemaName}: ${sc.addedVersions.map((v) => `v${v}`).join(', ')} 추가`;
+    case 'appended': return `${sc.schemaName}: ${versionList(sc)} 추가`;
     case 'up-to-date': return `${sc.schemaName}: 최신`;
     case 'rejected': return `${sc.schemaName}: 거부`; // 사유는 Database 경고에 나온다
     default: return `${sc.schemaName}: 새 Schema`;
   }
 };
+
+// 적용한 결과는 일어난 일을 과거형으로 쓴다. 적용된 보고서에는 거부가 없다
+const schemaResult = (sc: SchemaReport): string => {
+  switch (sc.status) {
+    case 'appended': return `${sc.schemaName}: ${versionList(sc)} 추가했습니다`;
+    case 'up-to-date': return `${sc.schemaName}: 이미 최신이라 그대로 두었습니다`;
+    default: return `${sc.schemaName}: 새 Schema 를 만들고 버전 ${sc.addedVersions.length}개를 넣었습니다`;
+  }
+};
+
+// Database 하나의 결과 줄. 새로 만들기·덮어쓰기는 지운 것과 넣은 것을, 이어 붙이기는 Schema 마다 무엇을 했는지 쓴다
+function resultLine(d: DatabaseImportReport, chosenName: string): string {
+  const added = `Schema ${d.schemas.length}개 · 버전 ${addedCount(d)}개를 넣었습니다`;
+  if (d.targetName === null) return `새 Database \`${chosenName}\` 을(를) 만들었습니다 — ${added}`;
+  if (d.mode === 'overwrite') {
+    const removed = d.removed ? `Schema ${d.removed.schemas}개 · 버전 ${d.removed.versions}개를 지우고 ` : '';
+    return `\`${d.targetName}\` 을(를) 덮어썼습니다 — ${removed}${added}`;
+  }
+  return `${d.targetName}: ${d.schemas.map(schemaResult).join(' / ')}`;
+}
 
 // Database 하나의 요약 줄들. 이어 붙이기는 Schema 마다 한 줄, 나머지는 한 줄
 // 보고서의 mode 로만 그린다 — 선택과 어긋난 옛 보고서에서 지워질 개수를 지어내지 않는다
@@ -147,12 +170,11 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
         </header>
         {result ? (
           <>
-            <p>가져왔습니다</p>
+            <p role="status">가져왔습니다</p>
             <ul className={s.lines}>
-              {result.databases.map((d) => (
-                <li key={d.uid}>{d.targetName ?? nameOf(d)}: {summaryLines(d, nameOf(d)).join(' / ')}</li>
-              ))}
+              {result.databases.map((d) => <li key={d.uid}>{resultLine(d, nameOf(d))}</li>)}
             </ul>
+            {result.addedRefs > 0 && <p>{`매핑 ${result.addedRefs}개를 이었습니다`}</p>}
             {list('경고', result.warnings)}
           </>
         ) : (
@@ -161,6 +183,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
               <input type="file" accept=".tdm" onChange={(e) => onFile(e.target.files?.[0])} />
             </label>
             {dbs.map(renderDatabase)}
+            {/* 버전이 모두 최신이어도 매핑만 새로 이을 수 있다 — 가져오기 버튼이 켜진 까닭을 보인다 */}
+            {report && report.addedRefs > 0 && <p>{`새로 이을 매핑 ${report.addedRefs}개`}</p>}
             {report && list('빠지는 매핑', report.dropped)}
             {report && list('경고', report.warnings)}
             {error && <p role="alert" className={u.warn}>{error.message}</p>}

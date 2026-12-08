@@ -150,8 +150,12 @@ export function useImportDatabases() {
   const client = useQueryClient();
   return useMutation<ImportReport, ApiError, ImportInput>({
     mutationFn: (input) => postImport('/databases/import', input),
-    // 덮어쓰기는 Schema·버전 id 를 새로 매기고 매핑도 바뀌므로 열려 있는 모든 화면의 캐시를 버린다
-    onSuccess: () => client.invalidateQueries(),
+    // 덮어쓰기는 Schema·버전 id 를 새로 매기고 매핑도 바뀌므로 열려 있는 모든 화면의 캐시를 버린다.
+    // 지운 행의 id 를 새 행이 다시 받을 수 있어 id 로 캐시한 내용은 무효화가 아니라 지운다 (다시 열 때 옛 내용이 먼저 보이지 않게)
+    onSuccess: () => {
+      for (const queryKey of CATALOG_CACHE_KEYS) client.removeQueries({ queryKey });
+      return client.invalidateQueries();
+    },
   });
 }
 
