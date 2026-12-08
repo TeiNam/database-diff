@@ -1,4 +1,4 @@
-import { renderDdl, statementText, type Statement } from '../src/ddl';
+import { renderDdl, statementText, type Statement } from '../src';
 import type { RenameMapping } from '../src/diff';
 import { parseSqlDump } from '../src';
 import { parseMdDump } from '../src';

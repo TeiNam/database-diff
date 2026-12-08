@@ -526,4 +526,145 @@ mod tests {
         assert!(charset_plan(&d).is_none());
         assert_eq!(charset_options(&d.options, None), d.options);
     }
+
+    /// SQL 덤프 두 개의 첫 테이블 diff (carry 탐침과 같은 입력)
+    fn sql_diff(base: &str, target: &str, renames: &str) -> TableDiff {
+        let model = |sql: &str| crate::parse_dump::parse_sql_dump(sql).unwrap().model;
+        let renames = crate::diff::tests::renames(renames);
+        let mut d = crate::diff::diff_schemas(&model(base), &model(target), &renames);
+        d.tables.remove(0)
+    }
+
+    fn create(cols: &str, tail: &str) -> String {
+        format!("CREATE TABLE `t` (\n{cols}\n) ENGINE=InnoDB {tail};")
+    }
+
+    /// CharsetPlan 을 TS 탐침 출력과 같은 모양으로 (Set 은 배열, 없는 필드는 키 없음)
+    fn plan_value(p: &CharsetPlan) -> serde_json::Value {
+        let mut v = json!({"columns": p.columns.iter().collect::<Vec<_>>(), "notes": p.notes});
+        let optional = [
+            ("convert", p.convert.as_ref().map(|c| json!(c))),
+            ("charset", p.charset.as_ref().map(|c| json!(c))),
+            ("widenedNotes", p.widened_notes.as_ref().map(|n| json!(n))),
+            (
+                "widened",
+                p.widened
+                    .as_ref()
+                    .map(|w| json!(w.iter().collect::<Vec<_>>())),
+            ),
+        ];
+        for (key, value) in optional {
+            if let Some(value) = value {
+                v[key] = value;
+            }
+        }
+        v
+    }
+
+    fn check_plan(d: &TableDiff, plan: &str, options: &str) {
+        let p = charset_plan(d).unwrap();
+        assert_eq!(
+            plan_value(&p),
+            serde_json::from_str::<serde_json::Value>(plan).unwrap()
+        );
+        same(&charset_options(&d.options, Some(&p)), options);
+    }
+
+    /// carry(Task 8 리뷰 Minor 3): 콜레이션이 붙는 CONVERT 와 다른 문자셋이라 넓힌 TEXT (TS 탐침 /tmp/rust-core-t10/probe/carry.out C1)
+    #[test]
+    fn convert_with_collate_restores_widened_text() {
+        let cols = "  `a` varchar(10) DEFAULT NULL,\n  `b` text";
+        let d = sql_diff(
+            &create(cols, "DEFAULT CHARSET=latin1"),
+            &create(cols, "DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"),
+            "[]",
+        );
+        let note = "[데이터 확인] CONVERT TO가 넓힌 TEXT 계열 컬럼(`b`)을 TARGET 타입으로 되돌립니다. 변환으로 길어진 값이 타입 한도를 넘으면 실패하거나 잘릴 수 있습니다";
+        check_plan(
+            &d,
+            &json!({"convert": "CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci", "columns": ["b"], "notes": [note], "widenedNotes": [note], "charset": "utf8mb4", "widened": ["b"]}).to_string(),
+            "[]",
+        );
+    }
+
+    /// carry: 콜레이션만 다른 명시 컬럼(is_explicit 의 두 번째 조건)이면 CONVERT 하지 않고 바뀌는 컬럼을 다시 정의한다 (탐침 C2)
+    #[test]
+    fn collation_only_explicit_column_blocks_convert() {
+        let d = sql_diff(
+            &create("  `a` varchar(10) DEFAULT NULL", "DEFAULT CHARSET=utf8mb3"),
+            &create(
+                "  `a` varchar(10) COLLATE utf8mb4_bin DEFAULT NULL",
+                "DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+            ),
+            "[]",
+        );
+        check_plan(
+            &d,
+            r#"{"columns":["a"],"notes":[]}"#,
+            r#"[{"key":"DEFAULT CHARSET","from":"utf8mb3","to":"utf8mb4"},{"key":"COLLATE","to":"utf8mb4_0900_ai_ci"}]"#,
+        );
+    }
+
+    /// carry: 같은 문자셋의 콜레이션 변경은 TEXT 를 넓히지 않는다 — texts 가 비고 widened 는 빈 집합이다 (탐침 C3)
+    #[test]
+    fn same_charset_collation_change_widens_nothing() {
+        let d = sql_diff(
+            &create(
+                "  `a` text",
+                "DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci",
+            ),
+            &create(
+                "  `a` text",
+                "DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",
+            ),
+            "[]",
+        );
+        check_plan(
+            &d,
+            r#"{"convert":"CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci","columns":[],"notes":[],"widenedNotes":[],"charset":"utf8mb4","widened":[]}"#,
+            "[]",
+        );
+    }
+
+    /// carry: column_pairs 의 rename 갈래(옛 이름의 BASE 컬럼)와 add 갈래(같은 이름의 BASE 컬럼이 있어도 짝이 없다)
+    /// (탐침 carry.out C4, 컬럼 fields 는 c4.out)
+    #[test]
+    fn column_pairs_follow_rename_and_skip_added() {
+        let d = sql_diff(
+            &create(
+                "  `a` varchar(10) CHARACTER SET latin1 DEFAULT NULL,\n  `x` int DEFAULT NULL",
+                "DEFAULT CHARSET=utf8mb3",
+            ),
+            &create(
+                "  `a2` varchar(10) DEFAULT NULL,\n  `a` varchar(10) DEFAULT NULL,\n  `x` int DEFAULT NULL",
+                "DEFAULT CHARSET=utf8mb4",
+            ),
+            r#"[{"kind":"column","table":"t","from":"a","to":"a2","allowOverlap":true}]"#,
+        );
+        same(
+            &crate::diff::tests::summary(&d.columns),
+            r#"[["rename","a2",["charset"]],["add","a",[]]]"#,
+        );
+        check_plan(
+            &d,
+            r#"{"convert":"CONVERT TO CHARACTER SET utf8mb4","columns":["a2"],"notes":[],"widenedNotes":[],"charset":"utf8mb4","widened":[]}"#,
+            "[]",
+        );
+    }
+
+    /// carry: 'utf8' 은 utf8mb3 이고 문자셋 이름은 소문자로 본다 (UTF8 → UTF8MB4 는 손실 없는 CONVERT, 탐침 C5)
+    #[test]
+    fn utf8_alias_and_case_are_normalized() {
+        let cols = "  `a` varchar(10) DEFAULT NULL";
+        let d = sql_diff(
+            &create(cols, "DEFAULT CHARSET=UTF8"),
+            &create(cols, "DEFAULT CHARSET=UTF8MB4"),
+            "[]",
+        );
+        check_plan(
+            &d,
+            r#"{"convert":"CONVERT TO CHARACTER SET utf8mb4","columns":[],"notes":[],"widenedNotes":[],"charset":"utf8mb4","widened":[]}"#,
+            "[]",
+        );
+    }
 }

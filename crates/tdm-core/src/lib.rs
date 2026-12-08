@@ -1,10 +1,12 @@
 //! Database Diff core (packages/core 의 Rust 판). 모듈은 TS 모듈과 1:1 로 맞춘다
 #![forbid(unsafe_code)]
 
+pub mod absence_drops;
 pub mod api;
 pub mod apply;
 pub mod auto_name;
 pub mod canonical;
+pub mod card_bundle;
 pub mod charset_ddl;
 pub mod comment_scan;
 pub mod comment_text;
@@ -13,6 +15,7 @@ pub mod convert_keys;
 pub mod cursor;
 pub mod ddl;
 pub mod ddl_alter;
+pub mod ddl_guard;
 pub mod delimiter_search;
 pub mod diff;
 pub mod dms_mapping;
@@ -34,7 +37,10 @@ pub mod partition_ddl;
 pub mod partition_values;
 pub mod print;
 pub mod rename_check;
+pub mod replace_pairs;
 pub mod routine_body;
 pub mod routine_defaults;
 pub mod sql_safety;
+pub mod statement_check;
 pub mod suggest;
+pub mod table_rename;

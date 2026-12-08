@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl, type Statement } from '../src/ddl';
+import { generateDdl, renderDdl, type Statement } from '../src';
 import { diffSchemas, parseSqlDump, type RenameMapping } from '../src';
 import { parseMdDump } from '../src';
 import { scenario, tdExport } from './helpers';

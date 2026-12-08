@@ -272,4 +272,91 @@ mod tests {
             .collect();
         assert_eq!(root(&deep, "t0"), "t200000");
     }
+
+    fn sql_tables(base: &str, target: &str) -> Vec<TableDiff> {
+        let model = |sql: &str| crate::parse_dump::parse_sql_dump(sql).unwrap().model;
+        diff_schemas(&model(base), &model(target), &[]).tables
+    }
+
+    fn parent(name: &str, ty: &str) -> String {
+        format!(
+            "CREATE TABLE `{name}` (\n  `id` {ty} NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB;"
+        )
+    }
+
+    fn child(name: &str, ty: &str, reference: &str) -> String {
+        format!(
+            "CREATE TABLE `{name}` (\n  `id` int NOT NULL,\n  `pid` {ty} DEFAULT NULL,\n  KEY `fk_{name}` (`pid`),\n  CONSTRAINT `fk_{name}` FOREIGN KEY (`pid`) REFERENCES {reference} (`id`)\n) ENGINE=InnoDB;"
+        )
+    }
+
+    fn groups_of(tables: &[TableDiff]) -> Vec<(String, Vec<String>)> {
+        retype_groups(tables).into_iter().collect()
+    }
+
+    /// carry(Task 8 리뷰 Minor 3): 다른 스키마 참조(refSchema)·새로 추가하는 FK(op add)·diff 밖 테이블 참조는 묶지 않는다
+    /// (TS 탐침 /tmp/rust-core-t10/probe/carry.out R1·R2·R3)
+    #[test]
+    fn retype_groups_skip_unlinkable_fks() {
+        let r1 = sql_tables(
+            &[parent("p", "int"), child("c", "int", "`other`.`p`")].join("\n"),
+            &[parent("p", "bigint"), child("c", "bigint", "`other`.`p`")].join("\n"),
+        );
+        same(
+            &r1.iter()
+                .map(|d| (d.op, &d.name, summary(&d.foreign_keys)))
+                .collect::<Vec<_>>(),
+            r#"[["modify","p",[]],["modify","c",[["modify","fk_c",["columnType"]]]]]"#,
+        );
+        let plain_child =
+            "CREATE TABLE `c` (\n  `id` int NOT NULL,\n  `pid` int DEFAULT NULL\n) ENGINE=InnoDB;";
+        let r2 = sql_tables(
+            &[parent("p", "int"), plain_child.to_owned()].join("\n"),
+            &[parent("p", "bigint"), child("c", "bigint", "`p`")].join("\n"),
+        );
+        same(
+            &r2.iter()
+                .map(|d| (d.op, &d.name, summary(&d.foreign_keys)))
+                .collect::<Vec<_>>(),
+            r#"[["modify","p",[]],["modify","c",[["add","fk_c",[]]]]]"#,
+        );
+        let r3 = sql_tables(
+            &[parent("p", "int"), child("c", "int", "`p`")].join("\n"),
+            &[parent("p", "int"), child("c", "bigint", "`p`")].join("\n"),
+        );
+        same(
+            &r3.iter()
+                .map(|d| (d.op, &d.name, summary(&d.foreign_keys)))
+                .collect::<Vec<_>>(),
+            r#"[["modify","c",[["modify","fk_c",["columnType"]]]]]"#,
+        );
+        for tables in [r1, r2, r3] {
+            assert!(groups_of(&tables).is_empty());
+        }
+    }
+
+    /// carry: 서로 묶이지 않은 묶음은 따로 낸다. 키 순서는 TABLE diff 순서다 (탐침 R4)
+    #[test]
+    fn retype_groups_keep_separate_groups() {
+        let tables = sql_tables(
+            &[
+                parent("p1", "int"),
+                child("c1", "int", "`p1`"),
+                parent("p2", "int"),
+                child("c2", "int", "`p2`"),
+            ]
+            .join("\n"),
+            &[
+                parent("p1", "bigint"),
+                child("c1", "bigint", "`p1`"),
+                parent("p2", "bigint"),
+                child("c2", "bigint", "`p2`"),
+            ]
+            .join("\n"),
+        );
+        same(
+            &groups_of(&tables),
+            r#"[["p1",["c1","p1"]],["c1",["c1","p1"]],["p2",["c2","p2"]],["c2",["c2","p2"]]]"#,
+        );
+    }
 }

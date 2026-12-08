@@ -14,7 +14,6 @@ export { holdsAbsenceDrops, targetEvidence, UNVERIFIED_PREFIX } from './complete
 export * from './rename-check';
 export * from './manual-review';
 export * from './ddl';
-export { holdAllStatements } from './ddl-guard';
 export * from './partition-ddl';
 export * from './parse-md';
 export * from './suggest';
@@ -26,6 +25,8 @@ export * from './apply';
 export { resolveDefaults } from './rust/apply';
 export { canonicalJson } from './rust/canonical';
 export { commentLine } from './rust/comment-text';
+export { generateDdl, objectStatements, renderDdl, statementHeader, statementText } from './rust/ddl';
+export { holdAllStatements } from './rust/ddl-guard';
 export { diffSchemas, routineNameKey } from './rust/diff';
 export { parseDmsMapping } from './rust/dms-mapping';
 export { buildMigrationFlow, flowRenameMappings } from './rust/migration-flow';

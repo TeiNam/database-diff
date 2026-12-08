@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isLosslessConversion } from '../src/charset-ddl';
 import { keyLimit, oversizedIndexes } from '../src/convert-keys';
-import { generateDdl, objectStatements, renderDdl } from '../src/ddl';
-import { holdAllStatements } from '../src/ddl-guard';
+import { generateDdl, objectStatements, renderDdl } from '../src';
+import { holdAllStatements } from '../src';
 import { diffSchemas, parseSqlDump } from '../src';
 import { parseMdDump } from '../src';
 import { fixture, MD_SCENARIOS, mdScenario, sample, scenario, SCENARIOS, tdExport } from './helpers';

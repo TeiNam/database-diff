@@ -2,7 +2,7 @@
 // 객체(테이블·뷰·함수·프로시저)·컬럼·파티션(LIST 값 포함)·인덱스·PRIMARY KEY·FK·CHECK 를 모두 열거하고, 교체(DROP→ADD 쌍)는 뺀다
 import { describe, expect, it } from 'vitest';
 import { absenceDrops } from '../src/absence-drops';
-import { generateDdl, type Statement } from '../src/ddl';
+import { generateDdl, type Statement } from '../src';
 import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
 import { parseSqlDump } from '../src';

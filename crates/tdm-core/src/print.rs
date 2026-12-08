@@ -81,7 +81,7 @@ fn truthy(value: &Option<String>) -> Option<&str> {
 }
 
 /// 판정 4: TS 템플릿 `${x}` 의 `number | null` 표기. 없으면 None
-fn stored_text(n: StoredNum) -> Option<String> {
+pub(crate) fn stored_text(n: StoredNum) -> Option<String> {
     match n {
         StoredNum::Absent => None,
         StoredNum::Null => Some("null".into()),

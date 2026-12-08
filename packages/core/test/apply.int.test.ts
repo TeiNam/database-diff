@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyScript, printSqlDump } from '../src';
 import { RE_EXPORT } from '../src/apply/types';
 import { canonicalJson } from '../src/canonical';
-import { generateDdl } from '../src/ddl';
+import { generateDdl } from '../src';
 import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
 import { splitStatements } from '../src/parse-dump';

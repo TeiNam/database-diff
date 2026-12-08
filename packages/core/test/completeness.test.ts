@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { targetEvidence } from '../src/completeness';
-import { generateDdl, type Statement } from '../src/ddl';
+import { generateDdl, type Statement } from '../src';
 import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
 import { parseSqlDump } from '../src';

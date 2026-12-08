@@ -27,6 +27,8 @@ const AREAS: &[Dispatch] = &[
     crate::apply::dispatch,          // apply/index.ts
     canonical::dispatch,             // canonical.ts
     comment_text::dispatch,          // comment-text.ts
+    crate::ddl::dispatch,            // ddl.ts
+    crate::ddl_guard::dispatch,      // ddl-guard.ts
     diff::dispatch,                  // diff.ts
     crate::dms_mapping::dispatch,    // dms-mapping.ts
     crate::migration_flow::dispatch, // migration-flow.ts

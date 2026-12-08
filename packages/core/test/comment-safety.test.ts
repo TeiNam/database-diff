@@ -1,7 +1,7 @@
 // 주석 주입 방지: 주석 줄에 들어가는 이름·사유·notes 는 주석 밖으로 새지 않아야 하고, 실행 문장의 식별자는 그대로 인용돼야 한다
 import { describe, expect, it } from 'vitest';
 import { escapeCommentText } from '../src/comment-text';
-import { generateDdl, renderDdl, statementText } from '../src/ddl';
+import { generateDdl, renderDdl, statementText } from '../src';
 import { diffSchemas, type RenameMapping } from '../src';
 import { quoteIdent as q, tokenize } from '../src/lexer';
 import { splitStatements } from '../src/parse-dump';

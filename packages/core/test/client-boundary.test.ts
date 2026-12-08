@@ -6,7 +6,7 @@
 // 5) 같은 객체의 삭제·재생성 중 한쪽만 수동 확인
 import { describe, expect, it } from 'vitest';
 import { commentLine, diffSchemas, parseSqlDump } from '../src';
-import { generateDdl, renderDdl, type Statement } from '../src/ddl';
+import { generateDdl, renderDdl, type Statement } from '../src';
 import { splitStatements } from '../src/parse-dump';
 import { assertExpression } from '../src/sql-safety';
 import { isSingleStatement, UNSAFE_IDENTIFIER_REASON } from '../src/statement-check';

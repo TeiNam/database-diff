@@ -2,7 +2,7 @@
 // (a) 파싱 단계 화이트리스트 — 문법에 맞지 않는 값은 parseError
 // (b) 최종 단일 문장 검사 — 출처와 무관하게 실행 문장이 정확히 한 문장이 아니면 수동 확인으로 돌린다
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl, statementText } from '../src/ddl';
+import { generateDdl, renderDdl, statementText } from '../src';
 import { diffSchemas } from '../src';
 import type { SchemaModel, Table } from '../src/model';
 import { splitStatements } from '../src/parse-dump';

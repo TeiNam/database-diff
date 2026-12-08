@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl } from '../src/ddl';
+import { generateDdl, renderDdl } from '../src';
 import type { Routine, SchemaModel } from '../src/model';
 import { normalizeDdl } from '../src/normalize';
 import { splitDump, splitStatements } from '../src/parse-dump';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDdl } from '../src/ddl';
+import { generateDdl } from '../src';
 import { diffSchemas } from '../src';
 import { parseMdDump } from '../src';
 import { parseSqlDump } from '../src';

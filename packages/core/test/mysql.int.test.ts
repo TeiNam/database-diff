@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import mysql, { type Connection, type RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { generateDdl, objectStatements, renderDdl, type Statement } from '../src/ddl';
+import { generateDdl, objectStatements, renderDdl, type Statement } from '../src';
 import { diffSchemas, type SchemaDiff } from '../src';
 import type { SchemaModel } from '../src/model';
 import { splitStatements } from '../src/parse-dump';

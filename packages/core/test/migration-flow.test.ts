@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl } from '../src/ddl';
+import { generateDdl, renderDdl } from '../src';
 import { buildMigrationFlow, diffSchemas, type DmsMapping, parseDmsMapping, parseSqlDump } from '../src';
 import { toRenameMappings, toReverseRenameMappings } from '../src/migration-flow';
 import { fixture, tdExport } from './helpers';
