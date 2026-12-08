@@ -4,7 +4,7 @@ import { planAutoKeys } from '../../src/apply/auto-index';
 import { initialState, replaceTable, type State } from '../../src/apply/state';
 import { DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT, type ColumnSpec, type FkItem, type IndexItem } from '../../src/apply/types';
 import type { Column, ForeignKey, Index, IndexKind, Table } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 const DUMP = tdExport([

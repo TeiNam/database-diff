@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyResult } from '../../src/apply';
 import { ADJACENT_NATIVE_FUNCTIONS, callsNativeFunction, NATIVE_FUNCTIONS } from '../../src/apply/native-functions';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 리뷰 10회차 R10-1: 따옴표·스키마 없이 쓴 '이름(' 이 이름이 같은 저장 함수가 있어도 내장 함수를 부르는 이름은 MySQL 8.0/8.4 의 내장 함수 전체다 (8.0.46·8.4.11 의

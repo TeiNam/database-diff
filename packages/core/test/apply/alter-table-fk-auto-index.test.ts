@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript } from '../../src/apply';
 import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 const TAIL = ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;';

@@ -4,7 +4,7 @@ import { assertTargetsKept, classifyFkIndexes, markProvenance, planAutoKeys, ren
 import { initialState, type IndexProvenance, type State } from '../../src/apply/state';
 import { DEFAULT_SQL_MODE, MYSQL_DEFAULTS, type FkItem, type IndexItem } from '../../src/apply/types';
 import type { Column, ForeignKey, Index, IndexKind, Table } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 const plain = (name: string, ...cols: string[]): Index => ({ name, kind: 'INDEX', parts: cols.map((column) => ({ column, desc: false })), invisible: false });

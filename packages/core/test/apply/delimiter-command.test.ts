@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyResult } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // DELIMITER 줄 앞의 mysql 클라이언트 버퍼 (리뷰 15회차 F1·F2, 8.0.46·8.4.11 에서 mysql 클라이언트로 실측). 클라이언트는 DELIMITER 줄을 버퍼가 빌 때만 명령으로 읽는다:

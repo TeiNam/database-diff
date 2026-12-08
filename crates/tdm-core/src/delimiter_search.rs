@@ -44,6 +44,11 @@ impl<'a> DelimiterSearch<'a> {
         &self.delimiter
     }
 
+    /// 구분자의 UTF-16 길이 (TS `delimiter.length`)
+    pub fn delimiter_len(&self) -> usize {
+        self.units.len()
+    }
+
     /// pos 에서 시작해 limit 까지 끝나는 첫 구분자 자리 (없으면 None). pos 는 부를 때마다 앞으로만 간다 — 지나간 자리는 다시 보지 않는다
     pub fn within(&mut self, pos: usize, limit: usize) -> Option<usize> {
         if self.next.is_some_and(|at| at < pos) {

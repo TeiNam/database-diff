@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyResult } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 리뷰 10회차 (Claude 참고 5): 값을 모르는 변수(저장 함수 호출 뒤 잊은 사용자 변수, 저장하지 않은 변수, @@global 서버 변수, 바뀐 전역 값을 읽는 DEFAULT)에서 정한

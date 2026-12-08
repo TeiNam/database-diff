@@ -8,7 +8,7 @@ import { targetEvidence } from '../src/completeness';
 import { generateDdl, type Statement } from '../src/ddl';
 import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
-import { parseSqlDump } from '../src/parse-dump';
+import { parseSqlDump } from '../src';
 import { parseMdDump } from '../src/parse-md';
 import { fixture, stripTdExport, tdExport } from './helpers';
 

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyResult } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
 import { tokenize } from '../../src/lexer';
-import { parseSqlDump, splitForApply, splitStatements } from '../../src/parse-dump';
+import { splitForApply, splitStatements } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 리뷰 11회차 R11-2·Claude F3: 실행 주석(/*!NNNNN …*/)의 버전 번호. MySQL 은 번호가 서버 버전 이하일 때만 안의 글을 실행하고 높으면 주석으로 건너뛴다

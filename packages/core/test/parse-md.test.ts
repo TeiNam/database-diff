@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateDdl } from '../src/ddl';
 import { diffSchemas } from '../src';
 import { parseMdDump } from '../src/parse-md';
-import { parseSqlDump } from '../src/parse-dump';
+import { parseSqlDump } from '../src';
 import { fixture, sample, sampleV2 } from './helpers';
 
 const { model, warnings } = parseMdDump(fixture('md/basic.md'));

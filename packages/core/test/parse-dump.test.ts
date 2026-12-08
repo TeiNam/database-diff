@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { diffSchemas } from '../src';
-import { parseSqlDump, splitStatements } from '../src/parse-dump';
+import { diffSchemas, parseSqlDump } from '../src';
+import { splitStatements } from '../src/parse-dump';
 import { parseCreateView } from '../src/parse-view';
 import { fixture, sample, sampleV2 } from './helpers';
 

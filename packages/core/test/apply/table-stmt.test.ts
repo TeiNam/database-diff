@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyScript } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
 import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 const BASE = parseSqlDump(tdExport([

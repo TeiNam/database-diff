@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 바이트 한도 (리뷰 3회차 I-1, MySQL 8.0.46·8.4.11 실측): 키 파트 하나는 3072 바이트 (ROW_FORMAT=COMPACT·REDUNDANT 는 767, 쓰지 않으면 innodb_default_row_format=DYNAMIC),

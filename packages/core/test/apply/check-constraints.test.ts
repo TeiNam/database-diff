@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyScript } from '../../src/apply';
 import { sortChecks } from '../../src/apply/keys';
 import type { Check, SchemaModel } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 기존 CHECK 는 모델에 있다 (CHECK 를 더하는 문장은 범위 밖이지만 td-export 덤프에는 CHECK 가 있다).

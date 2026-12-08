@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyResult } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
 import { tokenize } from '../../src/lexer';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 리뷰 11회차 Claude F5 (8.0.46·8.4.11 실측): 따옴표·주석 밖의 ASCII 가 아닌 공백(NBSP U+00A0·U+3000·U+FEFF … — JS 의 \s)은 렉서가 토큰 사이에서 공백으로 건너뛰지만

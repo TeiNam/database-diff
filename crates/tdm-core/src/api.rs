@@ -29,6 +29,7 @@ const AREAS: &[Dispatch] = &[
     diff::dispatch,                  // diff.ts
     crate::dms_mapping::dispatch,    // dms-mapping.ts
     crate::migration_flow::dispatch, // migration-flow.ts
+    crate::parse_dump::dispatch,     // parse-dump.ts
     crate::print::dispatch,          // print.ts
     suggest::dispatch,               // suggest.ts
     test_hooks,                      // 테스트 전용

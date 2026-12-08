@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript } from '../../src/apply';
 import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 const tbl = (r: { model: SchemaModel }, name: string): Table => r.model.tables.find((t) => t.name === name)!;

@@ -13,7 +13,8 @@ import { canonicalJson } from '../src/canonical';
 import { generateDdl } from '../src/ddl';
 import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
-import { parseSqlDump, splitStatements } from '../src/parse-dump';
+import { splitStatements } from '../src/parse-dump';
+import { parseSqlDump } from '../src';
 import { fixture, hasFixture } from './helpers';
 import { dumpSchema, MYSQL_TARGETS } from './mysql-dump';
 

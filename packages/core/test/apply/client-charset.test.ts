@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyOptions, type ApplyResult } from '../../src/apply';
 import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 // 리뷰 11회차 Claude F4 (8.0.46·8.4.11 에서 mysql 클라이언트로 실측): MySQL 은 문장의 바이트를 세션 character_set_client 로 읽어 이름·COMMENT 는 utf8mb3 로, 문자열 리터럴은

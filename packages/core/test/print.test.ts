@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeDdl } from '../src/normalize';
-import { parseSqlDump } from '../src/parse-dump';
 import { parseCreateTable } from '../src/parse-table';
 import { parseCreateView } from '../src/parse-view';
-import { printTable, printView } from '../src';
+import { parseSqlDump, printTable, printView } from '../src';
 import { printColumn } from '../src/print';
 import { fixture, sample } from './helpers';
 

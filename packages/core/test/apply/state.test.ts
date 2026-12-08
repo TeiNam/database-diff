@@ -3,7 +3,7 @@ import { cappedReason, forgetOrigins, initialState, moveOrigins, nameTaken, need
 import { ApplyFailure, DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT } from '../../src/apply/types';
 import { Cursor } from '../../src/cursor';
 import { tokenize } from '../../src/lexer';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 
 const table = (name: string, ...lines: string[]) =>

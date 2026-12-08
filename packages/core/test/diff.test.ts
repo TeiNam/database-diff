@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { diffSchemas, type RenameMapping } from '../src';
+import { diffSchemas, parseSqlDump, type RenameMapping } from '../src';
 import { diffTable, lcs } from '../src/diff';
-import { parseSqlDump } from '../src/parse-dump';
 import { partitionStatements } from '../src/partition-ddl';
 import { parseCreateTable } from '../src/parse-table';
 import type { Table, View } from '../src/model';
