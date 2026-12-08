@@ -3,7 +3,7 @@
 //! Ruling(G7 헤더 계약): 이름은 대소문자를 무시하고 순서는 보지 않는다. Connection·Keep-Alive·Transfer-Encoding·Date·Content-Length 는 빼고,
 //! 나머지 헤더는 값이 같아야 한다. 가린 값(`<TOKEN>`·`<RESET>`·`<REQ_ID>`)은 모양을 보고 바꿔 비교한다.
 //! 재생에 필요한 것: 생성 스크립트(makeWebDist)와 같은 WEB_DIST 파일 6개·mtime, 세션 연장·만료 레코드 앞의 DB 수정(README:186),
-//! 아직 옮기지 않은 라우트 셋의 대역(POST /api/databases·GET /api/schemas/:id·POST /api/uploads)
+//! 아직 옮기지 않은 라우트의 대역(POST /api/uploads)
 mod common;
 
 use std::fs::{self, File};
@@ -78,10 +78,6 @@ fn make_web_dist(root: &Path) {
     }
 }
 
-async fn ok(_ctx: Arc<AppContext>, _req: Req) -> Result<Response, ApiError> {
-    Ok(json_reply(json!({})))
-}
-
 /// uploads.ts 의 앞부분: multipart 가 아니면 400, 파트를 끝까지 읽는다(boundary 가 없으면 500)
 async fn upload(_ctx: Arc<AppContext>, mut req: Req) -> Result<Response, ApiError> {
     if !req.is_multipart() {
@@ -96,11 +92,6 @@ async fn upload(_ctx: Arc<AppContext>, mut req: Req) -> Result<Response, ApiErro
     Ok(json_reply(json!([])))
 }
 
-fn api_stand_ins(scope: &mut Scope<'_>) {
-    scope.post("/databases", ok).guard(Guard::Editor);
-    scope.get("/schemas/:id", ok).guard(Guard::Login);
-}
-
 fn uploads_stand_in(scope: &mut Scope<'_>) {
     scope
         .post("/", upload)
@@ -108,8 +99,7 @@ fn uploads_stand_in(scope: &mut Scope<'_>) {
         .body_limit(UPLOAD_BODY_LIMIT);
 }
 
-const STAND_INS: &[(&str, RouteModule)] =
-    &[("/api", api_stand_ins), ("/api/uploads", uploads_stand_in)];
+const STAND_INS: &[(&str, RouteModule)] = &[("/api/uploads", uploads_stand_in)];
 
 /// 빈 DB + admin/golden-admin-1 (seedAdmin)
 fn golden_app(cookie_secure: bool, web_dist: &Path) -> TestApp {

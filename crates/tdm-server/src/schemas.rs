@@ -1,7 +1,9 @@
 //! 여러 라우트가 함께 쓰는 입력 검증 스키마 (schemas.ts). 라우트에만 있는 스키마는 그 라우트를 옮기는 Task 가 옮긴다
 use serde_json::Value;
 
-use crate::validate::{Schema, coerce_number, enumeration, object, string};
+use crate::errors::AppError;
+use crate::json_body::Json;
+use crate::validate::{Schema, coerce_number, enumeration, object, parse, string};
 
 /// 비밀번호 최소 길이 (auth/password.ts)
 pub const MIN_PASSWORD_LENGTH: usize = 10;
@@ -19,6 +21,12 @@ pub fn is_username(s: &str) -> bool {
 /// 경로의 `:id` (IdParams)
 pub fn id_params() -> Schema {
     object([("id", coerce_number().int().positive())])
+}
+
+/// `IdParams.parse(req.params).id`: 안전한 양의 정수만 통과하고, 아니면 400 이다
+pub fn parse_id(params: &Json) -> Result<i64, AppError> {
+    let parsed = parse(&id_params(), Some(params))?;
+    Ok(parsed["id"].as_i64().unwrap_or_default())
 }
 
 pub fn role_schema() -> Schema {

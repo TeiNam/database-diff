@@ -11,6 +11,7 @@ use rusqlite::types::Value;
 use serde_json::json;
 use tdm_core::js::js_trim_end;
 use tdm_server::db::connection::{apply_migration, migrate, open_db};
+use tdm_server::repos::users::find_login_candidate;
 
 use common::{all, insert_user, int, strings};
 
@@ -86,15 +87,9 @@ fn keeps_users_first_of_case_duplicates_and_clears_sessions_and_uploads() {
     }
     assert_eq!(all(&conn, "PRAGMA foreign_key_check"), json!([]));
     assert_eq!(int(&conn, "PRAGMA foreign_keys"), 1);
-    // findLoginCandidate(db, 'ADMIN')?.id 와 같은 조회 (repos/users.ts:57, Task 7). 사용자명은 대소문자를 가리지 않는다
-    let id: i64 = conn
-        .query_row(
-            "SELECT id FROM users WHERE username = ?",
-            ["ADMIN"],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(id, 1);
+    // findLoginCandidate(db, 'ADMIN')?.id. 사용자명은 대소문자를 가리지 않는다
+    let found = find_login_candidate(&conn, "ADMIN").unwrap();
+    assert_eq!(found.map(|c| c.user.id), Some(1));
 }
 
 /// 모든 테이블이 STRICT 이고, 불필요한 인덱스는 없고 필요한 인덱스는 있다

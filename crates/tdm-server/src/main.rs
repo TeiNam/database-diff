@@ -5,6 +5,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use tdm_server::cli::backup;
+use tdm_server::cli::create_admin;
 use tdm_server::cli::healthcheck;
 use tdm_server::config::Config;
 use tdm_server::server;
@@ -28,7 +29,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// 명령 이름으로 나눈다. 아직 옮기지 않은 명령은 그 명령을 옮길 때 채운다
+/// 명령 이름으로 나눈다
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map_or("serve", String::as_str) {
         "backup" => {
@@ -36,9 +37,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let _ = writeln!(std::io::stdout(), "{done}");
             Ok(())
         }
+        "create-admin" => create_admin::run(args.get(1).map(String::as_str)),
         "healthcheck" => healthcheck::run(),
         "serve" => serve(),
-        name @ "create-admin" => Err(format!("아직 구현되지 않은 명령입니다: {name}")),
         _ => Err(USAGE.to_owned()),
     }
 }

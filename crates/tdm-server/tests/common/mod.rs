@@ -19,6 +19,7 @@ use tdm_server::app::{AppContext, RouteModule, build_app_with};
 use tdm_server::auth::password::hash_password;
 use tdm_server::config::{Config, TrustProxy};
 use tdm_server::db::connection::open_db;
+use tdm_server::repos::users::create_user;
 use tdm_server::server::Logger;
 use tower::ServiceExt;
 
@@ -96,14 +97,11 @@ pub fn all(conn: &Connection, sql: &str) -> Value {
     rows.map(Result::unwrap).collect()
 }
 
-/// shortcut: repos/users 의 createUser 를 같은 INSERT 로 흉내 낸다(created_at 은 고정값), Task 7 이 repos/users 를 옮기면 그 함수로 바꾼다
+/// helpers.ts `seedUser` 의 createUser: 만든 사용자의 id
 pub fn insert_user(conn: &Connection, username: &str, password_hash: &str, role: &str) -> i64 {
-    conn.execute(
-        "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-        (username, password_hash, role, "2026-01-01T00:00:00.000Z"),
-    )
-    .unwrap();
-    conn.last_insert_rowid()
+    create_user(conn, username, password_hash, role)
+        .expect("사용자를 만든다")
+        .id
 }
 
 /// helpers.ts `PASSWORD`: seed_user 가 만드는 계정의 비밀번호
@@ -141,10 +139,15 @@ impl TestApp {
 
     /// helpers.ts `login`: `tdm_session=<값>` 쿠키 문자열
     pub async fn login(&self, username: &str) -> String {
+        self.login_with(username, PASSWORD).await
+    }
+
+    /// helpers.ts `login(app, username, password)`
+    pub async fn login_with(&self, username: &str, password: &str) -> String {
         let res = self
             .inject("POST", "/api/auth/login")
             .csrf()
-            .json(json!({"username": username, "password": PASSWORD}))
+            .json(json!({"username": username, "password": password}))
             .send()
             .await;
         assert_eq!(res.status, 200, "로그인 실패: {}", res.text());
@@ -155,6 +158,36 @@ impl TestApp {
     /// 첫 열의 정수 (COUNT 등)
     pub fn count(&self, sql: &str) -> i64 {
         int(&self.ctx.db.lock(), sql)
+    }
+}
+
+/// helpers.ts `loggedInApp` 의 결과: 앱과 admin·viewer·dba 의 쿠키 문자열 (`as()` 는 [`Inject::logged_in`])
+pub struct LoggedIn {
+    pub t: TestApp,
+    pub admin: String,
+    pub viewer: String,
+    pub dba: String,
+}
+
+/// helpers.ts `loggedInApp`: admin·viewer·dba 계정을 만들고 각각 로그인한 앱 (admin 의 id 는 1)
+pub async fn logged_in_app() -> LoggedIn {
+    logged_in_app_with(&[]).await
+}
+
+/// 테스트용 라우트 모듈을 더한 [`logged_in_app`]
+pub async fn logged_in_app_with(extra: &[(&'static str, RouteModule)]) -> LoggedIn {
+    let t = test_app_with(test_config(), extra);
+    assert_eq!(t.seed_user("admin", "admin"), 1);
+    t.seed_user("viewer", "viewer");
+    t.seed_user("dba", "dba");
+    let admin = t.login("admin").await;
+    let viewer = t.login("viewer").await;
+    let dba = t.login("dba").await;
+    LoggedIn {
+        t,
+        admin,
+        viewer,
+        dba,
     }
 }
 

@@ -75,6 +75,13 @@ pub async fn verify_password_limited(
     limited(move || verify_password(&password, &stored)).await
 }
 
+/// [`hash_password`] 를 같은 자리 4개로 묶어 blocking 스레드에서 돌린다 (사용자 생성·비밀번호 재설정)
+pub async fn hash_password_limited(
+    password: String,
+) -> Result<String, Box<dyn Error + Send + Sync>> {
+    limited(move || hash_password(&password)).await
+}
+
 /// 비밀번호 작업 한 건: 자리가 날 때까지 기다린 뒤 blocking 스레드에서 돌린다
 async fn limited<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
