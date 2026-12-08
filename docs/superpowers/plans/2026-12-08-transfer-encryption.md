@@ -23,9 +23,12 @@
   - 바이트 배치: 머리 33바이트 = `TDME`(ASCII 4바이트) + 형식 번호 `1`(1바이트) + salt 16바이트 + IV 12바이트. 그 뒤 AES-256-GCM 암호문, 끝에 태그 16바이트.
   - AAD 는 머리 33바이트 전체다.
 - 키
-  - `scrypt(passphrase.normalize('NFC') 의 UTF-8, salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 })` 를 비동기로 부른다.
+  - `scrypt(Buffer.from(passphrase, 'utf8'), salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 })` 를 비동기로 부른다. 암호가 ASCII 뿐이라 정규화는 하지 않는다.
   - 비용 값은 파일에서 읽지 않는다.
+  - 키 생성은 프로세스마다 동시에 2개까지다. 넘치면 503 "다른 내보내기·가져오기를 처리하는 중입니다 — 잠시 뒤 다시 시도하세요" 다.
 - 암호는 8자 이상 1024자 이하다(`String.length`).
+  - 공백을 뺀 출력 가능 ASCII(`/^[\x21-\x7E]+$/`, 영문 대소문자·숫자·특수기호)만 쓴다. 사용자 결정이다.
+  - 어기면 "암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다" 다.
 - 오류 문구(모두 400)
   - "파일 암호를 입력하세요"
   - "암호화된 내보내기 파일(.tdm)이 아닙니다"
@@ -39,7 +42,7 @@
 
 각 항목의 테스트는 맡은 Task 에 넣었다.
 
-1. 같은 한글 암호를 다른 정규화(NFD)로 입력해도 열려야 한다 → Task 1 `NFC·NFD 로 입력한 같은 암호는 같은 키다`
+1. 한글이나 공백을 입력하면 화면은 버튼을 켜지 않고 안내를 보여야 하며, 서버도 같은 규칙으로 거부해야 한다 → Task 1 `PassphraseSchema 는 …한글·공백…을 거부한다`, Task 3 `한글이 든 암호는 …`
 2. 파일을 고른 뒤에 암호를 입력하거나, 미리보기 뒤에 암호를 바꾸면 다시 미리보기해야 한다. 적용은 미리보기와 같은 암호로만 해야 한다 → Task 4 `암호를 바꾸면 다시 미리보기하고 그 전에는 가져오기가 꺼진다`
 3. 틀린 암호가 해독된 조각을 디스크에 남기면 안 된다 → Task 1 `틀린 암호는 … 출력 파일이 남지 않는다`, Task 2 `미리보기에 틀린 암호를 주면 400 … 임시 디렉터리를 지운다`
 4. 잘리거나 머리가 조작된 파일은 서버를 멈추지 않고 분명한 400 이어야 한다 → Task 1 변조·잘림·형식 번호 테스트
@@ -55,7 +58,7 @@
 
 **Interfaces:**
 - Produces
-  - `export const PassphraseSchema` — zod string, `min(8, '암호는 8자 이상이어야 합니다')`, `max(1024)`.
+  - `export const PassphraseSchema` — zod string, `min(8, '암호는 8자 이상이어야 합니다')`, `max(1024, '암호는 1024자 이하여야 합니다')`, `regex(/^[\x21-\x7E]+$/, '암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다')`.
   - `export async function encryptBundle(plain: Buffer, passphrase: string): Promise<Buffer>`
   - `export async function decryptBundleFile(src: string, dest: string, passphrase: string): Promise<void>`
     - 실패하면 Global Constraints 의 문구로 `AppError(400)` 를 던진다.
@@ -64,7 +67,7 @@
 
 - [ ] **Step 1: Write the failing tests** (`transfer-crypto.test.ts`, 임시 디렉터리에 파일을 쓴다)
   - `암호화한 파일은 같은 암호로 원래 바이트가 된다`
-    - 평문 = 임의 바이트 10KB, 암호 = `'운영서버-이관-2026'`.
+    - 평문 = `SQLite format 3\0` + 임의 바이트 10KB(Ruling E1: 평문 머리가 암호문에 드러나지 않는지 실제로 검증), 암호 = `'Ops-Migrate#2026'`.
     - 암호문 앞 4바이트는 `TDME` 이고, 5번째 바이트는 `1` 이다.
     - 암호문에 `SQLite format 3` 이 없다.
     - 복호화 결과는 평문과 같다.
@@ -76,8 +79,11 @@
   - `TDME 로 시작하지 않거나 너무 짧은 파일은 '암호화된 내보내기 파일(.tdm)이 아닙니다'`
     - `SQLite format 3\0` 로 시작하는 파일과, `TDME` + 형식 번호 `1` 로 시작하는 48바이트 파일이 모두 이 문구다.
     - 48바이트는 머리 33바이트 + 태그 16바이트(49바이트)보다 짧다.
-  - `NFC·NFD 로 입력한 같은 암호는 같은 키다` — `'한글암호입니다'.normalize('NFD')` 로 암호화하고 NFC 로 복호화하면 성공한다.
-  - `PassphraseSchema 는 8자 미만·1024자 초과를 거부한다` — 7자·1025자는 실패, 8자·1024자는 통과.
+  - `PassphraseSchema 는 8자 미만·1024자 초과·한글·공백을 거부한다`
+    - 7자·1025자는 실패, 8자·1024자는 통과.
+    - `'한글암호12345678'`·`'with space1'` 는 실패.
+    - `` 'Aa1!@#$%^&*()-_=+[]{};:\'",.<>/?\\|`~' `` 는 통과.
+  - `키 생성은 동시에 2개까지이고 넘치면 503 으로 거절한다` (Ruling E2) — 동시에 3개를 시작하면 하나가 503 이고 나머지는 성공한다. 끝난 뒤에는 다시 받는다.
 - [ ] **Step 2: Run and verify fail**: `npm test -w @tdm/server -- transfer-crypto`. Expected: FAIL (module missing)
 - [ ] **Step 3: Implement** `crypto.ts`
   - 상수(`TDME`, 형식 번호, 머리·salt·IV·태그 길이, scrypt 값)는 파일 위에 이름을 붙여 둔다.
@@ -161,6 +167,8 @@
     - `export const MIN_PASSPHRASE_LENGTH = 8`
     - `export const MAX_PASSPHRASE_LENGTH = 1024`
     - `export const PASSPHRASE_NOTICE = '암호는 파일과 다른 경로로 전달하세요. 잊으면 이 파일은 열 수 없습니다.'`
+    - `export const PASSPHRASE_PATTERN = /^[\x21-\x7E]+$/`
+    - `export const PASSPHRASE_CHARSET_HINT = '암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다'`
   - `client.ts`: `export async function apiDownload(path: string, json: unknown): Promise<{ blob: Blob; filename: string }>`
     - POST 와 CSRF 헤더를 쓰고, 오류는 `api()` 와 같은 `ApiError` 로 낸다. 오류 처리는 공용 함수로 뽑는다.
     - 파일 이름은 `content-disposition` 의 `filename*=UTF-8''…` 를 먼저 읽고, 없으면 `filename="…"` 를 쓴다.
@@ -174,6 +182,7 @@
     - 8자를 입력하고 확인이 다르면 비활성이고 '암호가 서로 다릅니다' 가 보인다.
     - 확인까지 같으면 활성이다.
     - Database 를 모두 해제하면 다시 비활성이다.
+  - `한글이 든 암호는 안내를 보이고 내보내기를 켜지 않는다` — `'한글암호12345678'` 을 두 칸에 넣으면 `PASSPHRASE_CHARSET_HINT` 가 보이고 비활성이다.
   - `안내 문구를 보여 준다` — `PASSPHRASE_NOTICE` 가 보인다.
   - `내보내기는 ids 와 암호를 POST 본문으로 보내고 서버 파일명으로 저장한 뒤 닫는다`
     - 요청: `POST /api/databases/export`, `X-Requested-With: tdm`, 본문 `{"ids":[1],"passphrase":"…"}`.
@@ -200,12 +209,13 @@
 **Interfaces:**
 - Consumes
   - Task 2 의 multipart `passphrase` 필드
-  - Task 3 `MIN_PASSPHRASE_LENGTH`·`MAX_PASSPHRASE_LENGTH`
+  - Task 3 `MIN_PASSPHRASE_LENGTH`·`MAX_PASSPHRASE_LENGTH`·`PASSPHRASE_PATTERN`·`PASSPHRASE_CHARSET_HINT`
 - Produces: 없음(마지막 Task)
 
 - [ ] **Step 1: Write the failing tests** (기존 테스트는 암호를 먼저 입력하도록 고친다)
-  - `파일과 8자 이상 암호가 있어야 미리보기를 보낸다`
+  - `파일과 규칙에 맞는 암호가 있어야 미리보기를 보낸다`
     - 파일만 고르면 미리보기 요청이 없고 '파일 암호를 입력하세요 (8자 이상)' 이 보인다.
+    - 한글이 든 암호는 `PASSPHRASE_CHARSET_HINT` 를 보이고 미리보기를 보내지 않는다.
     - 암호를 입력하고 칸을 벗어나면 미리보기가 한 번 간다.
     - 그 FormData 의 `passphrase` 가 입력값이다.
   - `암호를 바꾸면 다시 미리보기하고 그 전에는 가져오기가 꺼진다`
