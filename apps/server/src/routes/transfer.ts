@@ -10,28 +10,33 @@ import { AppError } from '../errors';
 import { attachment } from '../http';
 import { MAX_TRANSFER_BYTES } from '../limits';
 import { databaseLinks } from '../repos/catalog';
+import { PassphraseSchema, decryptBundleFile, encryptBundle } from '../services/transfer/crypto';
 import { exportDatabases } from '../services/transfer/export';
 import { ImportChoicesSchema, importBundle } from '../services/transfer/import';
 
 const MAX_EXPORT_IDS = 100;
-const ExportQuery = z.object({
-  ids: z.string().transform((s) => s.split(',').map(Number)).pipe(z.array(z.number().int().positive()).min(1).max(MAX_EXPORT_IDS)),
+const ExportBody = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(MAX_EXPORT_IDS),
+  passphrase: PassphraseSchema,
 });
 const TOO_LARGE = new AppError(413, '파일이 너무 큽니다');
 
-// 업로드 본문을 임시 디렉터리의 upload.tdm 으로 흘려 받는다 (클라이언트 파일명은 경로에 쓰지 않는다)
-async function receive(req: FastifyRequest, dir: string): Promise<{ path?: string; choicesRaw?: string }> {
+// 업로드 본문을 임시 디렉터리의 upload.enc 로 흘려 받는다 (클라이언트 파일명은 경로에 쓰지 않는다)
+async function receive(req: FastifyRequest, dir: string): Promise<{ path?: string; choicesRaw?: string; passphrase?: string }> {
   let path: string | undefined;
   let choicesRaw: string | undefined;
+  let passphrase: string | undefined;
   try {
-    for await (const part of req.parts({ limits: { fileSize: MAX_TRANSFER_BYTES, files: 1, fields: 1 } })) {
+    for await (const part of req.parts({ limits: { fileSize: MAX_TRANSFER_BYTES, files: 1, fields: 2 } })) {
       if (part.type === 'file') {
-        const target = join(dir, 'upload.tdm');
+        const target = join(dir, 'upload.enc');
         await pipeline(part.file, createWriteStream(target));
         if (part.file.truncated) throw TOO_LARGE;
         path = target;
       } else if (part.fieldname === 'choices') {
         choicesRaw = String(part.value);
+      } else if (part.fieldname === 'passphrase') {
+        passphrase = String(part.value);
       }
     }
   } catch (e) {
@@ -40,7 +45,7 @@ async function receive(req: FastifyRequest, dir: string): Promise<{ path?: strin
     if (code === 'FST_FILES_LIMIT') throw new AppError(400, '가져올 파일은 하나만 올릴 수 있습니다');
     throw e;
   }
-  return { path, choicesRaw };
+  return { path, choicesRaw, passphrase };
 }
 
 function parseChoices(raw: string | undefined) {
@@ -56,8 +61,13 @@ function parseChoices(raw: string | undefined) {
 
 export function transferRoutes(app: FastifyInstance, ctx: AppContext): void {
   // 권한은 본문을 읽기 전(onRequest)에 확인한다
-  app.get('/databases/export', { onRequest: requireEditor }, async (req, reply) => {
-    const { filename, data } = exportDatabases(ctx.db, ExportQuery.parse(req.query).ids);
+  // 암호는 본문으로만 받는다 (URL·로그에 남지 않게 GET 은 두지 않는다)
+  app.post('/databases/export', { onRequest: requireEditor }, async (req, reply) => {
+    const { ids, passphrase } = ExportBody.parse(req.body);
+    const { filename, data: plain } = exportDatabases(ctx.db, ids);
+    const data = await encryptBundle(plain, passphrase);
+    // 가져오기가 받을 수 없는 크기면 처음부터 내보내지 않는다
+    if (data.length > MAX_TRANSFER_BYTES) throw new AppError(413, '내보낼 파일이 가져오기 한도보다 큽니다 — Database 를 나눠서 내보내세요');
     return reply.header('content-type', 'application/octet-stream').header('content-disposition', attachment(filename)).send(data);
   });
 
@@ -68,10 +78,14 @@ export function transferRoutes(app: FastifyInstance, ctx: AppContext): void {
       if (!req.isMultipart()) throw new AppError(400, 'multipart/form-data 요청이어야 합니다');
       const dir = mkdtempSync(join(tmpdir(), 'tdm-import-'));
       try {
-        const { path, choicesRaw } = await receive(req, dir);
+        const { path, choicesRaw, passphrase } = await receive(req, dir);
         if (!path) throw new AppError(400, '가져올 파일(.tdm)을 올리세요');
+        if (!passphrase) throw new AppError(400, '파일 암호를 입력하세요');
         const choices = parseChoices(choicesRaw);
-        const report = importBundle(ctx.db, path, { choices, importerId: req.user!.id, dryRun });
+        // 비싼 키 생성은 값싼 검사 뒤에 한다. 풀린 파일은 같은 임시 디렉터리에 두어 finally 가 함께 지운다
+        const plainPath = join(dir, 'upload.tdm');
+        await decryptBundleFile(path, plainPath, passphrase);
+        const report = importBundle(ctx.db, plainPath, { choices, importerId: req.user!.id, dryRun });
         if (report.applied) ctx.cache.clear();
         return report;
       } finally {

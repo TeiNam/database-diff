@@ -58,9 +58,9 @@ All paths are under `/api`. Requests that change state must include the `X-Reque
 | GET·POST·PATCH | `/users[/:id]` | admin |
 | GET | `/tree`, `/schemas/:id`, `/schemas/:id/versions` | logged in |
 | POST·PATCH·DELETE | `/databases[/:id]` (`confirmName` required for deletion) | admin, dba |
-| GET | `/databases/export?ids=1,2` (up to 100 ids; returns the `.tdm` file as an attachment) | admin, dba |
+| POST | `/databases/export` (JSON: `ids` (1 to 100), `passphrase`; returns the encrypted `.tdm` file as an attachment) | admin, dba |
 | GET | `/databases/links` (pairs of Database ids linked by rename or DMS mappings: `[[a, b], …]`) | admin, dba |
-| POST | `/databases/import/preview` (multipart: `files` (one `.tdm`) + `choices` JSON `{ [uid]: { mode: 'create'\|'append'\|'overwrite', name?, confirmName? } }`; dry run, returns the import report) | admin, dba |
+| POST | `/databases/import/preview` (multipart: `files` (one `.tdm`) + `passphrase` + `choices` JSON `{ [uid]: { mode: 'create'\|'append'\|'overwrite', name?, confirmName? } }`; dry run, returns the import report) | admin, dba |
 | POST | `/databases/import` (same input; applies it; 409 with the report in `details` when any Database is rejected or needs a new name) | admin, dba |
 | DELETE | `/schemas/:id` (`confirmName` required; cascades to versions and object history) | admin, dba |
 | POST | `/uploads` (multipart: `meta` JSON + `files`) | admin, dba |

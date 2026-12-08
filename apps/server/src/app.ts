@@ -55,7 +55,7 @@ function helmetOptions(config: Config): FastifyHelmetOptions {
 
 export async function buildApp(deps: { db: Db; config: Config }, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: opts.logger ?? { redact: ['req.headers.cookie', 'req.body.password'] },
+    logger: opts.logger ?? { redact: ['req.headers.cookie', 'req.body.password', 'req.body.passphrase'] },
     bodyLimit: JSON_BODY_LIMIT,
     // 런타임은 홉 수(number)도 받지만 Fastify 타입 정의에는 빠져 있어 좁혀서 넘긴다
     trustProxy: (deps.config.trustProxy ?? false) as string | boolean,
