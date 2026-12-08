@@ -25,17 +25,23 @@ const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_MAXMEM = 256 * 1024 * 1024; // N=2^17 은 기본 32MiB 한도를 넘는다
 
+// scrypt 한 번이 약 128MiB 이므로 프로세스 전체 동시 실행을 제한한다
+const MAX_CONCURRENT_DERIVATIONS = 2;
+
 const PASSPHRASE_MIN = 8;
 const PASSPHRASE_MAX = 1024;
 
 const MSG_NOT_TDM = '암호화된 내보내기 파일(.tdm)이 아닙니다';
 const MSG_UNKNOWN_FORMAT = '이 앱이 모르는 파일 암호화 형식입니다 — 앱을 새 버전으로 올리세요';
+const MSG_BUSY = '다른 내보내기·가져오기를 처리하는 중입니다 — 잠시 뒤 다시 시도하세요';
 const MSG_WRONG = '암호가 틀렸거나 파일이 손상되었습니다';
 
 export const PassphraseSchema = z
   .string()
   .min(PASSPHRASE_MIN, `암호는 ${PASSPHRASE_MIN}자 이상이어야 합니다`)
-  .max(PASSPHRASE_MAX);
+  .max(PASSPHRASE_MAX, `암호는 ${PASSPHRASE_MAX}자 이하여야 합니다`)
+  // 공백을 뺀 출력 가능 ASCII 만 허용한다 — 정규화 없이 UTF-8 바이트가 곧 같은 키가 된다
+  .regex(/^[\x21-\x7E]+$/, '암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다');
 
 const scryptAsync = promisify(scrypt) as (
   password: Buffer,
@@ -44,14 +50,22 @@ const scryptAsync = promisify(scrypt) as (
   options: { N: number; r: number; p: number; maxmem: number },
 ) => Promise<Buffer>;
 
-// NFC 정규화 후 UTF-8 로 키를 만든다 — 이벤트 루프를 막지 않도록 비동기
-function deriveKey(passphrase: string, salt: Buffer): Promise<Buffer> {
-  return scryptAsync(Buffer.from(passphrase.normalize('NFC'), 'utf8'), salt, KEY_LEN, {
-    N: SCRYPT_N,
-    r: SCRYPT_R,
-    p: SCRYPT_P,
-    maxmem: SCRYPT_MAXMEM,
-  });
+let activeDerivations = 0;
+
+// 이벤트 루프를 막지 않도록 비동기. 자리는 호출 즉시 동기로 잡고 끝나면 푼다
+async function deriveKey(passphrase: string, salt: Buffer): Promise<Buffer> {
+  if (activeDerivations >= MAX_CONCURRENT_DERIVATIONS) throw new AppError(503, MSG_BUSY);
+  activeDerivations += 1;
+  try {
+    return await scryptAsync(Buffer.from(passphrase, 'utf8'), salt, KEY_LEN, {
+      N: SCRYPT_N,
+      r: SCRYPT_R,
+      p: SCRYPT_P,
+      maxmem: SCRYPT_MAXMEM,
+    });
+  } finally {
+    activeDerivations -= 1;
+  }
 }
 
 export async function encryptBundle(plain: Buffer, passphrase: string): Promise<Buffer> {
