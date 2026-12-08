@@ -205,3 +205,38 @@ export interface Derivation {
   statementCount: number;
   defaults: { charset: string; collation: string };
 }
+
+// 서버 services/transfer/import.ts·merge.ts 와 같은 모양 (Database 가져오기)
+export type ImportMode = 'create' | 'append' | 'overwrite';
+
+export interface ImportChoice {
+  mode: ImportMode;
+  name?: string;
+  confirmName?: string;
+}
+
+export interface SchemaMergeReport {
+  schemaName: string;
+  status: 'created' | 'appended' | 'up-to-date' | 'rejected';
+  addedVersions: number[];
+  reason?: string;
+}
+
+export interface DatabaseImportReport {
+  uid: string;
+  name: string;
+  targetName: string | null;
+  mode: ImportMode;
+  status: 'ok' | 'up-to-date' | 'rejected' | 'needs-name';
+  schemas: SchemaMergeReport[];
+  removed?: { schemas: number; versions: number };
+  reason?: string;
+}
+
+export interface ImportReport {
+  databases: DatabaseImportReport[];
+  dropped: string[];
+  warnings: string[];
+  addedRefs: number; // 새로 이어진 매핑 수
+  applied: boolean;
+}

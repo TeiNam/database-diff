@@ -1,0 +1,125 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { ImportDialog } from '../src/features/transfer/ImportDialog';
+import { json, mockApi, renderWithProviders } from './render';
+
+const PREVIEW = '/api/databases/import/preview';
+const APPLY = '/api/databases/import';
+const schema = (schemaName: string, status: string, addedVersions: number[] = []) => ({ schemaName, status, addedVersions });
+const dbReport = (over: object = {}) => ({ uid: 'u1', name: 'shop', targetName: 'shop', mode: 'append', status: 'ok', schemas: [schema('app', 'appended', [3, 4])], ...over });
+const report = (databases: object[], over: object = {}) => ({ databases, dropped: [], warnings: [], addedRefs: 0, applied: false, ...over });
+const choicesOf = (init: RequestInit) => (init.body as FormData).get('choices');
+const pickFile = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.upload(screen.getByLabelText('파일 선택'), new File(['x'], 'shop.tdm'));
+const previewCalls = (calls: { url: string; init: RequestInit }[]) => calls.filter((c) => c.url === PREVIEW);
+
+describe('ImportDialog', () => {
+  it('미리보기 요약을 보여 주고 가져온다', async () => {
+    const dropped = '`a › s` → `shop › app` DMS 매핑';
+    const calls = mockApi({
+      [PREVIEW]: report([dbReport()], { dropped: [dropped] }),
+      [APPLY]: report([dbReport()], { applied: true }),
+    });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    expect(await screen.findByText('app: v3, v4 추가')).toBeInTheDocument();
+    expect(screen.getByText(dropped)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '가져오기' }));
+    expect(await screen.findByText('가져왔습니다')).toBeInTheDocument();
+    expect(choicesOf(calls.find((c) => c.url === APPLY)!.init)).toBe('{}');
+    expect(screen.getAllByRole('button', { name: '닫기' })).toHaveLength(2); // 머리글 X 와 하단 버튼
+  });
+
+  it('덮어쓰기는 이름을 맞게 입력해야 켜진다', async () => {
+    const overwrite = dbReport({ mode: 'overwrite', schemas: [schema('app', 'created')], removed: { schemas: 2, versions: 5 } });
+    const calls = mockApi({
+      [PREVIEW]: (init: RequestInit) => (choicesOf(init) === '{}' ? report([dbReport()]) : report([overwrite])),
+      [APPLY]: report([overwrite], { applied: true }),
+    });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: v3, v4 추가');
+    await user.click(screen.getByRole('radio', { name: '덮어쓰기' }));
+    expect(await screen.findByText('Schema 2개 · 버전 5개가 지워집니다')).toBeInTheDocument();
+    const previews = previewCalls(calls);
+    expect(previews).toHaveLength(2);
+    expect(choicesOf(previews[1]!.init)).toBe('{"u1":{"mode":"overwrite"}}');
+    const apply = screen.getByRole('button', { name: '가져오기' });
+    expect(apply).toBeDisabled();
+    await user.type(screen.getByLabelText('확인할 이름'), 'sho');
+    expect(apply).toBeDisabled();
+    await user.type(screen.getByLabelText('확인할 이름'), 'p');
+    expect(apply).toBeEnabled();
+    expect(previewCalls(calls)).toHaveLength(2); // 확인 이름은 미리보기를 다시 보내지 않는다
+    await user.click(apply);
+    await screen.findByText('가져왔습니다');
+    expect(choicesOf(calls.find((c) => c.url === APPLY)!.init)).toBe('{"u1":{"mode":"overwrite","confirmName":"shop"}}');
+  });
+
+  it('거부 사유를 alert 로 보이고 가져오기를 막는다', async () => {
+    mockApi({ [PREVIEW]: report([dbReport({ status: 'rejected', reason: '다른 서버의 파일입니다', schemas: [] })]) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('다른 서버의 파일입니다');
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
+  });
+
+  it('이름이 겹치면 새 이름을 받는다', async () => {
+    const calls = mockApi({
+      [PREVIEW]: (init: RequestInit) => (choicesOf(init) === '{}'
+        ? report([dbReport({ targetName: null, mode: 'create', status: 'needs-name', schemas: [schema('app', 'created', [1])] })])
+        : report([dbReport({ targetName: null, mode: 'create', status: 'ok', schemas: [schema('app', 'created', [1])] })])),
+    });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    const input = await screen.findByLabelText('새 이름');
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
+    await user.type(input, 'shop-2');
+    await user.tab();
+    await waitFor(() => expect(previewCalls(calls)).toHaveLength(2));
+    expect(choicesOf(previewCalls(calls)[1]!.init)).toBe('{"u1":{"mode":"create","name":"shop-2"}}');
+    expect(await screen.findByText('새 Database `shop-2` (Schema 1개, 버전 1개)')).toBeInTheDocument();
+    expect(screen.getByLabelText('새 이름')).toHaveValue('shop-2');
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeEnabled();
+  });
+
+  it('모두 최신이어도 새로 이어질 매핑이 있으면 켜진다', async () => {
+    const upToDate = dbReport({ status: 'up-to-date', schemas: [schema('app', 'up-to-date')] });
+    mockApi({ [PREVIEW]: (init: RequestInit) => json(report([upToDate], { addedRefs: (init.body as FormData).get('choices') === '{}' ? 1 : 0 })) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: 최신');
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeEnabled();
+  });
+
+  it('모두 최신이고 매핑도 없으면 꺼진다', async () => {
+    mockApi({ [PREVIEW]: report([dbReport({ status: 'up-to-date', schemas: [schema('app', 'up-to-date')] })]) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: 최신');
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
+  });
+
+  it('적용이 409 면 보고서를 갱신하고 대화상자를 유지한다', async () => {
+    const rejected = dbReport({ status: 'rejected', reason: '확인용 이름이 일치하지 않습니다' });
+    mockApi({
+      [PREVIEW]: report([dbReport()]),
+      [APPLY]: json({ error: '가져올 수 없는 Database 가 있습니다', details: report([rejected]) }, 409),
+    });
+    const onClose = vi.fn();
+    renderWithProviders(<ImportDialog onClose={onClose} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await user.click(await screen.findByRole('button', { name: '가져오기' }));
+    expect((await screen.findAllByRole('alert')).map((e) => e.textContent).join('|')).toContain('확인용 이름이 일치하지 않습니다');
+    expect(screen.getByText('가져올 수 없는 Database 가 있습니다')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

@@ -2,7 +2,7 @@ import type { RenameMapping } from '@tdm/core';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, ApiError } from './client';
-import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, DiffResponse, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
+import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
 
 export const queryKeys = {
   me: ['me'] as const,
@@ -126,6 +126,32 @@ export function useUpload() {
       client.invalidateQueries({ queryKey: ['versions'] });
       client.invalidateQueries({ queryKey: ['object-history'] }); // 새 버전으로 객체 리비전이 늘어난다
     },
+  });
+}
+
+export interface ImportInput {
+  file: File;
+  choices: Record<string, ImportChoice>;
+}
+
+const postImport = (path: string, { file, choices }: ImportInput) => {
+  const form = new FormData();
+  form.append('choices', JSON.stringify(choices));
+  form.append('files', file, file.name);
+  return api<ImportReport>(path, { method: 'POST', form });
+};
+
+// 가져오기 미리보기 (dry run, 아무것도 쓰지 않는다)
+export function useImportPreview() {
+  return useMutation<ImportReport, ApiError, ImportInput>({ mutationFn: (input) => postImport('/databases/import/preview', input) });
+}
+
+export function useImportDatabases() {
+  const client = useQueryClient();
+  return useMutation<ImportReport, ApiError, ImportInput>({
+    mutationFn: (input) => postImport('/databases/import', input),
+    // 덮어쓰기는 Schema·버전 id 를 새로 매기고 매핑도 바뀌므로 열려 있는 모든 화면의 캐시를 버린다
+    onSuccess: () => client.invalidateQueries(),
   });
 }
 
