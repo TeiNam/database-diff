@@ -186,7 +186,7 @@ describe('Database 내보내기·가져오기 API', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe(BLOCKED);
     expect(res.json().details).toMatchObject({ applied: false, databases: [{ status: 'needs-name' }] });
-    expect((await upload(tgt, '/api/databases/import', tgt.admin, Buffer.from('not a sqlite file'))).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await upload(tgt, '/api/databases/import', tgt.admin, Buffer.from('not a sqlite file'))).statusCode).toBe(400);
     expect(importTmp()).toBe(before);
   });
 

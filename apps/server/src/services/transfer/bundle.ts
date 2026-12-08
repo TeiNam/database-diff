@@ -84,13 +84,21 @@ function verifyHashes(db: Db): void {
 
 const FILE_ONLY = new Set(['transfer_meta', 'transfer_refs']);
 
-// 표·인덱스 이름과 표별 열 구성(이름·타입·NOT NULL·PK)만 비교한다. SQLite 빌드마다 다른 DDL 원문은 비교하지 않는다
+// 표·인덱스 이름과 표마다 열(이름·타입·NOT NULL·PK)·인덱스(자동 인덱스 포함: UNIQUE·출처·부분 여부, 키 열·순서·콜레이션)·외래 키를 비교한다.
+// 가져오기(merge)는 UNIQUE·FK 를 믿고 쓰므로 제약을 뺀 파일도 거른다. SQLite 빌드마다 다른 DDL 원문은 비교하지 않고 PRAGMA 가 정규화한 값만 본다.
+// 이름은 파일에서 온 값이라 SQL 에 끼우지 않고 pragma 함수에 바인딩한다
 function structureOf(db: Db): unknown {
   const objects = all<{ type: string; name: string }>(db, "SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name").filter((o) => !FILE_ONLY.has(o.name));
-  const columns = objects
+  const tables = objects
     .filter((o) => o.type === 'table')
-    .map((o) => ({ table: o.name, cols: all<{ name: string; type: string; notnull: number; pk: number }>(db, `PRAGMA table_xinfo("${o.name}")`).map(({ name, type, notnull, pk }) => ({ name, type, notnull, pk })) }));
-  return { objects, columns };
+    .map(({ name: table }) => ({
+      table,
+      cols: all(db, 'SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?)', table),
+      indexes: all<{ name: string }>(db, 'SELECT name, "unique", origin, partial FROM pragma_index_list(?) ORDER BY name', table)
+        .map((index) => ({ ...index, keys: all(db, 'SELECT seqno, cid, name, "desc", coll, "key" FROM pragma_index_xinfo(?) ORDER BY seqno', index.name) })),
+      foreignKeys: all(db, 'SELECT id, seq, "table", "from", "to", on_update, on_delete, "match" FROM pragma_foreign_key_list(?) ORDER BY id, seq', table),
+    }));
+  return { objects, tables };
 }
 
 function sameStructure(db: Db): boolean {

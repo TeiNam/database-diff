@@ -33,7 +33,7 @@ const MigrationRevisionSchema = z.object({
   source: z.string(),
 });
 
-const sameSchema = (a: SchemaKey, b: SchemaKey) => a.dbUid === b.dbUid && a.schemaName === b.schemaName;
+export const sameSchema = (a: SchemaKey, b: SchemaKey): boolean => a.dbUid === b.dbUid && a.schemaName === b.schemaName;
 
 // 받은 파일의 transfer_refs.payload 검증용. 가져올 때 SQLite 제약 오류로 터지지 않도록 불변식도 여기서 거른다
 export const MappingRefSchema: z.ZodType<MappingRef> = z.discriminatedUnion('kind', [

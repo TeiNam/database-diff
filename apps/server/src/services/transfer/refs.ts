@@ -103,6 +103,8 @@ const schemaIdOf = (db: Db, k: SchemaKey) => one<{ id: number }>(db, SCHEMA_ID, 
 const versionIdOf = (db: Db, k: VersionKey) => one<{ id: number }>(db, VERSION_ID, k.dbUid, k.schemaName, k.versionNo)?.id;
 const schemaLabel = (k: SchemaKey) => `\`${k.dbName} › ${k.schemaName}\``;
 const versionLabel = (k: VersionKey) => `\`${k.dbName} › ${k.schemaName} v${k.versionNo}\``;
+// DMS 매핑 쌍 표시. 가져오기가 거부 대신 남기는 경고(import.ts)도 같은 형식을 쓴다
+export const migrationPairLabel = (ref: { from: SchemaKey; to: SchemaKey }) => `${schemaLabel(ref.from)} → ${schemaLabel(ref.to)}`;
 
 // 순서와 만든 사람은 보지 않는다
 const renameSetKey = (rows: readonly RenameRow[]) => rows.map((r) => JSON.stringify([r.kind, r.tableName, r.oldName, r.newName])).toSorted().join('\n');
@@ -143,7 +145,7 @@ function applyRenameSet(db: Db, ref: RenameSetRef, userIdFor: UserIdFor): Outcom
 // 버전 이어 붙이기(merge.ts)와 같은 규칙: 파일 리비전이 대상의 앞부분이면(뒤처진 파일·빈 파일·같은 파일) 붙일 것이 없고,
 // 대상이 파일의 앞부분이면 그 뒤를 같은 번호로 붙이되 대상에서 지운 번호는 되살리지 않는다. 어느 쪽도 아니면 갈라졌다
 function applyMigrationPair(db: Db, ref: MigrationPairRef, userIdFor: UserIdFor): Outcome {
-  const label = `${schemaLabel(ref.from)} → ${schemaLabel(ref.to)}`;
+  const label = migrationPairLabel(ref);
   const fromId = schemaIdOf(db, ref.from);
   const toId = schemaIdOf(db, ref.to);
   if (fromId === undefined || toId === undefined) return { dropped: `${label} DMS 매핑` };

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,6 +10,7 @@ import { uploadMigration } from '../src/services/migration-service';
 import { openBundle } from '../src/services/transfer/bundle';
 import { exportDatabases } from '../src/services/transfer/export';
 import type { MappingRef } from '../src/services/transfer/format';
+import { importBundle } from '../src/services/transfer/import';
 import { dmsFixture, seedUser } from './helpers';
 
 let dirs: string[] = [];
@@ -56,6 +57,17 @@ async function tweaked(edit: (file: DatabaseSync) => void): Promise<string> {
   }
   return path;
 }
+
+// 표를 DDL 원문의 from 을 to 로 바꿔 다시 만든다: 새 표로 행을 옮기고 이름을 바꾼 뒤, 표와 함께 지워진 이름 있는 인덱스를 다시 만든다
+const rebuilt = (table: string, from: string, to: string) => (file: DatabaseSync) => {
+  const { sql } = one<{ sql: string }>(file, "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", table)!;
+  if (!sql.includes(from)) throw new Error(`${table} 의 DDL 에 \`${from}\` 이 없습니다`);
+  const indexes = all<{ sql: string }>(file, "SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL", table);
+  file.exec('PRAGMA foreign_keys = OFF');
+  file.exec(sql.replace(from, to).replace(`CREATE TABLE ${table}`, `CREATE TABLE ${table}_new`));
+  file.exec(`INSERT INTO ${table}_new SELECT * FROM ${table}; DROP TABLE ${table}; ALTER TABLE ${table}_new RENAME TO ${table}`);
+  for (const index of indexes) file.exec(index.sql);
+};
 
 const open = (path: string) => {
   const b = openBundle(path);
@@ -150,6 +162,42 @@ describe('받은 .tdm 파일 열기', () => {
   it('표 구조가 다른 파일은 거부한다', async () => {
     const path = await tweaked((f) => f.exec('ALTER TABLE databases ADD COLUMN extra TEXT'));
     expect(() => openBundle(path)).toThrow('내보내기 파일의 표 구조가 이 앱과 다릅니다');
+  });
+
+  // 열은 같고 제약만 뺀 표 — 가져오기(merge)가 기대는 UNIQUE·FK 가 없으면 받지 않는다
+  it.each([
+    ['UNIQUE 를 뺀 databases', 'databases', 'name TEXT NOT NULL UNIQUE', 'name TEXT NOT NULL'],
+    ['외래 키를 뺀 schemas', 'schemas', 'database_id INTEGER NOT NULL REFERENCES databases(id) ON DELETE CASCADE', 'database_id INTEGER NOT NULL'],
+  ])('%s 로 다시 만든 파일은 거부한다', async (_label, table, from, to) => {
+    const path = await tweaked(rebuilt(table, from, to));
+    expect(() => openBundle(path)).toThrow(expect.objectContaining({ status: 400, message: '내보내기 파일의 표 구조가 이 앱과 다릅니다' }));
+  });
+
+  it('예전 user_version 파일은 마이그레이션해서 받고, uid 가 없던 Database 는 새 uid 를 받는다', async () => {
+    // 010 이전 모습: uid 열이 없다. ref 는 uid 로 Database 를 가리키므로 비운다
+    const path = await tweaked((f) => f.exec('DELETE FROM transfer_refs; DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; PRAGMA user_version = 9'));
+    const target = openDb(':memory:');
+    const importer = await seedUser(target, 'root', 'admin');
+    const report = importBundle(target, path, { choices: {}, importerId: importer.id, dryRun: false });
+    expect(report.databases.map((d) => [d.name, d.mode, d.status])).toEqual([['A', 'create', 'ok'], ['C', 'create', 'ok']]);
+    const uids = all<{ uid: string }>(target, 'SELECT uid FROM databases ORDER BY name').map((d) => d.uid);
+    expect(uids).toHaveLength(2);
+    expect(uids.every((uid) => /^[0-9a-f]{32}$/.test(uid))).toBe(true);
+    expect(uids).not.toContain(A_UID); // 원본 A 의 uid 가 아니라 마이그레이션이 새로 매긴 값이다
+    expect(new Set(uids).size).toBe(2);
+  });
+
+  it('페이지가 깨진 파일은 무결성 검사로 거부한다', async () => {
+    const path = tmpFile(await exported());
+    const file = new DatabaseSync(path);
+    const pageSize = one<{ page_size: number }>(file, 'PRAGMA page_size')!.page_size;
+    const middle = Math.floor(one<{ page_count: number }>(file, 'PRAGMA page_count')!.page_count / 2); // 0부터 센 페이지 — 첫 페이지(머리글)가 아니다
+    file.close();
+    // 머리글은 그대로 두고 가운데 페이지 하나를 덮어쓴다 — application_id 검사는 통과하고 integrity_check 가 잡는다
+    const data = readFileSync(path);
+    data.fill(0xff, middle * pageSize, (middle + 1) * pageSize);
+    writeFileSync(path, data);
+    expect(() => openBundle(path)).toThrow(expect.objectContaining({ status: 400, message: '내보내기 파일이 손상되었습니다' }));
   });
 
   // 가져오기는 이 해시로 이력을 맞대고 리비전을 재사용하므로 파일이 준 값을 내용과 대조한다

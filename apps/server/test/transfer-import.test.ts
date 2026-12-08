@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { all, one, openDb, type Db } from '../src/db/connection';
 import { getTree, updateDatabase } from '../src/repos/catalog';
 import { JUDGE_REV } from '../src/repos/evidence';
-import { getMigrationSource, listMigrations } from '../src/repos/migrations';
+import { deleteMigration, getMigrationSource, listMigrations } from '../src/repos/migrations';
 import { listRenames, replaceRenames } from '../src/repos/renames';
 import { createUser } from '../src/repos/users';
 import { listVersions, loadVersion } from '../src/repos/versions';
@@ -15,6 +15,7 @@ import { ingest } from '../src/services/ingest';
 import * as backfill from '../src/services/evidence-backfill';
 import { uploadMigration } from '../src/services/migration-service';
 import { exportDatabases } from '../src/services/transfer/export';
+import { COPIED_TABLES } from '../src/services/transfer/format';
 import { importBundle, ImportChoicesSchema, type ImportChoice } from '../src/services/transfer/import';
 import { collectMappingRefs } from '../src/services/transfer/refs';
 import { deriveVersion, dmsFixture } from './helpers';
@@ -109,6 +110,10 @@ describe('Database 가져오기', () => {
       dropped: [], warnings: [], addedRefs: 3, applied: true, // rename A v1↔v2, ALTER 가 저장한 빈 rename C v1↔v2, DMS A→C
     });
     expect(picture(ctx.tgt, ['A', 'C'])).toEqual(picture(ctx.src, ['A', 'C']));
+    // 표류 방지: 행을 그대로 옮기는 표마다 행 수가 같다. 원본이 모든 표에 행을 가져야 가져오기가 표 하나를 빠뜨렸을 때 실패한다
+    const rowCounts = (db: Db) => COPIED_TABLES.map((table) => [table, one<{ n: number }>(db, `SELECT count(*) AS n FROM ${table}`)!.n]);
+    expect(rowCounts(ctx.src).filter(([, n]) => n === 0)).toEqual([]);
+    expect(rowCounts(ctx.tgt)).toEqual(rowCounts(ctx.src));
   });
 
   it('이름이 같고 uid 가 다르면 needs-name, 새 이름을 주면 만든다', () => {
@@ -222,6 +227,29 @@ describe('Database 가져오기', () => {
     });
     expect(dmsOf(ctx.tgt)).toEqual([[1, MAPPING]]);
     expect(listRenames(ctx.tgt, versionIdOf(ctx.tgt, 'A', 1), versionIdOf(ctx.tgt, 'C', 1))).toEqual(serverRenames);
+  });
+
+  // Ruling 21: rename 매핑처럼 이 서버의 것을 유지하고 경고한다. 갈라진 파일 리비전도, 이 서버가 지운 번호의 파일 리비전도 붙이지 않는다
+  it.each([
+    ['이 서버 r1·r2, 파일 r1·r2\' (갈라짐)', (ctx: ReturnType<typeof setup>) => { uploadDms(ctx.tgt); uploadDms(ctx.tgt); }, [[2, MAPPING], [1, MAPPING]]],
+    ['이 서버가 리비전을 모두 지웠다 (쌍이 다음 번호를 기억한다)', (ctx: ReturnType<typeof setup>) => {
+      for (const id of [uploadDms(ctx.tgt).migration.id, uploadDms(ctx.tgt).migration.id]) deleteMigration(ctx.tgt, id);
+    }, []],
+  ] as const)('덮어쓰기에서 보존한 DMS 매핑과 같은 쌍의 파일 매핑이 맞지 않으면 이 서버의 것을 유지한다: %s', (_label, serverDms, kept) => {
+    const ctx = setup();
+    ctx.importFile(ctx.exported('A', 'C'));
+    serverDms(ctx);
+    uploadDms(ctx.src); // 파일 r1
+    uploadDms(ctx.src, OTHER_MAPPING); // 파일 r2' (다른 원문)
+    const uid = uidOf(ctx.src, 'C');
+    expect(ctx.importFile(ctx.exported('C'), { [uid]: { mode: 'overwrite', confirmName: 'C' } })).toEqual({
+      databases: [{ uid, name: 'C', targetName: 'C', mode: 'overwrite', status: 'ok', schemas: [created('newapp', [1])], removed: { schemas: 1, versions: 1 } }],
+      dropped: [],
+      warnings: ['이 서버의 `A › legacy` → `C › newapp` DMS 매핑을 유지했습니다 (파일의 것과 갈라짐)'],
+      addedRefs: 1, // 보존한 이 서버의 매핑을 다시 이은 것
+      applied: true,
+    });
+    expect(dmsOf(ctx.tgt)).toEqual(kept);
   });
 
   it('ref 거부는 그 ref 의 첫 Database 에 붙고, 양쪽을 덮어쓰면 파일의 매핑을 받는다', () => {
