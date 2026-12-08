@@ -29,4 +29,17 @@ describe('ExportDialog', () => {
     expect(off).toHaveAttribute('aria-disabled', 'true');
     expect(off).not.toHaveAttribute('href');
   });
+
+  it('Tab 순환에 다운로드 링크가 포함된다', async () => {
+    mockApi({ '/api/tree': TREE, '/api/databases/links': [] });
+    renderWithProviders(<ExportDialog initialIds={[1]} onClose={() => undefined} />);
+    const user = userEvent.setup();
+    const link = await screen.findByRole('link', { name: '내보내기 (1개)' });
+    const first = screen.getAllByRole('button', { name: '닫기' })[0]!; // DOM 순서상 첫 요소는 머리글 X 버튼
+    link.focus();
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(link).toHaveFocus();
+  });
 });
