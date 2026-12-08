@@ -9,11 +9,11 @@ import { loadDerivation } from '../src/repos/derivations';
 import { objectHistory } from '../src/repos/objects';
 import { createUser } from '../src/repos/users';
 import { deleteVersion, getSource, listVersions, loadVersion } from '../src/repos/versions';
-import { applyAlter } from '../src/services/alter';
 import { ingest } from '../src/services/ingest';
 import { openBundle } from '../src/services/transfer/bundle';
 import { exportDatabases } from '../src/services/transfer/export';
 import { checkDatabase, mergeDatabase } from '../src/services/transfer/merge';
+import { deriveVersion } from './helpers';
 
 // td-export 0.1.52 출력 (테이블 2·뷰 2·함수 tax·프로시저 mark_paid). 세율만 바꿔 버전마다 다른 원문을 만든다 — tax 만 바뀐다
 const SHOP = readFileSync(fileURLToPath(new URL('../../../packages/core/test/fixtures/td-export-0152/shop.sql', import.meta.url)), 'utf8');
@@ -271,19 +271,10 @@ describe('Database 병합', () => {
   });
 
   describe('파생 버전', () => {
-    // ALTER 적용으로 원본에 파생 버전을 만든다 (미리보기가 돌려준 기준 지문으로 저장)
-    const alter = (db: Db, baseId: number, script: string) => {
-      const preview = applyAlter(db, { baseId, script, dryRun: true, userId: 1 });
-      if (preview.status !== 'preview') throw new Error('미리보기가 아닙니다');
-      const saved = applyAlter(db, { baseId, script, expectedBase: preview.base, userId: 1 });
-      if (saved.status !== 'ok') throw new Error('새 버전을 만들지 않았습니다');
-      return saved;
-    };
-
     it('파생 버전의 기준 버전을 다시 잇는다', () => {
       const ctx = setup();
       const v1 = ctx.put(shop('0.1'));
-      const v2 = alter(ctx.src, v1.versionId, 'ALTER TABLE orders ADD COLUMN memo TEXT;');
+      const v2 = deriveVersion(ctx.src, v1.versionId, 'ALTER TABLE orders ADD COLUMN memo TEXT;');
       ctx.merge(ctx.exported());
       const target = versionIdOf(ctx.tgt, 1);
       expect(target).not.toBe(v1.versionId); // 대상 id 가 원본과 다를 때만 재매핑을 확인할 수 있다
@@ -294,7 +285,7 @@ describe('Database 병합', () => {
     it('기준 버전이 파일에 없으면 NULL 로 둔다', () => {
       const ctx = setup();
       const v1 = ctx.put(shop('0.1'));
-      const v2 = alter(ctx.src, v1.versionId, 'ALTER TABLE orders ADD COLUMN memo TEXT;');
+      const v2 = deriveVersion(ctx.src, v1.versionId, 'ALTER TABLE orders ADD COLUMN memo TEXT;');
       deleteVersion(ctx.src, v1.versionId);
       ctx.merge(ctx.exported());
       expect(loadDerivation(ctx.tgt, versionIdOf(ctx.tgt, 2))).toEqual({ ...loadDerivation(ctx.src, v2.versionId), baseVersionId: null });

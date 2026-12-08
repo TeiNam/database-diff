@@ -15,7 +15,9 @@ export type MappingRef =
   | { kind: 'rename_set'; base: VersionKey; target: VersionKey; mappings: RenameRow[] }
   | { kind: 'migration_pair'; from: SchemaKey; to: SchemaKey; nextRevision: number; revisions: MigrationRevision[] };
 
-const SchemaKeySchema = z.object({ dbUid: z.string().regex(/^[0-9a-f]{32}$/), dbName: z.string(), schemaName: z.string() });
+// Database uid: 소문자 hex 32자 (catalog.newDatabaseUid 와 같은 형식)
+export const DatabaseUidSchema = z.string().regex(/^[0-9a-f]{32}$/);
+const SchemaKeySchema = z.object({ dbUid: DatabaseUidSchema, dbName: z.string(), schemaName: z.string() });
 const VersionKeySchema = SchemaKeySchema.extend({ versionNo: z.number().int().positive() });
 // table 매핑에는 table_name 이 없고 column·index 매핑에는 있다 (rename_mappings 의 CHECK 와 같다)
 const RenameRowSchema = z

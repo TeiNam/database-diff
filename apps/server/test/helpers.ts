@@ -6,6 +6,7 @@ import { hashPassword } from '../src/auth/password';
 import type { Config } from '../src/config';
 import { all, openDb, type Db } from '../src/db/connection';
 import { createUser, type Role } from '../src/repos/users';
+import { applyAlter } from '../src/services/alter';
 import { ingest } from '../src/services/ingest';
 
 export const PASSWORD = 'password-1234';
@@ -85,4 +86,13 @@ export function ingestLegacy(db: Db, input: Parameters<typeof ingest>[1]): Retur
     db.exec('DROP TABLE schema_version_evidence');
     if (needsUid) db.exec('ALTER TABLE databases DROP COLUMN uid');
   }
+}
+
+// ALTER 적용으로 파생 버전을 만든다 (미리보기가 돌려준 기준 지문으로 저장)
+export function deriveVersion(db: Db, baseId: number, script: string) {
+  const preview = applyAlter(db, { baseId, script, dryRun: true, userId: 1 });
+  if (preview.status !== 'preview') throw new Error('미리보기가 아닙니다');
+  const saved = applyAlter(db, { baseId, script, expectedBase: preview.base, userId: 1 });
+  if (saved.status !== 'ok') throw new Error('새 버전을 만들지 않았습니다');
+  return saved;
 }
