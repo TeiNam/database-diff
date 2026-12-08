@@ -23,9 +23,36 @@ export async function api<T>(path: string, init: { method?: string; json?: unkno
   const res = await fetch(`/api${path}`, { method, headers, body, credentials: 'same-origin' });
   const isJson = res.headers.get('content-type')?.includes('application/json') ?? false;
   const data = isJson ? await res.json() : undefined;
-  if (!res.ok) {
-    if (res.status === 401) window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
-    throw new ApiError(res.status, data?.error ?? `요청을 처리하지 못했습니다 (${res.status})`, data?.details);
-  }
+  if (!res.ok) throwApiError(res, data);
   return data as T;
+}
+
+// 오류 응답 → ApiError (401 이면 로그인 만료 이벤트도 보낸다)
+function throwApiError(res: Response, data?: { error?: string; details?: unknown }): never {
+  if (res.status === 401) window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  throw new ApiError(res.status, data?.error ?? `요청을 처리하지 못했습니다 (${res.status})`, data?.details);
+}
+
+// content-disposition 의 파일 이름: filename*=UTF-8''… 우선, 없으면 filename="…"
+function filenameOf(header: string | null): string {
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '')?.[1];
+  if (star) {
+    try { return decodeURIComponent(star); } catch { /* 잘못된 인코딩이면 아래로 */ }
+  }
+  return /filename="([^"]*)"/i.exec(header ?? '')?.[1] ?? 'download';
+}
+
+// JSON 을 POST 하고 파일 응답을 받는다 (내보내기). 오류는 api() 와 같은 ApiError
+export async function apiDownload(path: string, json: unknown): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'tdm', 'Content-Type': 'application/json' },
+    body: JSON.stringify(json),
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    const isJson = res.headers.get('content-type')?.includes('application/json') ?? false;
+    throwApiError(res, isJson ? await res.json() : undefined);
+  }
+  return { blob: await res.blob(), filename: filenameOf(res.headers.get('content-disposition')) };
 }

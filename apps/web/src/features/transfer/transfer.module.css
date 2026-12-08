@@ -1,8 +1,6 @@
 .list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-1); max-height: 280px; overflow: auto; }
 .item { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .hint { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--mod); font-size: var(--text-sm); }
-.link { display: inline-flex; align-items: center; height: 30px; padding: 0 var(--space-3); border-radius: var(--radius); font-size: var(--text-sm); font-weight: 600; text-decoration: none; background: var(--accent); border: 1px solid var(--accent); color: var(--bg); }
-.link[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
 .group { display: grid; gap: var(--space-1); margin: 0; padding: var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: var(--text-sm); }
 .group legend { font-weight: 600; padding: 0 var(--space-1); }
 .radios { display: flex; gap: var(--space-3); }
