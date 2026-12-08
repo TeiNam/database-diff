@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::apply::types::{ApplyOptions, ApplyResult, MYSQL_DEFAULTS};
+use crate::apply::types::{ApplyDefaults, ApplyError, ApplyOptions, MYSQL_DEFAULTS};
 use crate::canonical;
 use crate::completeness::UNVERIFIED_PREFIX;
 use crate::ddl::Statement;
@@ -11,7 +11,7 @@ use crate::diff::{RenameMapping, SchemaDiff};
 use crate::dms_mapping::{DmsMapping, DmsWarning, MAX_DMS_RULES};
 use crate::error::CoreError;
 use crate::migration_flow::MigrationFlow;
-use crate::model::UNIDENTIFIED_NAME;
+use crate::model::{SchemaModel, UNIDENTIFIED_NAME};
 use crate::parse_dump::ParsedDump;
 use crate::rename_check::MAPPING_CONFLICT;
 use crate::suggest::TargetSuggestion;
@@ -77,8 +77,10 @@ fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
             }
         };
     }
+    // ApplyResult 는 출력 전용이라 읽지 않는다: 그 부분(SchemaModel·RenameMapping·ApplyDefaults·ApplyError)을 왕복한다
     by_name!(
         ParsedDump,
+        SchemaModel,
         SchemaDiff,
         Statement,
         DmsMapping,
@@ -86,7 +88,8 @@ fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
         MigrationFlow,
         RenameMapping,
         ApplyOptions,
-        ApplyResult,
+        ApplyDefaults,
+        ApplyError,
         TargetSuggestion
     )
 }

@@ -55,9 +55,11 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
 
 // 비교용 정규화: undefined 속성은 없는 것으로, Map·Set 은 항목 배열로, Date 는 시각, RegExp 는 원문, 오류는 클래스 이름·문구·추가 필드로 본다.
 // 문자열의 외짝 서로게이트는 U+FFFD 로 본다 (판정 5: Rust 문자열은 외짝을 담지 못해 U+FFFD 로 낸다).
+// 유한하지 않은 수(NaN·±Infinity)는 null 로 본다 (JSON 경계와 같다: Rust 결과에서는 null 로 온다).
 // 순환 참조는 표시로 바꾼다 (지금 경로에 있는 객체만 본다 — 여러 곳에서 같은 객체를 가리키는 것은 순환이 아니다)
 function normalize(v: unknown, path: Set<object> = new Set()): unknown {
   if (typeof v === 'string') return v.replace(LONE_SURROGATE, '\ufffd');
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (v === null || typeof v !== 'object') return v;
   if (path.has(v)) return { $circular: true };
   path.add(v);

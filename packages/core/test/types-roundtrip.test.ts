@@ -49,6 +49,19 @@ describe('덤프 픽스처의 parseSqlDump·parseMdDump·suggestTarget', () => {
   ])('suggestTarget(%j)', (filename, text) => {
     expect(roundtrip('TargetSuggestion', suggestTarget(filename, text))).toBeUndefined();
   });
+
+  // 판정 4: 숫자가 아닌 SRID·KEY_BLOCK_SIZE·PARTITIONS 는 TS 에서 NaN 이고, JSON 경계를 지나면 null 이다
+  it('StoredNum 필드의 NaN 을 null 로 왕복한다', () => {
+    const parsed = parseSqlDump(
+      tdExport(
+        '/* Table : t */\nCREATE TABLE `t` (\n  `id` int NOT NULL,\n  `g` point NOT NULL /*!80003 SRID abc */,\n  KEY `ix` (`id`) KEY_BLOCK_SIZE=abc\n' +
+          ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci\n/*!50100 PARTITION BY HASH (`id`)\nPARTITIONS abc */;\n',
+      ),
+    );
+    const [table] = parsed.model.tables;
+    expect([table.columns[1].srid, table.indexes[0].keyBlockSize, table.partition?.count]).toEqual([NaN, NaN, NaN]);
+    expect(roundtrip('ParsedDump', parsed)).toBeUndefined();
+  });
 });
 
 function scenarioOf(dir: string) {
@@ -122,9 +135,11 @@ describe('ALTER 시나리오의 ApplyOptions·applyScript', () => {
     expect(new Set(ALTER_CASES.map((c) => c.result.ok))).toEqual(new Set([true, false]));
   });
 
+  // ApplyResult 는 출력 전용이라 Rust 가 읽지 않는다. 갈래의 부분을 왕복한다 (ok 리터럴은 apply/types.rs 테스트가 본다)
   it.each(ALTER_CASES)('$name', ({ opts, result }) => {
     expect(roundtrip('ApplyOptions', opts)).toBeUndefined();
-    expect(roundtrip('ApplyResult', result)).toBeUndefined();
+    const parts = result.ok ? { SchemaModel: result.model, 'RenameMapping[]': result.renames, ApplyDefaults: result.defaults } : { ApplyError: result.error };
+    for (const [typeName, value] of Object.entries(parts)) expect(roundtrip(typeName, value), typeName).toBeUndefined();
   });
 
   // 시나리오는 sqlMode 와 일부만 준 defaults 를 쓰지 않는다 (서버는 비운 값을 undefined 로 담아 보낸다)

@@ -1,8 +1,7 @@
 //! apply/types.ts: ALTER 스크립트 적용 공용 타입
 use std::sync::LazyLock;
 
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::diff::RenameMapping;
 use crate::model::SchemaModel;
@@ -45,7 +44,7 @@ pub struct ApplyError {
     pub reason: String,
 }
 
-/// TS 의 리터럴 불리언 타입(`ok: true`·`ok: false`): 그 값만 읽고 쓴다
+/// TS 의 리터럴 불리언 타입(`ok: true`·`ok: false`): 그 값을 쓴다
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiteralBool<const B: bool>;
 
@@ -55,18 +54,9 @@ impl<const B: bool> Serialize for LiteralBool<B> {
     }
 }
 
-impl<'de, const B: bool> Deserialize<'de> for LiteralBool<B> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if bool::deserialize(deserializer)? == B {
-            Ok(Self)
-        } else {
-            Err(D::Error::custom(format!("expected {B}")))
-        }
-    }
-}
-
-/// `ok` 로 가르는 유니온. Ok 의 defaults 는 MySQL 표기로 맞춘 스키마 기본값이다
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// `ok` 로 가르는 유니온. Ok 의 defaults 는 MySQL 표기로 맞춘 스키마 기본값이다.
+/// 출력 전용이라 읽지 않는다 (untagged 읽기는 SchemaModel 읽기를 한 벌 더 만들어 WASM 이 약 149 KB 커진다)
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum ApplyResult {
     Ok {
@@ -90,28 +80,37 @@ pub static MYSQL_DEFAULTS: LazyLock<ApplyDefaults> = LazyLock::new(|| ApplyDefau
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
     use super::*;
-    use crate::canonical::canonical_json;
 
-    /// ok 로 두 갈래를 가른다: ok 와 맞지 않는 필드 묶음은 읽지 않는다
+    /// 갈래마다 ok 리터럴과 그 갈래의 필드를 TS 순서로 쓴다 (f64 는 serde_json 표기라 1.0 이다)
     #[test]
-    fn apply_result_branches_on_ok() {
-        let failed = r#"{"ok":false,"error":{"index":1,"line":2,"statement":"x","reason":"y"}}"#;
-        let read: ApplyResult = serde_json::from_str(failed).unwrap();
-        assert!(matches!(read, ApplyResult::Err { .. }));
-        let canonical = |v: Value| canonical_json(&v);
+    fn apply_result_writes_ok_literal() {
+        let failed = ApplyResult::Err {
+            ok: LiteralBool,
+            error: ApplyError {
+                index: 1.0,
+                line: 2.0,
+                statement: "x".into(),
+                reason: "y".into(),
+            },
+        };
         assert_eq!(
-            canonical(serde_json::to_value(read).unwrap()),
-            canonical(serde_json::from_str(failed).unwrap())
+            serde_json::to_string(&failed).unwrap(),
+            r#"{"ok":false,"error":{"index":1.0,"line":2.0,"statement":"x","reason":"y"}}"#
         );
-        assert!(serde_json::from_str::<ApplyResult>(&failed.replace("false", "true")).is_err());
-        let done = r#"{"ok":true,"model":{"name":"s","tables":[],"views":[],"routines":[]},"applied":1,"renames":[],"defaults":{"charset":"utf8mb4","collation":"utf8mb4_bin"}}"#;
-        assert!(matches!(
-            serde_json::from_str(done).unwrap(),
-            ApplyResult::Ok { .. }
-        ));
-        assert!(serde_json::from_str::<ApplyResult>(&done.replace("true", "false")).is_err());
+        let model = r#"{"name":"s","tables":[],"views":[],"routines":[]}"#;
+        let done = ApplyResult::Ok {
+            ok: LiteralBool,
+            model: serde_json::from_str(model).unwrap(),
+            applied: 3.0,
+            renames: Vec::new(),
+            defaults: MYSQL_DEFAULTS.clone(),
+        };
+        assert_eq!(
+            serde_json::to_string(&done).unwrap(),
+            format!(
+                r#"{{"ok":true,"model":{model},"applied":3.0,"renames":[],"defaults":{{"charset":"utf8mb4","collation":"utf8mb4_0900_ai_ci"}}}}"#
+            )
+        );
     }
 }

@@ -120,6 +120,16 @@ describe('그림자 모드 (vitest 설정의 TDM_CORE_SHADOW=1)', () => {
     expect(sameShadowValue({ a: [1, 'x\udc00'], gone: undefined }, { a: [1, 'xy'] })).toBe('$.a[1]');
   });
 
+  // JSON 경계에서 유한하지 않은 수(NaN·±Infinity)는 null 이 된다. 비교도 양쪽의 유한하지 않은 수를 null 로 본다
+  it('NaN·±Infinity 는 null 과 같다고 본다', () => {
+    const pair = (ts: unknown, rust: unknown) => routed('canonicalJson', () => ts, { revive: () => rust })();
+    const rust = { srid: null, sizes: [null, null, 1] };
+    expect(pair({ srid: Number.NaN, sizes: [Infinity, -Infinity, 1] }, rust)).toBe(rust);
+    expect(() => pair({ a: Number.NaN }, { a: 0 })).toThrow('core 그림자 불일치: canonicalJson $.value.a: ts=null rust=0');
+    // null 과 키 없음은 여전히 다르다 (JSON 에서도 {"a":null} 과 {} 는 다르다)
+    expect(sameShadowValue({ a: Number.NaN }, {})).toBe('$.a');
+  });
+
   it('그림자 모드를 끄면 TS 구현은 부르지 않고 Rust 결과만 돌려준다', () => {
     vi.stubEnv('TDM_CORE_SHADOW', '');
     const tsImpl = vi.fn((_value: unknown) => 'x');
