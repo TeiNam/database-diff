@@ -60,6 +60,7 @@
 - **S8 정적 파일**은 기동 때 목록을 만들고, ETag 는 `W/"size-mtime"` 16진이다(H28).
 - **S9 동시성**: SQLite 연결 하나를 Mutex 로 감싼다. 읽기→판단→쓰기 동안 놓지 않는다(H20). scrypt·GCM 은 `spawn_blocking` 으로 돌리고, 키 생성은 동시 2개까지다(넘으면 503, H21). 비밀번호 scrypt(hash·verify)는 대기형 세마포어 4개로 묶는다. Node 의 libuv 스레드 풀 기본 크기 4와 같은 효과이고, 503 이 아니라 기다린다(2단계 Task 5 리뷰: 인증 없는 로그인 폭주가 spawn_blocking 512 스레드 × 32 MiB 를 잡는 것을 막는다).
 - **S10 시각** 형식은 `%Y-%m-%dT%H:%M:%S%.3fZ` 다. 내보내기 파일 이름은 로컬 시각이다(H19).
+- **S11 fail closed**: 앱이 쓰지 않는 인증 상태 값은 거부로 본다. `users.disabled` 가 0 이 아니면 비활성이다(Node 는 `=== 1`). 읽을 수 없는 `expires_at` 은 만료로 보고 행을 지운다(Node 는 NaN 이 되어 영영 유효하다). `TRUST_PROXY` 의 옛 IPv4 형식(`127.1`, 8진)은 기동 실패다. 확인할 수 없으면 거부한다는 보안 지침이 "버그도 그대로" 보다 제한적이어서 이긴다(Task 6). 앱이 쓰는 값으로는 생기지 않는다.
 
 ## Review Focus
 1. 권한: 역할마다 허용·거부가 Node 와 같은가. 로그인 없는 요청, viewer 의 쓰기, 남의 세션을 막는가 → Task 6·7 의 authz·users·dba 테스트
