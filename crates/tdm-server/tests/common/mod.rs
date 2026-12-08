@@ -10,6 +10,10 @@ use rusqlite::{Connection, Params};
 use serde_json::{Map, Value};
 use tdm_server::config::{Config, TrustProxy};
 
+// 골든 G6 KAT 도우미는 src 의 단위 테스트와 같은 파일을 쓴다
+#[path = "../../src/test_support.rs"]
+pub mod kat;
+
 /// helpers.ts `TEST_CONFIG`: 메모리 DB, 쿠키 Secure 끔. 프록시는 믿지 않고 웹 dist 는 없다(API 만)
 pub fn test_config() -> Config {
     Config {
