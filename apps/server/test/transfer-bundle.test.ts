@@ -137,6 +137,25 @@ describe('받은 .tdm 파일 열기', () => {
     expect(() => openBundle(path)).toThrow('내보내기 파일의 표 구조가 이 앱과 다릅니다');
   });
 
+  // 가져오기는 이 해시로 이력을 맞대고 리비전을 재사용하므로 파일이 준 값을 내용과 대조한다
+  const TAMPERED = '내보내기 파일의 내용이 해시와 맞지 않습니다 — 손상되었거나 수정된 파일입니다';
+  const FAKE_HASH = '0'.repeat(64);
+
+  it('원문 해시가 맞지 않으면 거부한다', async () => {
+    const path = await tweaked((f) => run(f, 'UPDATE schema_versions SET source_sha256 = ? WHERE id = (SELECT min(id) FROM schema_versions)', FAKE_HASH));
+    expect(() => openBundle(path)).toThrow(TAMPERED);
+  });
+
+  it('리비전 해시가 맞지 않으면 거부한다', async () => {
+    const path = await tweaked((f) => run(f, 'UPDATE object_revisions SET content_hash = ? WHERE id = (SELECT min(id) FROM object_revisions)', FAKE_HASH));
+    expect(() => openBundle(path)).toThrow(TAMPERED);
+  });
+
+  it('원문이 없는 버전은 거부한다', async () => {
+    const path = await tweaked((f) => f.exec('DELETE FROM schema_version_sources WHERE version_id = (SELECT min(id) FROM schema_versions)'));
+    expect(() => openBundle(path)).toThrow(TAMPERED);
+  });
+
   it('일관성이 깨진 파일은 외래 키 검사로 거부한다', async () => {
     const path = await tweaked((f) => {
       f.exec('PRAGMA foreign_keys = OFF');

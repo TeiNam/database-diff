@@ -135,6 +135,41 @@ describe('Database 병합', () => {
     expect(snapshot(ctx.tgt)).toEqual(before);
   });
 
+  it('파일이 대상보다 뒤처졌으면 up-to-date 이고 아무것도 쓰지 않는다', () => {
+    const ctx = setup();
+    ctx.put(shop('0.1'));
+    ctx.put(shop('0.2'));
+    const old = ctx.exported();
+    ctx.merge(old);
+    ingest(ctx.tgt, { databaseName: 'app', schemaName: 'shop', filename: 'shop.sql', text: shop('0.3'), userId: 1 }); // 대상에만 올린 v3
+    const before = snapshot(ctx.tgt);
+    expect(ctx.merge(old)).toEqual([{ schemaName: 'shop', status: 'up-to-date', addedVersions: [] }]);
+    expect(snapshot(ctx.tgt)).toEqual(before);
+  });
+
+  it('파일 Schema 에 버전이 없으면 대상이 있어도 up-to-date', () => {
+    const ctx = setup();
+    ctx.put(shop('0.1'));
+    ctx.merge(ctx.exported());
+    deleteVersion(ctx.src, versionIdOf(ctx.src, 1)); // 원본은 하나뿐인 버전을 지워 빈 Schema 가 됐다
+    const before = snapshot(ctx.tgt);
+    expect(ctx.merge(ctx.exported())).toEqual([{ schemaName: 'shop', status: 'up-to-date', addedVersions: [] }]);
+    expect(snapshot(ctx.tgt)).toEqual(before);
+  });
+
+  it('같은 번호에 다른 해시면 갈라짐으로 거부한다', () => {
+    const ctx = setup();
+    ctx.put(shop('0.1'));
+    ctx.merge(ctx.exported());
+    ingest(ctx.tgt, { databaseName: 'app', schemaName: 'shop', filename: 'shop.sql', text: shop('0.2'), userId: 1 }); // 대상 v2
+    ctx.put(shop('0.3')); // 원본 v2 (다른 원문)
+    const before = snapshot(ctx.tgt);
+    expect(ctx.merge(ctx.exported())).toEqual([
+      { schemaName: 'shop', status: 'rejected', addedVersions: [], reason: '`shop` 의 v2 부터 이력이 갈라졌습니다 — 덮어쓰기로 가져오세요' },
+    ]);
+    expect(snapshot(ctx.tgt)).toEqual(before);
+  });
+
   it('대상에만 있는 버전이 있으면 거부하고 아무것도 쓰지 않는다', () => {
     const ctx = setup();
     ctx.put(shop('0.1'));

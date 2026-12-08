@@ -1,5 +1,6 @@
 // 받은 파일의 Database 를 대상의 같은 uid Database 에 이어 붙인다 (설계 6.2·6.3). Schema 는 이름으로 짝짓고, 대상 이력이 파일 이력의
-// 앞부분일 때만 그 뒤의 버전을 같은 version_no 로 옮긴다. 트랜잭션은 호출자(가져오기)가 연다 — 한 Schema 라도 거부되면 아무것도 쓰지 않는다
+// 앞부분일 때만 그 뒤의 버전을 같은 version_no 로 옮기고, 파일이 대상 이력의 앞부분이면(뒤처진 파일) 최신으로 본다.
+// 트랜잭션은 호출자(가져오기)가 연다 — 한 Schema 라도 거부되면 아무것도 쓰지 않는다
 import { routineNameKey } from '@tdm/core';
 import { all, one, run, type Db } from '../../db/connection';
 import { routineObjectIds } from '../ingest';
@@ -47,25 +48,25 @@ const TAKE_REVISION_NO = 'UPDATE objects SET next_revision_no = next_revision_no
 const diverged = (schema: string, n: number) => `\`${schema}\` 의 v${n} 부터 이력이 갈라졌습니다 — 덮어쓰기로 가져오세요`;
 const resurrected = (schema: string, n: number) => `\`${schema}\` 에서 지운 버전 v${n} 을 되살리지 않습니다 — 덮어쓰기로 가져오세요`;
 
-const sameVersion = (a: HistoryRecord, b: HistoryRecord | undefined) =>
-  b !== undefined && a.version_no === b.version_no && a.source_sha256 === b.source_sha256 && a.model_hash === b.model_hash;
+const sameVersion = (a: HistoryRecord, b: HistoryRecord) =>
+  a.version_no === b.version_no && a.source_sha256 === b.source_sha256 && a.model_hash === b.model_hash;
+const isPrefix = (head: HistoryRecord[], of: HistoryRecord[]) => head.length <= of.length && head.every((v, i) => sameVersion(v, of[i]));
 const numbers = (history: HistoryRecord[]) => history.map((v) => Number(v.version_no));
 const isRoutineKind = (kind: string) => kind === 'function' || kind === 'procedure';
 
-// 대상 이력(T)이 파일 이력(B)의 앞부분이면 B 의 나머지를 붙인다. 대상에 Schema 가 없으면 통째로 만든다
+// 대상 이력(T)과 파일 이력(B)을 맞댄다. 대상에 Schema 가 없으면 통째로 만든다
 function judge(schemaName: string, b: HistoryRecord[], target: { next: number; history: HistoryRecord[] } | undefined): SchemaMergeReport {
   const rejected = (reason: string): SchemaMergeReport => ({ schemaName, status: 'rejected', addedVersions: [], reason });
   if (!target) return { schemaName, status: 'created', addedVersions: numbers(b) };
-  if (b.length === 0) return { schemaName, status: 'up-to-date', addedVersions: [] }; // 파일에 붙일 버전이 없다
   const t = target.history;
-  const split = t.findIndex((v, i) => !sameVersion(v, b[i]));
-  if (split >= 0) {
-    // 처음 어긋난 자리에서 번호가 작은 쪽이 처음 갈라진 버전이다 (그 번호가 한쪽에만 있거나 내용이 다르다)
-    const first = b[split] ? Math.min(t[split].version_no, b[split].version_no) : t[split].version_no;
-    return rejected(diverged(schemaName, Number(first)));
+  // 파일이 대상 이력의 앞부분이면(같은 파일, 대상에만 새 버전이 있는 오래된 파일, 빈 Schema) 붙일 것도 잃을 것도 없다
+  if (isPrefix(b, t)) return { schemaName, status: 'up-to-date', addedVersions: [] };
+  if (!isPrefix(t, b)) {
+    // 어느 쪽도 상대의 앞부분이 아니면 두 목록에 모두 있는 자리에서 처음 어긋난다. 번호가 작은 쪽이 처음 갈라진 버전이다
+    const split = t.findIndex((v, i) => !sameVersion(v, b[i]));
+    return rejected(diverged(schemaName, Math.min(Number(t[split].version_no), Number(b[split].version_no))));
   }
-  const added = b.slice(t.length);
-  if (added.length === 0) return { schemaName, status: 'up-to-date', addedVersions: [] };
+  const added = b.slice(t.length); // 비어 있지 않다 (같은 이력은 위에서 up-to-date)
   // 대상에서 맨 뒤 버전을 지웠다 — 지운 번호를 파일에서 되살리지 않는다
   if (added[0].version_no < target.next) return rejected(resurrected(schemaName, Number(added[0].version_no)));
   return { schemaName, status: 'appended', addedVersions: numbers(added) };

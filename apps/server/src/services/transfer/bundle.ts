@@ -3,11 +3,13 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { all, latestMigrationVersion, migrate, one, type Db } from '../../db/connection';
 import { AppError } from '../../errors';
+import { sha256 } from '../ingest';
 import { MappingRefSchema, TRANSFER_APP_ID, TRANSFER_FORMAT, type MappingRef } from './format';
 
 export interface Bundle { db: Db; refs: MappingRef[] }
 
 const NOT_TDM = '내보내기 파일(.tdm)이 아닙니다';
+const TAMPERED = '내보내기 파일의 내용이 해시와 맞지 않습니다 — 손상되었거나 수정된 파일입니다';
 const bad = (message: string) => new AppError(400, message);
 
 // 호출자가 bundle.db.close() 한다. 실패하면 여기서 닫고 AppError(400) 를 던진다
@@ -46,6 +48,7 @@ function verify(db: Db): MappingRef[] {
   db.exec('PRAGMA foreign_keys = ON');
   migrate(db);
   if (!sameStructure(db)) throw bad('내보내기 파일의 표 구조가 이 앱과 다릅니다'); // 옛 버전 파일은 앱 스키마로 올린다 (backfillEvidence 는 대상에 붙인 뒤 가져오기에서)
+  verifyHashes(db);
 
   if (one<{ n: number }>(db, 'SELECT count(*) AS n FROM databases')!.n === 0) throw bad('내보내기 파일에 Database 가 없습니다');
   if (all(db, 'PRAGMA foreign_key_check').length > 0) throw bad('내보내기 파일의 데이터 관계가 올바르지 않습니다');
@@ -57,6 +60,18 @@ function verify(db: Db): MappingRef[] {
       throw bad('내보내기 파일의 매핑 정보가 올바르지 않습니다');
     }
   });
+}
+
+// 가져오기는 원문 해시로 이력을 맞대고 리비전 해시로 리비전을 재사용하므로, 파일이 준 해시를 내용으로 다시 계산해 대조한다 (model_hash 는 보지 않는다).
+// 원문이 없는 버전도 대조할 수 없어 거부한다. 원문·모델이 클 수 있어 한 행씩 읽는다
+function verifyHashes(db: Db): void {
+  const rows = <T>(sql: string) => db.prepare(sql).iterate() as unknown as Iterable<T>;
+  for (const v of rows<{ source_sha256: string; source_text: unknown }>('SELECT v.source_sha256, s.source_text FROM schema_versions v LEFT JOIN schema_version_sources s ON s.version_id = v.id')) {
+    if (typeof v.source_text !== 'string' || sha256(v.source_text) !== v.source_sha256) throw bad(TAMPERED);
+  }
+  for (const r of rows<{ content_hash: string; model_json: string }>('SELECT content_hash, model_json FROM object_revisions')) {
+    if (sha256(r.model_json) !== r.content_hash) throw bad(TAMPERED);
+  }
 }
 
 const FILE_ONLY = new Set(['transfer_meta', 'transfer_refs']);

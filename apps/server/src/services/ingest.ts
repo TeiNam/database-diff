@@ -21,7 +21,7 @@ export type IngestResult =
   | { status: 'ok'; versionId: number; versionNo: number; warnings: ParseWarning[] }
   | { status: 'duplicate'; versionId: number; versionNo: number; warnings: ParseWarning[] };
 
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+export const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 // model_hash가 저장되므로 로케일과 무관한 코드 유닛 비교를 쓴다
 const byName = <T extends { name: string }>(items: T[]) => [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
