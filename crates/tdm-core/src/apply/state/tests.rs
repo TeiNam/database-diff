@@ -3,6 +3,7 @@ use super::*;
 use crate::apply::types::{DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT};
 use crate::lexer::tokenize;
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 /// state.test.ts 의 base: td-export 덤프를 parseSqlDump 로 읽은 모델 (TS 로 뽑은 JSON — parse_dump 는 Task 6 이 옮긴다)
 const BASE: &str = r#"{"name":"shop","tables":[{"kind":"table","name":"a","columns":[{"name":"id","type":"int","nullable":false,"invisible":false,"autoIncrement":false},{"name":"name","type":"varchar(10)","nullable":true,"invisible":false,"autoIncrement":false,"default":"NULL"}],"indexes":[{"name":"PRIMARY","kind":"PRIMARY","parts":[{"desc":false,"column":"id"}],"invisible":false},{"name":"idx_name","kind":"INDEX","parts":[{"desc":false,"column":"name"}],"invisible":false}],"foreignKeys":[],"checks":[],"options":[{"key":"ENGINE","value":"InnoDB"},{"key":"DEFAULT CHARSET","value":"utf8mb4"},{"key":"COLLATE","value":"utf8mb4_0900_ai_ci"}],"fidelity":"full"},{"kind":"table","name":"b","columns":[{"name":"id","type":"int","nullable":false,"invisible":false,"autoIncrement":false}],"indexes":[],"foreignKeys":[],"checks":[],"options":[{"key":"ENGINE","value":"InnoDB"},{"key":"DEFAULT CHARSET","value":"utf8mb4"},{"key":"COLLATE","value":"utf8mb4_0900_ai_ci"}],"fidelity":"full"}],"views":[],"routines":[]}"#;
@@ -15,8 +16,11 @@ fn fresh() -> State {
     initial_state(&base(), "shop", MYSQL_DEFAULTS.clone(), DEFAULT_SQL_MODE)
 }
 
-fn entries<V: Clone>(m: Option<&IndexMap<String, V>>) -> Vec<(String, V)> {
-    m.map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+/// 바깥 표(OrderedMap)·안쪽 표(IndexMap) 모두 넣은 차례로
+fn entries<'m, V: Clone + 'm>(
+    m: Option<impl IntoIterator<Item = (&'m String, &'m V)>>,
+) -> Vec<(String, V)> {
+    m.map(|m| m.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default()
 }
 
@@ -610,4 +614,67 @@ fn columns_by_name_and_find_column_take_the_first_match_ignoring_case() {
     assert_eq!(by_name.len(), 2);
     assert_eq!(by_name.get("id").map(|c| c.r#type.as_str()), Some("int"));
     assert!(same_name("İ", "i̇") && same_name("Straße", "STRAßE") && !same_name("a", "b"));
+}
+
+/// 계산량(판정 12): 이름 표 항목 하나를 옮기거나 지우는 데 테이블 수만큼 들면 1,000,000자 스크립트(apply-performance-*.test.ts)가 몇 초 걸린다.
+/// 지금은 debug 빌드에서 옮기기 약 60 ms·지우기 약 45 ms (IndexMap 일 때 release 5.5 초·0.9 초) — 느린 CI 를 생각해 넉넉히 두되 release 의 옛 동작도 걸린다
+const ORIGINS_BOUND: Duration = Duration::from_millis(500);
+
+fn table_named(template: &Table, name: String) -> Table {
+    Table {
+        name,
+        ..template.clone()
+    }
+}
+
+/// apply-performance-lists.test.ts 'CREATE TABLE 많이 + RENAME TABLE 한 문장': 테이블 19,230개를 만든 차례대로 옮긴다
+#[test]
+fn renaming_thousands_of_tables_in_creation_order_stays_within_the_bound() {
+    const TABLES: usize = 19_230; // 1,000,000 / 52
+    let template = base().tables[1].clone();
+    let mut origins = Origins::default();
+    for k in 0..TABLES {
+        track_new(
+            &mut origins,
+            &table_named(&template, format!("t{k}")),
+            false,
+        );
+    }
+    let started = Instant::now();
+    for k in 0..TABLES {
+        move_origins(&mut origins, &format!("t{k}"), &format!("bt{k}"));
+    }
+    let took = started.elapsed();
+    assert!(took < ORIGINS_BOUND, "move_origins {TABLES}번: {took:?}");
+    let renamed: Vec<String> = (0..TABLES).map(|k| format!("bt{k}")).collect();
+    assert_eq!(origins.tables.keys().cloned().collect::<Vec<_>>(), renamed);
+    assert_eq!(origins.columns.keys().cloned().collect::<Vec<_>>(), renamed);
+    assert_eq!(origins.indexes.len(), TABLES);
+}
+
+/// apply-performance-hub.test.ts '자식 테이블 DROP·CREATE 번갈아': 테이블 3,002개 가운데 하나를 10,204번 지웠다 다시 만든다
+#[test]
+fn dropping_and_recreating_one_of_thousands_of_tables_stays_within_the_bound() {
+    const TABLES: usize = 3_002;
+    const DROPS: usize = 10_204;
+    let template = base().tables[1].clone();
+    let mut origins = Origins::default();
+    for k in 0..TABLES {
+        track_new(&mut origins, &table_named(&template, format!("t{k}")), true);
+    }
+    let again = table_named(&template, "t1".into());
+    let started = Instant::now();
+    for _ in 0..DROPS {
+        forget_origins(&mut origins, &HashSet::from(["t1"]));
+        track_new(&mut origins, &again, false);
+    }
+    let took = started.elapsed();
+    assert!(took < ORIGINS_BOUND, "forget_origins {DROPS}번: {took:?}");
+    assert_eq!(origins.tables.len(), TABLES);
+    let keys: Vec<&String> = origins.tables.keys().collect();
+    assert_eq!(
+        (keys[0], keys[1], keys[TABLES - 1]),
+        (&"t0".into(), &"t2".into(), &"t1".into())
+    );
+    assert_eq!(origins.tables.get("t1"), Some(&None)); // 다시 만든 테이블은 기준 이름이 없다
 }

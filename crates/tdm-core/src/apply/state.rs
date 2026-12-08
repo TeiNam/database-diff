@@ -13,6 +13,9 @@ use crate::error::CoreError;
 use crate::js::{quote_json_string, utf16_len, utf16_slice};
 use crate::model::{Column, RoutineKind, SchemaModel, Table};
 
+pub mod ordered_map;
+pub use ordered_map::OrderedMap;
+
 /// 이 실행(applyScript)이 아는 인덱스 출처. Auto: FK 가 자동으로 만든 인덱스, User: 직접 더한 인덱스·RENAME INDEX 한 인덱스. 기준 덤프에서 온 인덱스는 표에 없다
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexProvenance {
@@ -20,15 +23,16 @@ pub enum IndexProvenance {
     User,
 }
 
-/// 지금 이름 → 기준 버전 이름 (None: 스크립트에서 새로 만든 것). 끝에서 rename 매핑을 만들므로 JS Map 처럼 넣은 차례를 지킨다 (IndexMap)
+/// 지금 이름 → 기준 버전 이름 (None: 스크립트에서 새로 만든 것). 끝에서 rename 매핑을 만들므로 JS Map 처럼 넣은 차례를 지킨다.
+/// 테이블 키 표는 수천 개라 O(1) 로 지우는 OrderedMap, 테이블 안쪽 표는 컬럼 1,017개·키 64개가 한도라 IndexMap 이다
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Origins {
-    pub tables: IndexMap<String, Option<String>>,
+    pub tables: OrderedMap<Option<String>>,
     /// 테이블(지금 이름) → (컬럼 지금 이름 → 기준 이름)
-    pub columns: IndexMap<String, IndexMap<String, Option<String>>>,
-    pub indexes: IndexMap<String, IndexMap<String, Option<String>>>,
+    pub columns: OrderedMap<IndexMap<String, Option<String>>>,
+    pub indexes: OrderedMap<IndexMap<String, Option<String>>>,
     /// 테이블(지금 이름) → (인덱스 이름 소문자 → 출처). auto-index 가 적는다
-    pub provenance: IndexMap<String, IndexMap<String, IndexProvenance>>,
+    pub provenance: OrderedMap<IndexMap<String, IndexProvenance>>,
 }
 
 /// 부모 테이블을 같은 참조 컬럼 목록으로 참조하는 FK 들. columns: 참조 컬럼 (소문자, FK 에 쓴 차례), children: 그 FK 를 가진 테이블 → 그 테이블의 FK 수.
@@ -414,7 +418,7 @@ pub fn child_tables<'s>(st: &'s State, parent: &str) -> Vec<&'s Table> {
         .into_iter()
         .filter_map(|n| table_index(st, n))
         .collect();
-    at.sort_unstable(); // 이름마다 자리가 달라 같은 값이 없다
+    at.sort(); // 판정 9: 안정 정렬만 쓴다 (이름마다 자리가 달라 같은 값은 없다)
     at.into_iter().map(|k| &st.model.tables[k]).collect()
 }
 
@@ -450,7 +454,7 @@ pub fn track_new(origins: &mut Origins, t: &Table, from_base: bool) {
 }
 
 /// 항목을 from 에서 to 로 옮긴다 (JS `m.set(to, m.get(from)); m.delete(from)`: to 가 있으면 그 자리, 없으면 맨 뒤)
-fn move_entry<V>(m: &mut IndexMap<String, V>, from: &str, to: &str) {
+fn move_entry<V>(m: &mut OrderedMap<V>, from: &str, to: &str) {
     if let Some(v) = m.shift_remove(from) {
         m.insert(to.to_owned(), v);
     }
@@ -466,14 +470,14 @@ pub fn move_origins(origins: &mut Origins, from: &str, to: &str) {
     move_entry(&mut origins.provenance, from, to);
 }
 
-/// 지운 테이블들을 추적에서 뺀다. TS 는 이름마다 Map.delete 를 부르지만 IndexMap 의 차례를 지키는 삭제는 O(n) 이라 한 번에 훑는다 (판정 12)
+/// 지운 테이블들을 추적에서 뺀다 (TS 는 이름마다 Map.delete). 차례를 지키며 이름마다 O(1) 로 지운다
 pub fn forget_origins(origins: &mut Origins, names: &HashSet<&str>) {
-    origins.tables.retain(|k, _| !names.contains(k.as_str()));
-    origins.columns.retain(|k, _| !names.contains(k.as_str()));
-    origins.indexes.retain(|k, _| !names.contains(k.as_str()));
-    origins
-        .provenance
-        .retain(|k, _| !names.contains(k.as_str()));
+    for name in names {
+        origins.tables.shift_remove(name);
+        origins.columns.shift_remove(name);
+        origins.indexes.shift_remove(name);
+        origins.provenance.shift_remove(name);
+    }
 }
 
 /// 컬럼·인덱스·제약 이름은 대소문자를 구분하지 않는다

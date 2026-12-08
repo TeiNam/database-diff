@@ -1,6 +1,7 @@
 //! BigInt 이 필요한 두 곳의 10진 정수 처리 (normalize-mysql.ts :259·:282): `BigInt(t).toString()` 은 사칙연산 없이 10진 문자열로,
-//! `BigInt(t).toString(2)` 는 분할 정복(10^(288·2^k) 거듭제곱 + Karatsuba 곱셈)으로 바꾼다 — 자리마다 ×10 하는 방법은 O(n²) 라
-//! 서버 한도(495,000자) 안의 숫자에서 V8 보다 점근적으로 느리다 (판정 12). 크레이트(dashu-int)는 WASM 을 84 KB 늘려 쓰지 않는다
+//! `BigInt(t).toString(2)` 는 분할 정복(10^(288·2^k) 거듭제곱 + Karatsuba 곱셈)으로 바꾼다 — 자리마다 ×10 하면 O(n²) 이다.
+//! 그래도 V8 보다 약 10배 느려 판정 12 의 한정된 예외다: 숫자 길이는 서버 한도 MAX_ALTER_SCRIPT(1,000,000자, apps/server/src/limits.ts)에 묶이고,
+//! 그 한도(999,950자리)에서 native 0.59~0.63 초·wasm32 0.51 초, node 0.05~0.06 초다. 크레이트(dashu-int)는 WASM 을 84 KB 늘려 쓰지 않는다
 
 /// 한 limb 에 한 번에 읽는 10진 자리 (10^9 < 2^32)
 const CHUNK: usize = 9;
