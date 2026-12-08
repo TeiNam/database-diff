@@ -2,9 +2,10 @@
 //! 증거 수준을 정하고, diff·DDL 가드는 target_evidence 의 수준만 본다: complete 가 아니면(incomplete·unknown) 부재 기반 파괴 문장
 //! — TARGET 에 없다는 이유로 나오는 DROP TABLE·VIEW·FUNCTION·PROCEDURE·COLUMN·PARTITION(행이 지워지는 파티션 재구성 포함) — 을
 //! 수동 확인으로 돌린다
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use regex_lite::{Captures, Regex};
 
 use crate::js::{SPACE_CLASS, js_trim, regex};
@@ -103,8 +104,10 @@ pub fn target_evidence(model: &SchemaModel) -> SchemaEvidence {
 /// 목록은 TS Map·Set 처럼 넣은 순서를 지킨다 (사유 문구의 변수 순서)
 #[derive(Debug, Clone, Default)]
 pub struct SqlTrail {
-    /// 아직 복원하지 않은 변수(소문자) → 저장한 줄
-    open: IndexMap<String, usize>,
+    /// 저장한 변수(소문자)를 TS Map 에 넣은 순서로 둔다. 복원하면 그 자리를 비운다 (판정 12: Map.delete 처럼 O(1))
+    saved: Vec<Option<String>>,
+    /// 아직 복원하지 않은 변수 → saved 안의 자리
+    open: HashMap<String, usize>,
     /// 첫 스키마 문장 앞에서 저장한 변수
     header: IndexSet<String>,
     /// 마지막 스키마 문장 뒤에서 복원한 변수
@@ -119,10 +122,13 @@ fn variable(c: &Captures) -> String {
 }
 
 impl SqlTrail {
-    pub fn set(&mut self, ddl: &str, line: usize) {
+    /// 줄 번호는 TS 도 읽지 않는다 (TS `set(ddl, line)` 과 같은 모양을 지킨다)
+    pub fn set(&mut self, ddl: &str, _line: usize) {
         for c in RESTORE_RE.captures_iter(ddl) {
             let v = variable(&c);
-            self.open.shift_remove(&v);
+            if let Some(at) = self.open.remove(&v) {
+                self.saved[at] = None;
+            }
             self.trailer.insert(v);
         }
         for c in SAVE_RE.captures_iter(ddl) {
@@ -130,15 +136,19 @@ impl SqlTrail {
             if !self.seen_schema && v != ROUTINE_SAVE {
                 self.header.insert(v.clone());
             }
-            // 이미 있으면 자리를 지키고 줄만 바꾼다 (Map.set)
-            self.open.insert(v, line);
+            // Map.set: 이미 있으면 자리를 지키고, 없으면(복원 뒤 다시 저장도) 끝에 넣는다
+            if !self.open.contains_key(&v) {
+                self.open.insert(v.clone(), self.saved.len());
+                self.saved.push(Some(v));
+            }
         }
     }
 
     /// 스키마 문장(CREATE …): 그 앞의 복원은 트레일러가 아니다
     pub fn schema(&mut self) {
         self.seen_schema = true;
-        self.trailer.clear();
+        // clear 는 남은 용량만큼 걸린다 (hashbrown). 새로 만들어 TS Set.clear 처럼 O(1) 로 둔다 (판정 12)
+        self.trailer = IndexSet::new();
     }
 
     pub fn header_saves(&self) -> Vec<String> {
@@ -146,7 +156,7 @@ impl SqlTrail {
     }
 
     pub fn pending(&self) -> Vec<String> {
-        self.open.keys().cloned().collect()
+        self.saved.iter().flatten().cloned().collect()
     }
 
     /// 헤더가 저장한 변수 중 하나 이상을 마지막 스키마 문장 뒤에서 되돌렸다

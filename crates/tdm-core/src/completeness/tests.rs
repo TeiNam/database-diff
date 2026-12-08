@@ -119,6 +119,28 @@ fn sql_trail_reads_every_save_and_restore_in_insertion_order() {
     }
 }
 
+/// 판정 12: 복원·스키마 문장은 TS `Map.delete`·`Set.clear` 처럼 O(1) 이다. 저장한 순서대로 많이 복원해도(앞에서 지우는
+/// shift_remove 면 제곱), 큰 트레일러 뒤에 복원·스키마 문장이 번갈아 와도(hashbrown `clear` 는 용량만큼 걸린다) 선형이다.
+/// 복원 뒤 다시 저장한 변수는 끝으로 간다
+#[test]
+fn many_saves_restores_and_schema_statements_stay_linear() {
+    const N: usize = 20_000;
+    let mut t = SqlTrail::default();
+    for i in 0..N {
+        t.set(&format!("SET @OLD_V{i}=@@V{i}"), i);
+    }
+    let restores: Vec<String> = (0..N).map(|i| format!("V{i}=@OLD_V{i}")).collect();
+    t.set(&format!("SET {}", restores.join(", ")), N);
+    for i in 0..N {
+        t.set("SET V0=@OLD_V0", N + i);
+        t.schema();
+    }
+    t.set("SET @OLD_V1=@@V1", 2 * N);
+    assert_eq!(t.pending(), ["@old_v1"]);
+    assert_eq!(t.header_saves().len(), N);
+    assert!(!t.has_trailer());
+}
+
 /// 사유 문구의 변수 순서는 SqlTrail 삽입 순서다 (pending 이 있으면 pending, 없으면 headerSaves)
 #[test]
 fn trailer_reason_lists_variables_in_trail_order() {

@@ -399,6 +399,29 @@ fn method_change_redefines_and_removal_removes() {
     );
 }
 
+/// TS: diffSchemas › 'SUBPARTITION 절 변경을 감지하고 PARTITION BY로 재정의한다' (diff.test.ts:217). 방식·식이 같아도
+/// 서브파티션 키(`SUBPARTITIONS n` 포함)가 다르면 전체 재정의다. diffTableOf 부분은 diff.ts 몫이다 (값은 TS 탐침)
+#[test]
+fn subpartition_count_change_redefines_partitioning() {
+    let sub = |n: u32| Partitioning {
+        version: "50100".into(),
+        clause: format!(
+            "PARTITION BY RANGE (year(`d`))\nSUBPARTITION BY HASH (to_days(`d`))\nSUBPARTITIONS {n}\n(PARTITION p0 VALUES LESS THAN (2000) ENGINE = InnoDB)"
+        ),
+        method: "RANGE".into(),
+        expr: "year(`d`)".into(),
+        count: StoredNum::Absent,
+        partitions: vec![def("p0", "VALUES LESS THAN (2000) ENGINE = InnoDB")],
+    };
+    assert_eq!(
+        of(sub(2), sub(4)),
+        [format!("ALTER TABLE `t` {}", sub(4).clause)]
+    );
+    let same = diff(Some(sub(2)), Some(sub(2)));
+    assert_eq!(partition_redefinition(&same), None);
+    assert!(partition_statements(&same).is_empty());
+}
+
 /// 판정 4: count 가 없거나 null 이면 1 로 본다 (`?? 1`). NaN 이면 증감이 없다
 #[test]
 fn hash_count_reads_stored_number() {
