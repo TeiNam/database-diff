@@ -40,6 +40,14 @@ Behind a reverse proxy such as nginx or ALB, the socket address of every request
 - If the database's `user_version` is newer than the latest migration the server knows (e.g. after rolling back to an older image), the server refuses to start. Restore a backup taken with that version.
 - Connection settings: WAL, `synchronous=NORMAL`, `journal_size_limit=64MB`, `busy_timeout=5000`, `foreign_keys=ON`; `PRAGMA optimize` runs on shutdown.
 
+## Operations (Database export and import)
+
+- **Other requests wait**: building an export and applying an uploaded `.tdm` file run synchronously, so the server answers no other request until a large export or import finishes. Each import preview uploads and processes the whole file again (it applies everything and rolls back), and so does the final import.
+- **Proxy body size**: the server accepts one `.tdm` file of up to 512 MB. Set the proxy's request body limit to at least that, plus a little for the multipart envelope (nginx: `client_max_body_size 520m;` — the default 1 MB rejects almost every file).
+- **Proxy read timeout**: raise the proxy's response timeout (nginx: `proxy_read_timeout`, default 60 s) above the longest export or import. If the proxy gives up first, the user sees a 504 while the server keeps going and may still commit the import — check the Database tree before importing again.
+- **Temp space**: an export writes a full copy of the app database to the OS temp directory before trimming it, and an import stores the upload there. Keep free space of at least the app database's size there.
+- **Leftover temp directories**: each request removes its `tdm-transfer-*` (export) or `tdm-import-*` (import) directory, but a crash or kill in the middle leaves it behind. Remove leftover `tdm-*` directories in the OS temp directory while the server is stopped.
+
 ## API summary
 
 All paths are under `/api`. Requests that change state must include the `X-Requested-With: tdm` header.
