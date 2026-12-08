@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AppError } from '../src/errors';
 import { afterEach, describe, expect, it } from 'vitest';
 import { decryptBundleFile, encryptBundle, PassphraseSchema } from '../src/services/transfer/crypto';
 
@@ -91,5 +92,16 @@ describe('transfer crypto', () => {
     expect(PassphraseSchema.safeParse('a'.repeat(1025)).success).toBe(false);
     expect(PassphraseSchema.safeParse('a'.repeat(8)).success).toBe(true);
     expect(PassphraseSchema.safeParse('a'.repeat(1024)).success).toBe(true);
+  });
+
+  it('디스크 오류는 암호 오류로 바꾸지 않고 그대로 올리며 출력 파일을 남기지 않는다', async () => {
+    const dir = tmp();
+    const src = join(dir, 'in.tdme');
+    const dest = join(dir, 'no-such-dir', 'out.tdm');
+    writeFileSync(src, await encryptBundle(randomBytes(100), PASS));
+    const err = await decryptBundleFile(src, dest, PASS).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(AppError);
+    expect((err as NodeJS.ErrnoException).code).toBe('ENOENT');
+    expect(existsSync(dest)).toBe(false);
   });
 });

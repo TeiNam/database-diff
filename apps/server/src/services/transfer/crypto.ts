@@ -90,8 +90,10 @@ export async function decryptBundleFile(src: string, dest: string, passphrase: s
   const input = bodyEnd >= HEADER_LEN ? createReadStream(src, { start: HEADER_LEN, end: bodyEnd }) : Readable.from([]);
   try {
     await pipeline(input, decipher, createWriteStream(dest));
-  } catch {
+  } catch (err) {
     await rm(dest, { force: true });
+    // syscall 이 있으면 디스크·I/O 오류다 — 암호 오류로 감추지 않고 그대로 올린다
+    if (err instanceof Error && 'syscall' in err) throw err;
     throw new AppError(400, MSG_WRONG);
   }
 }
