@@ -1,8 +1,20 @@
 //! WASM 경계: 함수 이름과 인자 배열 JSON 을 받아 결과 봉투 JSON 을 돌려준다
-use serde_json::{Map, Value};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 
+use crate::apply::types::{ApplyOptions, ApplyResult, MYSQL_DEFAULTS};
 use crate::canonical;
+use crate::completeness::UNVERIFIED_PREFIX;
+use crate::ddl::Statement;
+use crate::diff::{RenameMapping, SchemaDiff};
+use crate::dms_mapping::{DmsMapping, DmsWarning, MAX_DMS_RULES};
 use crate::error::CoreError;
+use crate::migration_flow::MigrationFlow;
+use crate::model::UNIDENTIFIED_NAME;
+use crate::parse_dump::ParsedDump;
+use crate::rename_check::MAPPING_CONFLICT;
+use crate::suggest::TargetSuggestion;
 
 /// 영역(모듈) 하나의 공개 함수 분기: 아는 이름이면 `Some(결과)`, 모르면 `None`
 type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
@@ -13,12 +25,24 @@ const AREAS: &[Dispatch] = &[
     test_hooks,          // 테스트 전용
 ];
 
-/// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다, packages/core/test/shadow.test.ts).
-/// `__error_for_test(kind, message, extra?)` 는 그 종류의 오류를 돌려준다. 모르는 종류는 `Error`
+/// 인자 값을 TS 타입에 대응하는 Rust 타입으로 읽는다. 타입에 맞지 않으면 경계 오류다 (판정 2)
+pub(crate) fn read_arg<T: DeserializeOwned>(name: &str, value: &Value) -> Result<T, CoreError> {
+    T::deserialize(value)
+        .map_err(|e| CoreError::error(format!("core 인자 JSON 을 읽을 수 없습니다: {name}: {e}")))
+}
+
+/// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다, packages/core/test/shadow.test.ts·types-roundtrip.test.ts)
 fn test_hooks(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
-    if name != "__error_for_test" {
-        return None;
+    match name {
+        "__error_for_test" => Some(Err(error_for_test(args))),
+        "__roundtrip_for_test" => Some(roundtrip_for_test(name, args)),
+        "__constants_for_test" => Some(Ok(constants_for_test())),
+        _ => None,
     }
+}
+
+/// `__error_for_test(kind, message, extra?)`: 그 종류의 오류. 모르는 종류는 `Error`
+fn error_for_test(args: &[Value]) -> CoreError {
     let text = |i: usize| args.get(i).and_then(Value::as_str).unwrap_or_default();
     let message = text(1);
     let mut error = match text(0) {
@@ -33,7 +57,58 @@ fn test_hooks(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
     if let Some(Value::Object(extra)) = args.get(2) {
         error.extra = extra.clone();
     }
-    Some(Err(error))
+    error
+}
+
+/// `__roundtrip_for_test(typeName, value)`: TS 타입 이름의 Rust 타입으로 읽고 다시 쓴다.
+/// `"Statement[]"` 처럼 `[]` 를 붙이면 배열로 읽어 원소마다 그 타입을 쓴다
+fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
+    let type_name = args.first().and_then(Value::as_str).unwrap_or_default();
+    let value = args.get(1).unwrap_or(&Value::Null);
+    let (element, is_array) = type_name
+        .strip_suffix("[]")
+        .map_or((type_name, false), |element| (element, true));
+    macro_rules! by_name {
+        ($($t:ident),*) => {
+            match element {
+                $(stringify!($t) if is_array => roundtrip::<Vec<$t>>(name, value),
+                  stringify!($t) => roundtrip::<$t>(name, value),)*
+                _ => Err(CoreError::error(format!("알 수 없는 core 타입: {type_name}"))),
+            }
+        };
+    }
+    by_name!(
+        ParsedDump,
+        SchemaDiff,
+        Statement,
+        DmsMapping,
+        DmsWarning,
+        MigrationFlow,
+        RenameMapping,
+        ApplyOptions,
+        ApplyResult,
+        TargetSuggestion
+    )
+}
+
+fn roundtrip<T: DeserializeOwned + Serialize>(
+    name: &str,
+    value: &Value,
+) -> Result<Value, CoreError> {
+    let typed: T = read_arg(name, value)?;
+    serde_json::to_value(typed)
+        .map_err(|e| CoreError::error(format!("core 결과를 JSON 으로 쓸 수 없습니다: {name}: {e}")))
+}
+
+/// `__constants_for_test()`: 공개 상수 5개 (TS 상수와 같은지 본다)
+fn constants_for_test() -> Value {
+    json!({
+        "MAPPING_CONFLICT": MAPPING_CONFLICT,
+        "MAX_DMS_RULES": MAX_DMS_RULES,
+        "MYSQL_DEFAULTS": *MYSQL_DEFAULTS,
+        "UNIDENTIFIED_NAME": UNIDENTIFIED_NAME,
+        "UNVERIFIED_PREFIX": UNVERIFIED_PREFIX,
+    })
 }
 
 /// `{"ok": 값}` 또는 `{"err": {"kind": TS 오류 클래스 이름, "message": 문구, …추가 필드}}`
@@ -113,5 +188,48 @@ mod tests {
     #[test]
     fn unreadable_args_are_error() {
         assert!(call("canonicalJson", "{").starts_with(r#"{"err":{"kind":"Error","message":"core 인자 JSON 을 읽을 수 없습니다: canonicalJson: "#));
+    }
+
+    #[test]
+    fn roundtrip_for_test_reads_and_writes_the_type() {
+        // 모르는 키는 버리고 struct 순서로 쓴다
+        assert_eq!(
+            call(
+                "__roundtrip_for_test",
+                r#"["TargetSuggestion",{"schemaName":"db1","x":1,"format":"sql"}]"#
+            ),
+            r#"{"ok":{"format":"sql","schemaName":"db1"}}"#
+        );
+        // `[]` 를 붙이면 배열로 읽는다. RenameMapping 은 모르는 키를 지킨다
+        assert_eq!(
+            call(
+                "__roundtrip_for_test",
+                r#"["RenameMapping[]",[{"kind":"table","from":"a","to":"b","source":"dms"}]]"#
+            ),
+            r#"{"ok":[{"kind":"table","from":"a","to":"b","source":"dms"}]}"#
+        );
+    }
+
+    #[test]
+    fn roundtrip_for_test_rejects_unknown_type_and_bad_value() {
+        assert_eq!(
+            call("__roundtrip_for_test", r#"["Nope",{}]"#),
+            r#"{"err":{"kind":"Error","message":"알 수 없는 core 타입: Nope"}}"#
+        );
+        assert_eq!(
+            call(
+                "__roundtrip_for_test",
+                r#"["DmsWarning",{"ruleId":"1","code":"weird","message":"m"}]"#
+            ),
+            r#"{"err":{"kind":"Error","message":"core 인자 JSON 을 읽을 수 없습니다: __roundtrip_for_test: unknown variant `weird`, expected one of `unsupported`, `duplicate`, `invalid`, `conflict`"}}"#
+        );
+    }
+
+    #[test]
+    fn constants_for_test_returns_public_constants() {
+        assert_eq!(
+            call("__constants_for_test", "[]"),
+            r#"{"ok":{"MAPPING_CONFLICT":"매핑 충돌","MAX_DMS_RULES":20000,"MYSQL_DEFAULTS":{"charset":"utf8mb4","collation":"utf8mb4_0900_ai_ci"},"UNIDENTIFIED_NAME":"(unknown)","UNVERIFIED_PREFIX":"TARGET 이 완전한 덤프인지 확인할 수 없음"}}"#
+        );
     }
 }

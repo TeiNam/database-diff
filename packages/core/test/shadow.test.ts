@@ -5,7 +5,7 @@ import { DigitLeadingNameError, ParseError } from '../src/cursor';
 import { DmsParseError } from '../src/dms-mapping';
 import { LexError } from '../src/lexer';
 import { callRust } from '../src/rust/runtime';
-import { routed } from '../src/rust/shadow';
+import { routed, sameShadowValue } from '../src/rust/shadow';
 import { UnsafeValueError } from '../src/sql-safety';
 
 // 던진 값을 돌려준다 (클래스까지 확인하려고)
@@ -108,6 +108,16 @@ describe('그림자 모드 (vitest 설정의 TDM_CORE_SHADOW=1)', () => {
     loop.self = loop;
     expect(pair(loop, loop)).toBe(loop);
     expect(() => pair(loop, { x: 1 })).toThrow('core 그림자 불일치: canonicalJson $.value.self: ts={"$circular":true} rust=undefined');
+  });
+
+  // 판정 5: Rust 문자열은 외짝 서로게이트를 담지 못해 U+FFFD 로 낸다. 비교는 양쪽 문자열의 외짝을 U+FFFD 로 바꿔서 본다
+  it('외짝 서로게이트가 든 TS 문자열과 U+FFFD 를 담은 Rust 문자열을 같다고 본다', () => {
+    const pair = (ts: unknown, rust: unknown) => routed('canonicalJson', () => ts, { revive: () => rust })();
+    const rust = { statement: 'a\ufffd', parts: ['\ufffdb', '😀'] };
+    expect(pair({ statement: 'a\ud83d', parts: ['\ude00b', '😀'] }, rust)).toBe(rust);
+    expect(() => pair('a\ud83d', 'a')).toThrow('core 그림자 불일치: canonicalJson $.value: ts="a\ufffd" rust="a"');
+    expect(sameShadowValue('😀\ud800x', '😀\ufffdx')).toBeUndefined();
+    expect(sameShadowValue({ a: [1, 'x\udc00'], gone: undefined }, { a: [1, 'xy'] })).toBe('$.a[1]');
   });
 
   it('그림자 모드를 끄면 TS 구현은 부르지 않고 Rust 결과만 돌려준다', () => {
