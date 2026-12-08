@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { RenameMapping } from '@tdm/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { all, one, openDb, type Db } from '../src/db/connection';
 import { getTree, updateDatabase } from '../src/repos/catalog';
 import { JUDGE_REV } from '../src/repos/evidence';
@@ -12,6 +12,7 @@ import { listRenames, replaceRenames } from '../src/repos/renames';
 import { createUser } from '../src/repos/users';
 import { listVersions, loadVersion } from '../src/repos/versions';
 import { ingest } from '../src/services/ingest';
+import * as backfill from '../src/services/evidence-backfill';
 import { uploadMigration } from '../src/services/migration-service';
 import { exportDatabases } from '../src/services/transfer/export';
 import { importBundle, ImportChoicesSchema, type ImportChoice } from '../src/services/transfer/import';
@@ -67,6 +68,7 @@ let cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups.forEach((clean) => clean());
   cleanups = [];
+  vi.restoreAllMocks();
 });
 
 // 원본(내보내는 쪽) A(As-Is legacy v1)·C(To-Be newapp v1), admin 이 올렸다. 대상 계정: root(id 1, 가져온 사람)·admin(id 2)
@@ -165,6 +167,41 @@ describe('Database 가져오기', () => {
     expect(picture(ctx.tgt, ['A'])).toEqual(picture(ctx.src, ['A']));
   });
 
+  it('덮어쓰기는 대상 이름을 유지한다', () => {
+    const ctx = setup();
+    const path = ctx.exported('A');
+    ctx.importFile(path);
+    updateDatabase(ctx.tgt, dbIdOf(ctx.tgt, 'A'), { name: 'A-ops' });
+    const uid = uidOf(ctx.src, 'A');
+    expect(ctx.importFile(path, { [uid]: { mode: 'overwrite', confirmName: 'A-ops' } }).databases).toEqual([
+      { uid, name: 'A', targetName: 'A-ops', mode: 'overwrite', status: 'ok', schemas: [created('legacy', [1])], removed: { schemas: 1, versions: 1 } },
+    ]);
+    expect(all(ctx.tgt, 'SELECT uid, name FROM databases')).toEqual([{ uid, name: 'A-ops' }]);
+    // 이름을 고르면 그 이름으로 만든다
+    ctx.importFile(path, { [uid]: { mode: 'overwrite', confirmName: 'A-ops', name: 'A-new' } });
+    expect(all(ctx.tgt, 'SELECT uid, name FROM databases')).toEqual([{ uid, name: 'A-new' }]);
+  });
+
+  it('덮어쓰기에서 고른 이름이 겹치면 409 이고 아무것도 바뀌지 않는다', () => {
+    const ctx = setup();
+    const path = ctx.exported('A');
+    ctx.importFile(path);
+    put(ctx.tgt, 'C', TO_BE); // 대상의 다른 Database C
+    const uid = uidOf(ctx.src, 'A');
+    const before = dump(ctx.tgt);
+    expect(() => ctx.importFile(path, { [uid]: { mode: 'overwrite', confirmName: 'A', name: 'C' } })).toThrow(expect.objectContaining({
+      status: 409,
+      message: BLOCKED,
+      details: expect.objectContaining({
+        databases: [{
+          uid, name: 'A', targetName: 'A', mode: 'overwrite', status: 'needs-name', schemas: [created('legacy', [1])], removed: { schemas: 1, versions: 1 },
+          reason: '같은 이름의 다른 Database `C` 가 있습니다 — 새 이름을 입력하세요',
+        }],
+      }),
+    }));
+    expect(dump(ctx.tgt)).toEqual(before);
+  });
+
   it('덮어쓰기는 다른 Database 에 걸린 DMS 매핑을 보존한다', () => {
     const ctx = setup();
     ctx.importFile(ctx.exported('A', 'C'));
@@ -227,6 +264,23 @@ describe('Database 가져오기', () => {
     expect(dump(ctx.tgt)).toEqual(before);
   });
 
+  it('막힌 Database 에 닿는 매핑은 미리보기에 버려질 매핑으로 나오지 않는다', () => {
+    const ctx = setup();
+    ctx.importFile(ctx.exported('A'));
+    uploadDms(ctx.src); // A→C
+    put(ctx.tgt, 'C', TO_BE); // 대상이 따로 만든 같은 이름의 C — 파일의 C 는 needs-name
+    const needsName = ctx.preview(ctx.exported('C'));
+    expect(needsName.databases.map((d) => d.status)).toEqual(['needs-name']);
+    expect(needsName).toMatchObject({ dropped: [], warnings: [], addedRefs: 0 });
+    // Schema 가 거부된 Database 도 같다: 판정했다면 rename 은 대상의 다른 v2 에 붙고(added) A→C 는 빠졌을 것이다(dropped)
+    put(ctx.tgt, 'A', variant(1)); // 대상 A v2
+    put(ctx.src, 'A', variant(2)); // 원본 A v2 (갈라짐)
+    replaceRenames(ctx.src, versionIdOf(ctx.src, 'A', 1), versionIdOf(ctx.src, 'A', 2), [{ kind: 'table', from: 'tb_cust', to: 'customer' }], 1);
+    const rejected = ctx.preview(ctx.exported('A'));
+    expect(rejected.databases.map((d) => d.status)).toEqual(['rejected']);
+    expect(rejected).toMatchObject({ dropped: [], warnings: [], addedRefs: 0 });
+  });
+
   it('dryRun 은 아무것도 남기지 않는다', () => {
     const ctx = setup();
     ctx.importFile(ctx.exported('A'));
@@ -283,6 +337,19 @@ describe('Database 가져오기', () => {
     const judged = () => all(ctx.tgt, 'SELECT judged_by, judge_rev FROM schema_version_evidence WHERE version_id = ?', versionIdOf(ctx.tgt, 'A', 1));
     ctx.importFile(path);
     expect(judged()).toEqual([{ judged_by: 'backfill', judge_rev: JUDGE_REV }]);
+  });
+
+  it('커밋 뒤 완전성 재판정이 실패해도 가져온 것으로 보고하고 경고한다', () => {
+    const ctx = setup();
+    const path = ctx.exported('A');
+    const failing = vi.spyOn(backfill, 'backfillEvidence').mockImplementation(() => {
+      throw new Error('disk I/O error');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(ctx.importFile(path)).toMatchObject({ applied: true, warnings: ['완전성 증거 재판정은 다음 기동 때 다시 합니다'] });
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(uidOf(ctx.tgt, 'A')).toBe(uidOf(ctx.src, 'A')); // 가져온 것은 커밋됐다
   });
 
   it('선택은 uid 키·모드·이름을 검사한다', () => {

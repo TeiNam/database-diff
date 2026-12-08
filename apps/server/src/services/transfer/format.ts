@@ -49,6 +49,9 @@ export const MappingRefSchema: z.ZodType<MappingRef> = z.discriminatedUnion('kin
     .refine((r) => r.revisions.every((v) => r.nextRevision > v.revision)),
 ]);
 
+// ref 가 잇는 두 Database 의 uid
+export const refDbUids = (ref: MappingRef): string[] => (ref.kind === 'rename_set' ? [ref.base.dbUid, ref.target.dbUid] : [ref.from.dbUid, ref.to.dbUid]);
+
 // 앱 DB 테이블 분류. 마이그레이션이 테이블을 추가하면 표류 방지 테스트가 실패해 여기와 내보내기·가져오기 코드를 함께 고치게 한다
 // 행을 그대로 옮기는 표
 export const COPIED_TABLES: readonly string[] = [

@@ -4,12 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { all, latestMigrationVersion, migrate, one, type Db } from '../../db/connection';
 import { AppError } from '../../errors';
 import { sha256 } from '../ingest';
-import { MappingRefSchema, TRANSFER_APP_ID, TRANSFER_FORMAT, type MappingRef } from './format';
+import { DatabaseUidSchema, MappingRefSchema, refDbUids, TRANSFER_APP_ID, TRANSFER_FORMAT, type MappingRef } from './format';
 
 export interface Bundle { db: Db; refs: MappingRef[] }
 
 const NOT_TDM = '내보내기 파일(.tdm)이 아닙니다';
 const TAMPERED = '내보내기 파일의 내용이 해시와 맞지 않습니다 — 손상되었거나 수정된 파일입니다';
+const BAD_REFS = '내보내기 파일의 매핑 정보가 올바르지 않습니다';
 const bad = (message: string) => new AppError(400, message);
 
 // 호출자가 bundle.db.close() 한다. 실패하면 여기서 닫고 AppError(400) 를 던진다
@@ -50,16 +51,23 @@ function verify(db: Db): MappingRef[] {
   if (!sameStructure(db)) throw bad('내보내기 파일의 표 구조가 이 앱과 다릅니다'); // 옛 버전 파일은 앱 스키마로 올린다 (backfillEvidence 는 대상에 붙인 뒤 가져오기에서)
   verifyHashes(db);
 
-  if (one<{ n: number }>(db, 'SELECT count(*) AS n FROM databases')!.n === 0) throw bad('내보내기 파일에 Database 가 없습니다');
+  // uid 는 가져올 때 대상과 짝짓는 키라 이 앱이 만드는 형식만 받는다
+  const uids = all<{ uid: string }>(db, 'SELECT uid FROM databases').map((d) => d.uid);
+  if (uids.length === 0) throw bad('내보내기 파일에 Database 가 없습니다');
+  if (!uids.every((uid) => DatabaseUidSchema.safeParse(uid).success)) throw bad('내보내기 파일의 Database 식별값이 올바르지 않습니다');
   if (all(db, 'PRAGMA foreign_key_check').length > 0) throw bad('내보내기 파일의 데이터 관계가 올바르지 않습니다');
 
-  return all<{ payload: string }>(db, 'SELECT payload FROM transfer_refs ORDER BY id').map(({ payload }) => {
+  const refs = all<{ payload: string }>(db, 'SELECT payload FROM transfer_refs ORDER BY id').map(({ payload }) => {
     try {
       return MappingRefSchema.parse(JSON.parse(payload));
     } catch {
-      throw bad('내보내기 파일의 매핑 정보가 올바르지 않습니다');
+      throw bad(BAD_REFS);
     }
   });
+  // 내보내기는 고른 Database 에 걸린 매핑만 담는다 — 파일 속 Database 와 닿지 않는 ref 는 받지 않는다
+  const inFile = new Set(uids);
+  if (!refs.every((ref) => refDbUids(ref).some((uid) => inFile.has(uid)))) throw bad(BAD_REFS);
+  return refs;
 }
 
 // 가져오기는 원문 해시로 이력을 맞대고 리비전 해시로 리비전을 재사용하므로, 파일이 준 해시를 내용으로 다시 계산해 대조한다 (model_hash 는 보지 않는다).

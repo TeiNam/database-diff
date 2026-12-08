@@ -29,6 +29,9 @@ function tmpFile(data: Buffer | string): string {
   return path;
 }
 
+// A 의 uid 를 고정한다 — 고쳐 넣은 ref 가 파일 속 Database 에 닿아야 ref 불변식 테스트가 그 불변식만 본다
+const A_UID = 'a'.repeat(32);
+
 // Database A(legacy)·C(newapp) 와 둘 사이의 DMS 매핑 하나. A 와 C 를 내보낸 파일을 돌려준다
 async function exported() {
   const db = openDb(':memory:');
@@ -37,6 +40,7 @@ async function exported() {
     getVersionMeta(db, ingest(db, { databaseName, schemaName, filename: file, text: dmsFixture(file), userId: 1 }).versionId);
   const a = put('A', 'legacy', 'as-is.sql');
   const c = put('C', 'newapp', 'to-be.sql');
+  run(db, 'UPDATE databases SET uid = ? WHERE id = ?', A_UID, a.databaseId);
   uploadMigration(db, { fromSchemaId: a.schemaId, toSchemaId: c.schemaId, filename: 'mapping.json', source: dmsFixture('mapping.json'), userId: 1 });
   return exportDatabases(db, [a.databaseId, c.databaseId]).data;
 }
@@ -61,7 +65,7 @@ const open = (path: string) => {
 
 const pairRef = (): Extract<MappingRef, { kind: 'migration_pair' }> => ({
   kind: 'migration_pair',
-  from: { dbUid: 'a'.repeat(32), dbName: 'A', schemaName: 'legacy' },
+  from: { dbUid: A_UID, dbName: 'A', schemaName: 'legacy' },
   to: { dbUid: 'b'.repeat(32), dbName: 'B', schemaName: 'newapp' },
   nextRevision: 2,
   revisions: [{ revision: 1, filename: 'm.json', ruleCount: 1, note: null, uploadedBy: 'admin', uploadedAt: '2026-01-01T00:00:00.000Z', source: '{}' }],
@@ -111,6 +115,17 @@ describe('받은 .tdm 파일 열기', () => {
 
   it('JSON 이 아닌 ref 도 거부한다', async () => {
     const path = await tweaked((f) => run(f, "UPDATE transfer_refs SET payload = 'not json'"));
+    expect(() => openBundle(path)).toThrow(BAD_REF);
+  });
+
+  it('Database 식별값 형식이 틀리면 거부한다', async () => {
+    const path = await tweaked((f) => run(f, "UPDATE databases SET uid = 'not-a-uid' WHERE name = 'C'"));
+    expect(() => openBundle(path)).toThrow('내보내기 파일의 Database 식별값이 올바르지 않습니다');
+  });
+
+  it('파일 속 Database 와 무관한 매핑이 있으면 거부한다', async () => {
+    const ref = pairRef();
+    const path = await tweaked(setRef({ ...ref, from: { ...ref.from, dbUid: 'd'.repeat(32) } })); // to(B) 도 파일에 없다
     expect(() => openBundle(path)).toThrow(BAD_REF);
   });
 
@@ -167,7 +182,7 @@ describe('받은 .tdm 파일 열기', () => {
 });
 
 describe('ref 불변식', () => {
-  const versionKey = { dbUid: 'a'.repeat(32), dbName: 'A', schemaName: 'legacy', versionNo: 1 };
+  const versionKey = { dbUid: A_UID, dbName: 'A', schemaName: 'legacy', versionNo: 1 };
 
   it('rename_set 의 base 와 target 이 같은 버전이면 거부한다', async () => {
     const path = await tweaked(setRef({ kind: 'rename_set', base: versionKey, target: { ...versionKey, dbName: 'renamed' }, mappings: [] }));

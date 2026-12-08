@@ -7,12 +7,12 @@ import { deleteDatabase } from '../../repos/catalog';
 import { NameSchema } from '../../schemas';
 import { backfillEvidence } from '../evidence-backfill';
 import { openBundle, type Bundle } from './bundle';
-import { DatabaseUidSchema, type MappingRef } from './format';
+import { DatabaseUidSchema, refDbUids, type MappingRef } from './format';
 import { checkDatabase, mergeDatabase, type SchemaMergeReport } from './merge';
 import { applyMappingRefs, collectMappingRefs } from './refs';
 
 export type ImportMode = 'create' | 'append' | 'overwrite';
-// name: 새로 만들 때(덮어쓰기 포함)의 이름, confirmName: 덮어쓸 때 입력한 대상 Database 이름
+// name: 새로 만들 때의 이름 (덮어쓰기는 없으면 대상 이름을 유지한다), confirmName: 덮어쓸 때 입력한 대상 Database 이름
 export interface ImportChoice { mode: ImportMode; name?: string; confirmName?: string }
 // 키: 파일 속 Database uid
 export const ImportChoicesSchema: z.ZodType<Record<string, ImportChoice>> = z.record(
@@ -55,16 +55,28 @@ export function importBundle(db: Db, bundlePath: string, opts: ImportOptions): I
   const bundle = openBundle(bundlePath);
   try {
     const report = commitIf(db, () => importAll(db, bundle, opts), (r) => !opts.dryRun && !isBlocked(r));
-    // 버전마다 트랜잭션을 열므로 가져오기 트랜잭션이 끝난 뒤에 부른다 (Ruling 2). 가져온 증거가 옛 규칙의 판정이면 다시 판정한다
-    if (report.applied) backfillEvidence(db);
-    else if (!opts.dryRun) throw new AppError(409, BLOCKED, report);
+    if (report.applied) return refreshEvidence(db, report);
+    if (!opts.dryRun) throw new AppError(409, BLOCKED, report);
     return report;
   } finally {
     bundle.db.close();
   }
 }
 
-const isBlocked = (report: ImportReport) => report.databases.some((d) => d.status === 'rejected' || d.status === 'needs-name');
+const isBlockedDatabase = (d: DatabaseImportReport) => d.status === 'rejected' || d.status === 'needs-name';
+const isBlocked = (report: ImportReport) => report.databases.some(isBlockedDatabase);
+
+// 가져온 증거가 옛 규칙의 판정이면 다시 판정한다. 버전마다 트랜잭션을 열므로 커밋 뒤에 부른다 (Ruling 2).
+// 가져오기는 이미 커밋됐으므로 실패해도 가져오기 실패로 보이지 않게 경고만 남긴다 — 재판정은 멱등이라 다음 기동 때 다시 한다
+function refreshEvidence(db: Db, report: ImportReport): ImportReport {
+  try {
+    backfillEvidence(db);
+    return report;
+  } catch (e) {
+    console.warn('가져온 버전의 완전성 증거 재판정 실패 (가져오기는 완료됨):', e);
+    return { ...report, warnings: [...report.warnings, '완전성 증거 재판정은 다음 기동 때 다시 합니다'] };
+  }
+}
 
 // work 를 한 트랜잭션에서 실행해 keep 이면 커밋하고(applied:true), 아니면 되돌리고 보고만 돌려준다
 function commitIf(db: Db, work: () => ImportReport, keep: (report: ImportReport) => boolean): ImportReport {
@@ -85,13 +97,14 @@ function importAll(db: Db, bundle: Bundle, opts: ImportOptions): ImportReport {
   const ctx: Ctx = { db, bundle: bundle.db, dryRun: opts.dryRun, userIdFor: userLookup(db, opts.importerId) };
   const preserved = preservedRefs(db, plans); // 덮어쓰며 지우기 전에 기억해 둔다
   const databases = plans.map((plan) => importDatabase(ctx, plan));
+  // 막힌 Database(새 이름 필요·Schema 거부)에 닿는 ref 는 판정하지 않는다 — 적용되지 않을 매핑이 빠질 매핑·경고로 보이지 않게 한다
+  const blocked = new Set(databases.filter(isBlockedDatabase).map((d) => d.uid));
+  const live = [...preserved, ...bundle.refs].filter((ref) => !refDbUids(ref).some((uid) => blocked.has(uid)));
   // 보존한 ref 를 먼저 붙인다 (Ruling 9) — 충돌하면 먼저 들어간 쪽이 남으므로 덮어쓰지 않은 Database 쪽의 이 서버 매핑이 유지된다.
   // ref 마다 따로 적용해 거부가 어느 Database 의 것인지 안다
-  const refs = [...preserved, ...bundle.refs].map((ref) => ({ uids: uidsOf(ref), ...applyMappingRefs(db, [ref], ctx.userIdFor) }));
-  const ownerOf = (uids: string[]) => (databases.find((d) => uids.includes(d.uid)) ?? databases[0]).uid;
-  const rejections = refs.flatMap((r) => r.rejections.map((message) => ({ uid: ownerOf(r.uids), message })));
+  const refs = live.map((ref) => ({ owner: ownerOf(databases, ref), ...applyMappingRefs(db, [ref], ctx.userIdFor) }));
   return {
-    databases: databases.map((d) => rejectedBy(d, rejections.filter((r) => r.uid === d.uid).map((r) => r.message))),
+    databases: databases.map((d) => rejectedBy(d, refs.filter((r) => r.owner === d.uid).flatMap((r) => r.rejections))),
     dropped: refs.flatMap((r) => r.dropped),
     warnings: [...plans.flatMap(renamedWarning), ...refs.flatMap((r) => r.warnings)],
     addedRefs: refs.reduce((n, r) => n + r.added, 0),
@@ -125,14 +138,21 @@ function userLookup(db: Db, importerId: number): Ctx['userIdFor'] {
   };
 }
 
-const uidsOf = (ref: MappingRef): string[] => (ref.kind === 'rename_set' ? [ref.base.dbUid, ref.target.dbUid] : [ref.from.dbUid, ref.to.dbUid]);
-
 // 덮어쓸 Database 와 덮어쓰지 않는 다른 Database 를 잇는 매핑 (설계 6.4). 덮어쓸 Database 안이나 그들끼리의 매핑은 파일의 것을 받는다
 function preservedRefs(db: Db, plans: readonly Plan[]): MappingRef[] {
   const overwritten = plans.flatMap((p) => (p.mode === 'overwrite' && p.target ? [{ uid: p.source.uid, id: p.target.id }] : []));
   if (overwritten.length === 0) return [];
   const uids = new Set(overwritten.map((o) => o.uid));
-  return collectMappingRefs(db, overwritten.map((o) => o.id)).filter((ref) => uidsOf(ref).some((uid) => !uids.has(uid)));
+  return collectMappingRefs(db, overwritten.map((o) => o.id)).filter((ref) => refDbUids(ref).some((uid) => !uids.has(uid)));
+}
+
+// ref 가 닿는 Database 가운데 보고 순서로 첫 Database. 파일 ref 는 openBundle 이, 보존 ref 는 덮어쓰는 Database 가 늘 한쪽에 있게 한다
+function ownerOf(databases: readonly DatabaseImportReport[], ref: MappingRef): string {
+  const uids = refDbUids(ref);
+  const owner = databases.find((d) => uids.includes(d.uid));
+  // 불변식이 깨졌으면 거부를 엉뚱한 Database 에 붙이지 않고 멈춘다 (트랜잭션이 되돌린다)
+  if (!owner) throw new Error('가져오는 Database 와 닿지 않는 매핑 ref 입니다');
+  return owner.uid;
 }
 
 function importDatabase(ctx: Ctx, plan: Plan): DatabaseImportReport {
@@ -145,14 +165,15 @@ function importDatabase(ctx: Ctx, plan: Plan): DatabaseImportReport {
     if (rejected) return { ...head, status: 'rejected', schemas, reason: rejected.reason };
     return { ...head, status: schemas.some((s) => s.status !== 'up-to-date') ? 'ok' : 'up-to-date', schemas };
   }
-  // 덮어쓰기 (설계 6.4): 지워질 수를 세고, 적용할 때만 대상 이름을 확인한 뒤 지우고 새로 만든다. 확인이 틀리면 지우지 않는다
+  // 덮어쓰기 (설계 6.4): 지워질 수를 세고, 적용할 때만 대상 이름을 확인한 뒤 지우고 새로 만든다. 확인이 틀리면 지우지 않는다.
+  // 이름은 고른 것이 없으면 대상 이름을 유지한다 — 그래서 새 이름 요구는 고른 이름이 다른 Database 와 겹칠 때만 생긴다
   const counted = one<{ schemas: number; versions: number }>(ctx.db, REMOVED, target.id)!;
   const removed = { schemas: Number(counted.schemas), versions: Number(counted.versions) };
   if (!ctx.dryRun && choice?.confirmName !== target.name) {
     return { ...head, status: 'rejected', schemas: wouldCreate(ctx, source), removed, reason: '확인용 이름이 일치하지 않습니다' };
   }
   deleteDatabase(ctx.db, target.id, target.name);
-  return { ...createCopy(ctx, source, choice?.name ?? source.name, head), removed };
+  return { ...createCopy(ctx, source, choice?.name ?? target.name, head), removed };
 }
 
 // 새로 만들기 (설계 6.2): uid·이름·설명·만든 시각을 보존해 행을 만들고 Schema 를 통째로 옮긴다. 이름은 databases.name UNIQUE 라 겹치면 새 이름을 받는다
