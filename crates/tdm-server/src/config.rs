@@ -1,7 +1,7 @@
 //! 서버 설정 (config.ts). 환경 변수의 기본값·검증·문구는 Node 서버와 같다 (정찰 §2.13)
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use tdm_core::js::{js_trim, to_number};
@@ -64,10 +64,47 @@ impl Config {
             cookie_secure: var("COOKIE_SECURE") != Some("false"),
             session_ttl: SESSION_TTL,
             trust_proxy: var("TRUST_PROXY").map_or(TrustProxy::Off, parse_trust_proxy),
-            // shortcut: path.resolve 와 달리 '..' 를 글자로 접지 않는다(심볼릭 링크 아래 '..' 만 다르다). 경로를 문구에 찍게 되면 맞춘다
-            web_dist: Some(cwd.join(var("WEB_DIST").unwrap_or("../web/dist"))),
+            // path.resolve(cwd, WEB_DIST)
+            web_dist: Some(normalize_path(
+                &cwd.join(var("WEB_DIST").unwrap_or("../web/dist")),
+            )),
         })
     }
+}
+
+/// DB 파일 경로 (config.ts `dbPath` = `path.join(dataDir, 'tdm.db')`). 상대 DATA_DIR 이면 상대 경로다
+pub fn db_path(config: &Config) -> PathBuf {
+    normalize_path(&config.data_dir.join("tdm.db"))
+}
+
+/// Node `path.normalize` 처럼 `.`·`..`·겹친 구분자를 글자로만 접는다(파일 시스템·심볼릭 링크는 보지 않는다).
+/// 루트 위로 가는 `..` 는 버리고 상대 경로 앞의 `..` 는 남긴다. 결과가 비면 `.` 이다.
+/// 끝 구분자는 남기지 않는다(`path.resolve` 와 같고, `join(…, 'tdm.db')` 에는 끝 구분자가 없다).
+/// `path.resolve(p)` 는 `normalize_path(&cwd.join(p))` 다
+pub fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    // out 끝에서 `..` 로 지울 수 있는 이름 수
+    let mut names = 0usize;
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if names > 0 => {
+                out.pop();
+                names -= 1;
+            }
+            Component::ParentDir if out.has_root() => {}
+            Component::ParentDir => out.push(".."),
+            Component::Normal(name) => {
+                out.push(name);
+                names += 1;
+            }
+            Component::RootDir | Component::Prefix(_) => out.push(part),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
 }
 
 fn lossy(s: &OsStr) -> String {
@@ -124,9 +161,60 @@ mod tests {
                 cookie_secure: true,
                 session_ttl: Duration::from_secs(12 * 60 * 60),
                 trust_proxy: TrustProxy::Off,
-                web_dist: Some(cwd.join("../web/dist")),
+                // path.resolve(cwd, '../web/dist'): '..' 를 글자로 접는다
+                web_dist: Some(cwd.parent().unwrap().join("web").join("dist")),
             })
         );
+    }
+
+    /// Node 26 `path.join(DATA_DIR, 'tdm.db')` 의 실측 결과
+    #[test]
+    fn db_path_is_node_path_join() {
+        for (data_dir, expected) in [
+            ("/srv/tdm", "/srv/tdm/tdm.db"),
+            ("./data", "data/tdm.db"),
+            ("data/", "data/tdm.db"),
+            ("/srv//tdm/./x/..", "/srv/tdm/tdm.db"),
+            ("", "tdm.db"),
+            (":memory:", ":memory:/tdm.db"),
+            ("../up", "../up/tdm.db"),
+            ("/..", "/tdm.db"),
+            ("a/../..", "../tdm.db"),
+            ("./", "tdm.db"),
+            (".", "tdm.db"),
+            ("/", "/tdm.db"),
+            ("x/./../../y//", "../y/tdm.db"),
+        ] {
+            let config = Config::from_env([("DATA_DIR", data_dir)]).unwrap();
+            assert_eq!(db_path(&config).as_os_str(), expected, "{data_dir:?}");
+        }
+    }
+
+    /// Node 26 `path.resolve('/w/crates/tdm-server', p)` 의 실측 결과. 끝 구분자는 남지 않는다
+    #[test]
+    fn normalize_path_of_cwd_join_is_node_path_resolve() {
+        let cwd = Path::new("/w/crates/tdm-server");
+        for (path, expected) in [
+            ("../web/dist", "/w/crates/web/dist"),
+            ("dist", "/w/crates/tdm-server/dist"),
+            ("/app/web", "/app/web"),
+            ("/app/../web/", "/web"),
+            ("", "/w/crates/tdm-server"),
+            (".", "/w/crates/tdm-server"),
+            ("..//x/.", "/w/crates/x"),
+            ("../../..", "/"),
+            ("../../../..", "/"),
+            ("out/backup.db", "/w/crates/tdm-server/out/backup.db"),
+            ("  ", "/w/crates/tdm-server/  "),
+        ] {
+            assert_eq!(
+                normalize_path(&cwd.join(path)).as_os_str(),
+                expected,
+                "{path:?}"
+            );
+        }
+        // 상대 경로가 비면 '.' 이다 (path.normalize)
+        assert_eq!(normalize_path(Path::new("a/..")).as_os_str(), ".");
     }
 
     #[test]
@@ -170,11 +258,11 @@ mod tests {
         assert_eq!(config.data_dir, PathBuf::from("/srv/tdm"));
         assert_eq!(config.web_dist, Some(cwd.join("dist")));
         assert!(!config.cookie_secure);
+        let web_dist = |raw: &str| Config::from_env([("WEB_DIST", raw)]).unwrap().web_dist;
+        assert_eq!(web_dist("/app/web"), Some(PathBuf::from("/app/web")));
         assert_eq!(
-            Config::from_env([("WEB_DIST", "/app/web")])
-                .unwrap()
-                .web_dist,
-            Some(PathBuf::from("/app/web"))
+            web_dist("/app/./x/../web/").unwrap().as_os_str(),
+            "/app/web"
         );
         // 정확히 `false` 일 때만 끈다
         for raw in ["FALSE", "0", "", " false"] {
