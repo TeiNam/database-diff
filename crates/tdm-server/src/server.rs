@@ -1,0 +1,218 @@
+//! 서버 실행 상태: pino 와 같은 JSON 로그(판정 S6, 정찰 §2.12)와 Fastify 와 같은 요청 ID(H25).
+//! `serve` 본체(server.ts: 설정 → DB → 앱 → listen → 신호에 닫기)도 HTTP 셸을 옮길 때 여기에 둔다
+use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Map, Value};
+
+/// pino level 숫자
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info = 30,
+    Warn = 40,
+    Error = 50,
+}
+
+/// pino redact 자리 (app.ts:60). 지금은 헤더·본문을 찍는 곳이 없지만 찍게 되어도 값이 남지 않게 한다
+const REDACT: [[&str; 3]; 3] = [
+    ["req", "headers", "cookie"],
+    ["req", "body", "password"],
+    ["req", "body", "passphrase"],
+];
+
+/// JSON 로그를 한 줄씩 쓴다. 줄마다 `level`·`time`(epoch ms)·`pid`·`hostname`·`msg` 가 있다.
+/// 쓰는 대상은 인자로 받는다: 서버판은 stdout, 데스크톱판은 `<데이터 폴더>/logs/` 파일, 테스트는 `io::sink()`
+pub struct Logger {
+    out: Mutex<Box<dyn Write + Send>>,
+    pid: u32,
+    hostname: String,
+}
+
+impl Logger {
+    pub fn new(out: impl Write + Send + 'static) -> Self {
+        Self {
+            out: Mutex::new(Box::new(out)),
+            pid: std::process::id(),
+            // os.hostname() 이 실패하는 일은 드물다. 그때는 빈 문자열을 남긴다
+            hostname: hostname::get()
+                .map(|h| h.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// `fields`(JSON 객체: reqId·req·res·err 등)는 `msg` 앞에 들어간다. 객체가 아니면 싣지 않는다
+    pub fn log(&self, level: Level, msg: &str, fields: Value) {
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let mut line = Map::new();
+        line.insert("level".into(), (level as u8).into());
+        line.insert("time".into(), time.into());
+        line.insert("pid".into(), self.pid.into());
+        line.insert("hostname".into(), self.hostname.as_str().into());
+        if let Value::Object(fields) = fields {
+            line.extend(fields);
+        }
+        line.insert("msg".into(), msg.into());
+        let mut line = Value::Object(line);
+        for [a, b, c] in REDACT {
+            if let Some(v) = line
+                .get_mut(a)
+                .and_then(|v| v.get_mut(b))
+                .and_then(|v| v.get_mut(c))
+            {
+                *v = "[Redacted]".into();
+            }
+        }
+        let mut text = line.to_string();
+        text.push('\n');
+        let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
+        // 로그를 쓰지 못한 것으로 요청을 실패시키지 않는다
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    }
+}
+
+/// Fastify 기본 요청 ID: `req-` + 1 부터 센 순번의 36진수. 2^31-1 다음은 0 이다 (fastify/lib/req-id-gen-factory.js).
+/// 들어온 request-id 헤더는 보지 않는다. 앱마다 하나를 둔다 (Fastify 인스턴스마다 따로 센다)
+#[derive(Debug, Default)]
+pub struct RequestIds(AtomicU32);
+
+impl RequestIds {
+    pub fn next_id(&self) -> String {
+        // fetch_add 는 2^32 에서 돌아가고, 2^31 로 나눈 나머지는 Fastify 의 `(n + 1) & 0x7fffffff` 와 같다
+        let n = self.0.fetch_add(1, Ordering::Relaxed).wrapping_add(1) & 0x7FFF_FFFF;
+        format!("req-{}", to_base36(n))
+    }
+}
+
+/// JS `n.toString(36)` (소문자)
+fn to_base36(mut n: u32) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit(n % 36, 36).unwrap_or('0'));
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.iter().rev().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::*;
+
+    /// 로그 줄을 모으는 쓰기 대상
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Buf {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Buf {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+
+        fn lines(&self) -> Vec<Value> {
+            self.text()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn log_lines_are_one_json_object_per_line_with_pino_fields() {
+        let buf = Buf::default();
+        let logger = Logger::new(buf.clone());
+        logger.log(
+            Level::Info,
+            "incoming request",
+            json!({"reqId": "req-1", "req": {"method": "GET", "url": "/api/auth/me"}}),
+        );
+        logger.log(Level::Warn, "ALTER 안전망", json!({"requestId": "req-2"}));
+        logger.log(
+            Level::Error,
+            "처리되지 않은 오류",
+            json!({"reqId": "req-3", "err": {"type": "Error", "message": "boom", "stack": "Error: boom"}}),
+        );
+        let text = buf.text();
+        assert!(text.ends_with('\n'));
+        let lines = buf.lines();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line["level"].clone())
+                .collect::<Vec<_>>(),
+            [30, 40, 50]
+        );
+        let first = &lines[0];
+        assert_eq!(first["msg"], "incoming request");
+        assert_eq!(first["reqId"], "req-1");
+        assert_eq!(
+            first["req"],
+            json!({"method": "GET", "url": "/api/auth/me"})
+        );
+        assert_eq!(first["pid"], std::process::id());
+        assert!(first["hostname"].is_string());
+        assert!(
+            first["time"]
+                .as_u64()
+                .is_some_and(|ms| ms > 1_700_000_000_000)
+        );
+        assert_eq!(lines[2]["err"]["message"], "boom");
+    }
+
+    #[test]
+    fn log_redacts_cookie_password_and_passphrase_like_pino() {
+        let buf = Buf::default();
+        Logger::new(buf.clone()).log(
+            Level::Info,
+            "incoming request",
+            json!({"req": {
+                "headers": {"cookie": "tdm_session=secret-token", "host": "localhost"},
+                "body": {"username": "kim", "password": "secret-pw", "passphrase": "secret-pp"},
+            }}),
+        );
+        assert!(!buf.text().contains("secret"));
+        let req = &buf.lines()[0]["req"];
+        assert_eq!(
+            req["headers"],
+            json!({"cookie": "[Redacted]", "host": "localhost"})
+        );
+        assert_eq!(
+            req["body"],
+            json!({"username": "kim", "password": "[Redacted]", "passphrase": "[Redacted]"})
+        );
+    }
+
+    #[test]
+    fn request_ids_count_from_one_in_base36_and_wrap_like_fastify() {
+        let ids = RequestIds::default();
+        assert_eq!(ids.next_id(), "req-1");
+        assert_eq!(ids.next_id(), "req-2");
+        assert_eq!(RequestIds(AtomicU32::new(35)).next_id(), "req-10");
+        assert_eq!(RequestIds(AtomicU32::new(69)).next_id(), "req-1y");
+        // 2^31-1 다음은 0 이다 (`(n + 1) & 0x7fffffff`)
+        let ids = RequestIds(AtomicU32::new(0x7FFF_FFFE));
+        assert_eq!(ids.next_id(), "req-zik0zj");
+        assert_eq!(ids.next_id(), "req-0");
+        assert_eq!(ids.next_id(), "req-1");
+    }
+}
