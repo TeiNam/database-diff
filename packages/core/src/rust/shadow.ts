@@ -1,0 +1,91 @@
+// 옮긴 공개 함수를 Rust 로 돌린다. 그림자 모드(TDM_CORE_SHADOW=1, vitest 설정)에서는 TS 구현도 함께 돌려
+// 결과나 던진 오류(클래스 이름·문구·추가 필드)가 다르면 실패시킨다. 어느 쪽이든 돌려주는 것은 Rust 결과다
+import { callRust } from './runtime';
+
+// src 타입 검사(tsconfig.src.json)에는 DOM·node 타입이 없어 전역 structuredClone 선언만 둔다 (apply/state.ts 와 같다)
+declare function structuredClone<T>(value: T): T;
+
+// 불일치 문구에 넣는 값의 최대 길이 (모델 전체가 찍히지 않게)
+const MAX_SHOWN = 300;
+
+// 호출마다 읽는다 (테스트가 vi.stubEnv 로 바꾼다). 브라우저에는 process 가 없다
+const isShadow = () => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.TDM_CORE_SHADOW === '1';
+
+interface RoutedOptions<A extends unknown[], R> {
+  toArgs?: (...args: A) => unknown[]; // JSON 으로 그대로 넘길 수 없는 인자(Map 등)를 바꾼다
+  revive?: (value: unknown, ...args: A) => R; // Rust 결과를 TS 값으로 되돌린다 (원래 인자를 받는다)
+}
+
+type Outcome = { value: unknown } | { error: unknown };
+
+function attempt(run: () => unknown): Outcome {
+  try {
+    return { value: run() };
+  } catch (error) {
+    return { error };
+  }
+}
+
+export function routed<A extends unknown[], R>(name: string, tsImpl: (...args: A) => R, opts: RoutedOptions<A, R> = {}): (...args: A) => R {
+  const viaRust = (...args: A): R => {
+    const value = callRust(name, opts.toArgs ? opts.toArgs(...args) : args);
+    return opts.revive ? opts.revive(value, ...args) : (value as R);
+  };
+  return (...args: A): R => {
+    if (!isShadow()) return viaRust(...args);
+    // TS 구현이 인자를 바꾸거나 인자 객체를 결과에 담아도 Rust 쪽에 번지지 않게 사본을 준다
+    const ts = attempt(() => tsImpl(...structuredClone(args)));
+    const rust = attempt(() => viaRust(...args));
+    const diff = firstDiff(shape(ts), shape(rust), '$');
+    if (diff) throw new Error(`core 그림자 불일치: ${name} ${diff.path}: ts=${show(diff.ts)} rust=${show(diff.rust)}`);
+    if ('error' in rust) throw rust.error;
+    return rust.value as R;
+  };
+}
+
+const shape = (o: Outcome) => ('error' in o ? { throws: normalize(o.error) } : { value: normalize(o.value) });
+
+// 비교용 정규화: undefined 속성은 없는 것으로, Map·Set 은 항목 배열로, 오류는 클래스 이름·문구·추가 필드로 본다
+function normalize(v: unknown): unknown {
+  if (v instanceof Map || v instanceof Set || Array.isArray(v)) return [...v].map(normalize);
+  if (v instanceof Error) return { class: v.constructor.name, message: v.message, ...(normalize({ ...v }) as object) };
+  if (v === null || typeof v !== 'object') return v;
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([, x]) => x !== undefined)
+      .map(([k, x]) => [k, normalize(x)]),
+  );
+}
+
+interface Diff {
+  path: string;
+  ts: unknown;
+  rust: unknown;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// 첫 차이의 경로와 두 값. 배열은 순서대로, 객체는 키 이름순으로 본다 (객체 키 순서는 무시)
+function firstDiff(ts: unknown, rust: unknown, path: string): Diff | undefined {
+  if (Array.isArray(ts) && Array.isArray(rust)) {
+    if (ts.length !== rust.length) return { path: `${path}.length`, ts: ts.length, rust: rust.length };
+    for (let i = 0; i < ts.length; i++) {
+      const d = firstDiff(ts[i], rust[i], `${path}[${i}]`);
+      if (d) return d;
+    }
+    return undefined;
+  }
+  if (isRecord(ts) && isRecord(rust)) {
+    for (const k of [...new Set([...Object.keys(ts), ...Object.keys(rust)])].sort()) {
+      const d = firstDiff(ts[k], rust[k], `${path}.${k}`);
+      if (d) return d;
+    }
+    return undefined;
+  }
+  return Object.is(ts, rust) || ts === rust ? undefined : { path, ts, rust };
+}
+
+function show(v: unknown): string {
+  const text = JSON.stringify(v) ?? String(v);
+  return text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
+}

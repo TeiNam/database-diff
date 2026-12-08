@@ -36,6 +36,13 @@ describe('웹 정적 서빙', () => {
     }
   });
 
+  // 웹이 Rust core(WASM)를 컴파일하려면 script-src 에 'wasm-unsafe-eval' 이 있어야 한다
+  it('CSP 가 WASM 컴파일을 허용한다', async () => {
+    const app = await buildApp({ db: openDb(':memory:'), config: { ...TEST_CONFIG, webDist: webDist() } }, { logger: false });
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.headers['content-security-policy']).toContain("script-src 'self' 'wasm-unsafe-eval'");
+  });
+
   it('webDist가 없으면 API만 동작하고 다른 경로도 JSON 404', async () => {
     const app = await buildApp({ db: openDb(':memory:'), config: { ...TEST_CONFIG, webDist: join(tmpdir(), 'no-such-dir-tdm') } }, { logger: false });
     const res = await app.inject({ method: 'GET', url: '/' });

@@ -1,0 +1,13 @@
+[package]
+name = "tdm-core-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tdm-core = { path = "../tdm-core" }
+# CLI(scripts/build-wasm.mjs, CI, docker/Dockerfile)와 같은 판으로 고정한다
+wasm-bindgen = "=0.2.130"

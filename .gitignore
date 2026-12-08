@@ -16,3 +16,7 @@ bin/
 
 # 병렬 작업용 git worktree
 .worktrees/
+
+# Rust 빌드 산출물 (packages/core/wasm 은 npm run build:wasm 이 만든다)
+target/
+packages/core/wasm/

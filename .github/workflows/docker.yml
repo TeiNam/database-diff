@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# wasm-bindgen CLI: crates/tdm-core-wasm 의 크레이트와 같은 판. 러너(x86_64 Linux)용 공식 릴리스 tar.gz 의 SHA256 으로 확인한다
+env:
+  WASM_BINDGEN_VERSION: '0.2.130'
+  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+
 # main·태그 실행만 하나의 그룹으로 묶어 버전 계산·태그 생성이 겹치지 않게 한다.
 # (기능 브랜치 수동 실행은 test 만 돌므로 별도 그룹 — 대기 중인 릴리스 실행을 밀어내지 않게)
 # 실행 중인 것은 취소하지 않지만, 대기 실행은 그룹당 하나만 유지되어 연속 푸시 중 중간 것은 건너뛸 수 있다
@@ -37,6 +42,18 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
+      - name: Rust 툴체인 · wasm-bindgen 준비
+        run: |
+          rustup toolchain install --no-self-update
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
@@ -71,6 +88,16 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
+      - name: Rust 툴체인 · wasm-bindgen 준비
+        run: |
+          rustup toolchain install --no-self-update
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
+      - run: npm run build:wasm
       # 러너 이미지의 mysql 클라이언트가 있으면 DELIMITER·주석 경계 검사도 함께 돈다 (없으면 그 검사만 건너뛴다)
       - run: mysql --version || echo 'mysql 클라이언트 없음 — 클라이언트 경계 검사는 건너뜀'
       - name: test:mysql (MySQL 8.0 · 8.4)

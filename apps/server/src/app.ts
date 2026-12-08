@@ -46,9 +46,10 @@ export const ROUTES: [string, RouteModule][] = [
   ['/api', transferRoutes],
 ];
 
-// HTTP 모드(cookieSecure=false)에서는 HSTS와 https 승격을 꺼서 평문 배포가 https로 끌려가지 않게 한다
+// HTTP 모드(cookieSecure=false)에서는 HSTS와 https 승격을 꺼서 평문 배포가 https로 끌려가지 않게 한다.
+// 'wasm-unsafe-eval': 웹이 Rust core(WASM)를 컴파일하게 한다 (eval 은 여전히 막힌다)
 function helmetOptions(config: Config): FastifyHelmetOptions {
-  const directives: Record<string, unknown> = { defaultSrc: ["'self'"] };
+  const directives: Record<string, unknown> = { defaultSrc: ["'self'"], scriptSrc: ["'self'", "'wasm-unsafe-eval'"] };
   if (!config.cookieSecure) directives.upgradeInsecureRequests = null;
   return { contentSecurityPolicy: { directives }, ...(config.cookieSecure ? {} : { hsts: false }) } as FastifyHelmetOptions;
 }
