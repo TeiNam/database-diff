@@ -18,9 +18,9 @@
 | G4 | `g4-multi.tdm` | 221,233 | Database 둘(`고객/A:1 🚀`, `newapp`)을 내보낸 파일. DMS 매핑과 수동 rename 이 둘을 잇는다 |
 | G4 | `g4-transfer.json` | 59,398 | 내보내기·가져오기 기록 37건 |
 | G6 | `g6-kat.json` | 16,113 | 정찰 §4 의 KAT 입력과 출력 |
-| G7 | `g7-headers.json` | 70,947 | 두 쿠키 모드의 응답 헤더 원문, 쿠키 문자열, rate limit. 62건 |
+| G7 | `g7-headers.json` | 70,952 | 두 쿠키 모드의 응답 헤더 원문, 쿠키 문자열, rate limit. 62건 |
 
-이 README 를 빼면 1,976,403 바이트다. G5(Rust 가 만든 `.tdm` → Node)는 Task 13 에서 확인한다.
+이 README 를 빼면 1,976,408 바이트다. G5(Rust 가 만든 `.tdm` → Node)는 Task 13 에서 확인한다.
 
 ## 다시 만들기
 
@@ -32,7 +32,7 @@ node scripts/golden-capture.mjs /tmp/out    # 다른 폴더에 만들어 비교�
 ```
 
 - 10–15초 걸린다. 끝나면 판 정보, G1 요약, 라우트별 기록 수, 파일 크기를 찍는다.
-- JSON 다섯 개(g2·g3·g4-transfer·g6·g7)는 다시 만들어도 바이트가 같다.
+- JSON 다섯 개(g2·g3·g4-transfer·g6·g7)는 다시 만들어도 바이트가 같다. 단, rate limit 키마다 요청이 60초 창 안에 끝나야 한다(`x-ratelimit-remaining`). 지금은 서버 하나의 요청이 모두 몇 초 안에 끝난다.
 - `g1-tdm.sqlite` 와 `.tdm` 두 개는 시각·uid·salt·IV 가 실행마다 달라서 바이트가 바뀐다. 이것은 정상이다. 세 파일은 같은 실행에서 나온 것끼리 uid 가 맞으므로, 다시 만들면 폴더 전체를 함께 바꾼다.
 
 스크립트는 다음 경우에 멈춘다(자체 검사):
@@ -40,7 +40,7 @@ node scripts/golden-capture.mjs /tmp/out    # 다른 폴더에 만들어 비교�
 - 정찰 §4 의 값이 재현되지 않을 때
 - G1 으로 기동해 읽은 뒤 표 내용이 바뀌었을 때(backfill no-op 검사, sessions 표는 뺀다)
 - §1.1 의 라우트에 성공 기록이 없거나, G2 에 대표 오류가 빠졌을 때
-- 가리기 전의 `Date`·`x-ratelimit-reset` 형식이 예상과 다를 때
+- 가리기 전의 `Date` 형식이 다르거나, rate limit 헤더가 아래 "가린 값" 의 불변식과 어긋날 때
 
 ### 서버를 띄운 방법
 
@@ -155,7 +155,14 @@ multipart 파트:
 | 내보내기 파일 이름의 `-YYYYMMDD-HHmm.tdm`(서버 로컬 시각) | `-<YYYYMMDD-HHmm>.tdm` | `content-disposition` |
 | 문자열 전체가 `req-` + 36진수 | `<REQ_ID>` | 500 응답의 `requestId` |
 | `Date` 헤더 | `<DATE>` | 가리기 전에 IMF-fixdate 형식인지 확인했다 |
-| `x-ratelimit-reset` | `<RESET>` | 가리기 전에 60 이하 정수인지 확인했다 |
+| `x-ratelimit-reset`, `retry-after` | `<RESET>` | 가리기 전에 아래 불변식을 확인했다. G7 `rateLimit` 의 첫 기록(키의 첫 요청)의 `x-ratelimit-reset` 만 `60` 그대로 남겼다 |
+
+rate limit 헤더의 불변식(@fastify/rate-limit 11.2.1 LocalStore, 키마다 고정 창):
+- 창은 키의 첫 요청에서 시작해 60초다. 429 가 와도 창이 늘어나지 않는다.
+- 키의 첫 요청: `x-ratelimit-reset` 은 정확히 `60` 이다(창 길이).
+- 그 뒤 요청: `x-ratelimit-reset` = ceil(창에 남은 ms / 1000) 이라 1..60 의 정수다.
+- 429: `retry-after` 는 같은 응답의 `x-ratelimit-reset` 과 같다. 상수 60 이 아니다. 창 중간의 429 는 남은 초(예: 30)를 보낸다.
+- 첫 요청 말고는 값이 실행 속도에 따라 달라서(창 시작 1초 뒤면 59) 가렸다. Rust 응답도 가리기 전에 같은 불변식으로 확인한다.
 
 가리지 않은 것:
 - 정수 id(사용자, Database, Schema, 버전, 객체, 매핑). 표가 `INTEGER PRIMARY KEY` 라서 SQLite 가 rowid 를 정한다. 빈 DB 에 같은 요청을 같은 순서로 보내면 같은 id 가 나온다. 여러 번 만들어 같은 것을 확인했다. Rust 도 같은 순서로 다시 보내면 같은 id 가 나와야 한다.
@@ -317,7 +324,7 @@ G2 의 대표 오류:
 - keep-alive 응답에는 모두 `Connection: keep-alive` 와 `Keep-Alive: timeout=72` 가 붙는다. Fastify 의 기본 keepAliveTimeout 이 72초다.
 - 보안 헤더는 secure 모드에서 12개, insecure 모드에서 11개다. 차이는 `Strict-Transport-Security: max-age=31536000; includeSubDomains` 와 CSP 끝의 `upgrade-insecure-requests` 다.
 - rate limit
-  - 6번째 실패는 429 `요청이 너무 많습니다. 잠시 후 다시 시도하세요` 이고 `retry-after: 60` 이 붙는다.
+  - 6번째 실패는 429 `요청이 너무 많습니다. 잠시 후 다시 시도하세요` 이고 `retry-after` 가 붙는다. 값은 같은 응답의 `x-ratelimit-reset`(창에 남은 초)이고, 상수 60 이 아니다(정찰 §2.6).
   - 사용자명은 소문자로 묶는다. `GHOST` 도 429 다.
   - CSRF 403 은 세지 않고 rate limit 헤더도 없다.
   - 빈 사용자명 zod 400 은 센다.

@@ -297,26 +297,39 @@ function maskString(s) {
   return /^req-[0-9a-z]+$/.test(out) ? '<REQ_ID>' : out;
 }
 
-function maskHeader(name, value) {
-  const n = name.toLowerCase();
-  if (n === 'date') {
-    assert.match(value, HTTP_DATE);
-    return '<DATE>';
-  }
-  if (n === 'x-ratelimit-reset') {
-    assert.match(value, /^\d+$/);
-    assert.ok(Number(value) <= RATE_WINDOW_SECONDS);
-    return '<RESET>';
-  }
-  return Array.isArray(value) ? value.map(maskString) : maskString(value);
+// 키의 첫 요청 기록. 그 응답의 x-ratelimit-reset 은 늘 창 길이(60)라 가리지 않는다 (Rust 의 창 시작을 확인한다)
+const FIRST_OF_KEY = new WeakSet();
+
+// 헤더 [이름, 값] 목록을 가린다. rate limit 은 고정 창이다: reset = ceil(창에 남은 ms / 1000) 이라 1..60 이고,
+// 429 의 retry-after 는 같은 응답의 reset 이다 (상수 60 이 아니다). 값이 실행 속도에 따라 달라 확인한 뒤 가린다
+function maskHeaders(pairs, isFirstOfKey = false) {
+  const reset = pairs.find(([n]) => n.toLowerCase() === 'x-ratelimit-reset')?.[1];
+  return pairs.map(([name, value]) => {
+    const n = name.toLowerCase();
+    if (n === 'date') {
+      assert.match(value, HTTP_DATE);
+      return [name, '<DATE>'];
+    }
+    if (n === 'x-ratelimit-reset' || n === 'retry-after') {
+      assert.match(value, /^\d+$/);
+      assert.ok(Number(value) >= 1 && Number(value) <= RATE_WINDOW_SECONDS, `${name}: ${value}`);
+      if (n === 'retry-after') assert.equal(value, reset, 'retry-after 가 같은 응답의 x-ratelimit-reset 과 다릅니다');
+      if (n === 'x-ratelimit-reset' && isFirstOfKey) {
+        assert.equal(value, String(RATE_WINDOW_SECONDS), '키의 첫 요청인데 x-ratelimit-reset 이 창 길이가 아닙니다');
+        return [name, value];
+      }
+      return [name, '<RESET>'];
+    }
+    return [name, Array.isArray(value) ? value.map(maskString) : maskString(value)];
+  });
 }
 
 function mask(value, key) {
   if (typeof value === 'string') return maskString(value);
-  if (Array.isArray(value)) return key === 'rawHeaders' ? value.map(([n, v]) => [n, maskHeader(n, v)]) : value.map((v) => mask(v));
+  if (Array.isArray(value)) return value.map((v) => mask(v));
   if (value && typeof value === 'object') {
-    if (key === 'headers') return Object.fromEntries(Object.entries(value).map(([n, v]) => [n, maskHeader(n, v)]));
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [maskString(k), mask(v, k)]));
+    if (key === 'headers') return Object.fromEntries(maskHeaders(Object.entries(value)));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [maskString(k), k === 'rawHeaders' ? maskHeaders(v, FIRST_OF_KEY.has(value)) : mask(v, k)]));
   }
   return value;
 }
@@ -745,7 +758,10 @@ async function rateLimitG7(srv) {
   const records = [];
   const call = client(srv, records, { raw: true });
   const attempt = (label, json, expect, extra = {}) => call(label, { method: 'POST', path: '/api/auth/login', json, expect, ...extra });
-  for (let i = 1; i <= 5; i++) await attempt(`ghost 로그인 실패 ${i}회`, { username: 'ghost', password: 'wrong-password' }, 401);
+  for (let i = 1; i <= 5; i++) {
+    const { record } = await attempt(`ghost 로그인 실패 ${i}회`, { username: 'ghost', password: 'wrong-password' }, 401);
+    if (i === 1) FIRST_OF_KEY.add(record);
+  }
   await attempt('ghost 로그인 6회 → 429', { username: 'ghost', password: 'wrong-password' }, 429);
   await attempt('GHOST(같은 키) → 429', { username: 'GHOST', password: 'wrong-password' }, 429);
   await attempt('ghost2(다른 키) 1회', { username: 'ghost2', password: 'wrong-password' }, 401);
