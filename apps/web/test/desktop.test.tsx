@@ -1,0 +1,135 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { AppShell } from '../src/layout/AppShell';
+import { UsersPage } from '../src/pages/UsersPage';
+import { json, mockApi, renderWithProviders } from './render';
+
+const RISK_NOTICE = '서버를 켜면 같은 네트워크의 누구나 로그인 화면에 접속할 수 있습니다. 암호와 세션, DDL 은 암호화되지 않은 HTTP 로 오갑니다. 믿을 수 있는 네트워크에서만 켜세요.';
+const LOCAL_USER = { id: 1, username: 'teinam', role: 'admin' };
+const addressOf = (port: number) => ({ name: 'en0', url: `http://192.168.0.10:${port}` });
+
+// 로컬 리스너 흉내: PUT 이 성공하면 서버 상태와 me.desktop.lanOn 이 함께 바뀐다
+function mockDesktop(initial: { on: boolean; port: number }) {
+  let state = initial;
+  const view = () => ({ ...state, addresses: state.on ? [addressOf(state.port)] : [] });
+  return mockApi({
+    '/api/auth/me': () => ({ ...LOCAL_USER, desktop: { lanOn: state.on } }),
+    '/api/tree': [],
+    '/api/desktop/server': view,
+    'PUT /api/desktop/server': (init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { on: boolean; port?: number };
+      state = { on: body.on, port: body.port ?? state.port };
+      return view();
+    },
+  });
+}
+
+async function openServerDialog(user: ReturnType<typeof userEvent.setup>, label: '서버' | '서버 켜짐') {
+  await user.click(await screen.findByRole('button', { name: label }));
+  return screen.getByRole('dialog', { name: '서버' });
+}
+
+const putBodies = (calls: ReturnType<typeof mockApi>) =>
+  calls.filter((c) => c.init.method === 'PUT' && c.url === '/api/desktop/server').map((c) => JSON.parse(String(c.init.body)));
+
+describe('서버판 상단바', () => {
+  it('로그아웃이 있고 서버 버튼이 없다', async () => {
+    mockApi({ '/api/auth/me': { id: 1, username: 'boss', role: 'admin' }, '/api/tree': [] });
+    renderWithProviders(<AppShell />);
+    expect(await screen.findByRole('button', { name: '로그아웃' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /서버/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '계정 관리' })).toBeInTheDocument();
+  });
+});
+
+describe('데스크톱 상단바와 서버 설정', () => {
+  it('로그아웃이 없고 서버 버튼이 있다. LAN 이 꺼져 있으면 계정 관리 아이콘이 없다', async () => {
+    mockDesktop({ on: false, port: 3000 });
+    renderWithProviders(<AppShell />);
+    expect(await screen.findByRole('button', { name: '서버' })).toBeInTheDocument();
+    expect(screen.getByText('teinam')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '로그아웃' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '계정 관리' })).not.toBeInTheDocument();
+  });
+
+  it('켜기를 누르면 PUT { on: true, port: 3000 } 이 나가고, 켜지면 접속 주소를 복사할 수 있다', async () => {
+    const calls = mockDesktop({ on: false, port: 3000 });
+    renderWithProviders(<AppShell />);
+    const user = userEvent.setup();
+    // userEvent.setup() 이 clipboard 를 바꿔 끼우므로 그 뒤에 stub 한다
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const dialog = await openServerDialog(user, '서버');
+    expect(within(dialog).getByText(RISK_NOTICE)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('포트')).toHaveValue(3000);
+    const on = within(dialog).getByRole('button', { name: '켜기' });
+    await waitFor(() => expect(on).toBeEnabled());
+    await user.click(on);
+    expect(await within(dialog).findByRole('button', { name: '끄기' })).toBeInTheDocument();
+    expect(putBodies(calls)).toEqual([{ on: true, port: 3000 }]);
+    expect(calls.find((c) => c.init.method === 'PUT')!.init.headers).toMatchObject({ 'X-Requested-With': 'tdm' });
+    // me 를 다시 불러 상단바 표시와 계정 관리 아이콘이 바뀐다
+    expect(await screen.findByRole('button', { name: '서버 켜짐' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '계정 관리' })).toBeInTheDocument();
+    const list = within(dialog).getByRole('list', { name: '접속 주소' });
+    expect(within(list).getByText('http://192.168.0.10:3000')).toBeInTheDocument();
+    const copy = within(list).getByRole('button', { name: 'http://192.168.0.10:3000 복사' });
+    await user.click(copy);
+    expect(writeText).toHaveBeenCalledWith('http://192.168.0.10:3000');
+    await waitFor(() => expect(copy).toHaveTextContent('복사됨'));
+  });
+
+  it('켜지 못하면 서버 문구(409)를 그대로 보여 준다', async () => {
+    mockApi({
+      '/api/auth/me': { ...LOCAL_USER, desktop: { lanOn: false } },
+      '/api/tree': [],
+      '/api/desktop/server': { on: false, port: 3000, addresses: [] },
+      'PUT /api/desktop/server': json({ error: '포트 3000 을(를) 열 수 없습니다' }, 409),
+    });
+    renderWithProviders(<AppShell />);
+    const user = userEvent.setup();
+    const dialog = await openServerDialog(user, '서버');
+    const on = within(dialog).getByRole('button', { name: '켜기' });
+    await waitFor(() => expect(on).toBeEnabled());
+    await user.click(on);
+    expect(await within(dialog).findByText('포트 3000 을(를) 열 수 없습니다')).toHaveAttribute('role', 'alert');
+    expect(within(dialog).getByRole('button', { name: '켜기' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '서버' })).toBeInTheDocument();
+  });
+
+  it('켜져 있으면 GET 의 포트를 보여 주고, 끄기를 누르면 PUT { on: false } 가 나간다', async () => {
+    const calls = mockDesktop({ on: true, port: 4000 });
+    renderWithProviders(<AppShell />);
+    const user = userEvent.setup();
+    const dialog = await openServerDialog(user, '서버 켜짐');
+    await waitFor(() => expect(within(dialog).getByLabelText('포트')).toHaveValue(4000));
+    await user.click(await within(dialog).findByRole('button', { name: '끄기' }));
+    expect(await within(dialog).findByRole('button', { name: '켜기' })).toBeInTheDocument();
+    expect(putBodies(calls)).toEqual([{ on: false }]);
+    expect(within(dialog).queryByRole('list', { name: '접속 주소' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '서버' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '계정 관리' })).not.toBeInTheDocument();
+  });
+});
+
+describe('데스크톱 계정 관리', () => {
+  it('역할 선택지에 admin 이 없다(로컬 사용자 줄은 지금 역할을 그대로 보인다)', async () => {
+    mockApi({
+      '/api/auth/me': { ...LOCAL_USER, desktop: { lanOn: true } },
+      '/api/users': [{ ...LOCAL_USER, disabled: false, createdAt: '' }, { id: 2, username: 'kim', role: 'viewer', disabled: false, createdAt: '' }],
+    });
+    renderWithProviders(<UsersPage />);
+    const options = (select: HTMLElement) => within(select).getAllByRole('option').map((o) => o.textContent);
+    expect(options(await screen.findByLabelText('kim 역할'))).toEqual(['viewer', 'dba']);
+    expect(options(screen.getByLabelText('역할'))).toEqual(['viewer', 'dba']);
+    expect(screen.getByLabelText('teinam 역할')).toHaveValue('admin');
+  });
+
+  it('LAN 이 꺼져 있으면 안내를 보여 주고 목록을 부르지 않는다', async () => {
+    const calls = mockApi({ '/api/auth/me': { ...LOCAL_USER, desktop: { lanOn: false } } });
+    renderWithProviders(<UsersPage />);
+    expect(await screen.findByText('서버를 켜면 계정을 관리할 수 있습니다.')).toBeInTheDocument();
+    expect(calls.some((c) => c.url === '/api/users')).toBe(false);
+  });
+});

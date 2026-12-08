@@ -8,6 +8,14 @@ export interface Me {
   id: number;
   username: string;
   role: Role;
+  desktop?: { lanOn: boolean }; // 데스크톱 앱 창(로컬 리스너)에서만 온다. 서버판에는 없다
+}
+
+// 데스크톱 앱의 LAN 서버 상태 (GET·PUT /api/desktop/server)
+export interface DesktopServer {
+  on: boolean;
+  port: number;
+  addresses: { name: string; url: string }[];
 }
 
 export interface User extends Me {

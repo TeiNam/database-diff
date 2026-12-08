@@ -2,7 +2,7 @@ import type { RenameMapping } from '@tdm/core';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, ApiError } from './client';
-import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
+import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, DesktopServer, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
 
 export const queryKeys = {
   me: ['me'] as const,
@@ -14,6 +14,7 @@ export const queryKeys = {
   alterDefaults: (id?: number) => ['alter-defaults', id] as const,
   diff: (base?: number, target?: number) => ['diff', base, target] as const,
   users: ['users'] as const,
+  desktopServer: ['desktop-server'] as const,
   objectHistory: (id?: number) => ['object-history', id] as const,
   migrationFlow: (base?: number, target?: number) => ['migration-flow', base, target] as const,
   migrations: (from?: number, to?: number) => ['migrations', from, to] as const,
@@ -216,6 +217,22 @@ export function usePatchUser() {
   return useMutation({
     mutationFn: ({ id, ...patch }: { id: number; role?: Role; disabled?: boolean; password?: string }) => api<User>(`/users/${id}`, { method: 'PATCH', json: patch }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.users }),
+  });
+}
+
+// 데스크톱 앱 창에서만 있는 API 다 (LAN·서버판에는 없다)
+export const useDesktopServer = () => useQuery({ queryKey: queryKeys.desktopServer, queryFn: () => api<DesktopServer>('/desktop/server') });
+
+export function useSetDesktopServer() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { on: boolean; port?: number }) => api<DesktopServer>('/desktop/server', { method: 'PUT', json: body }),
+    // 응답은 GET 과 같은 모양이다. 상단바 표시(me.desktop.lanOn)와 계정 관리(users)가 LAN 상태를 따른다
+    onSuccess: (server) => {
+      client.setQueryData(queryKeys.desktopServer, server);
+      client.invalidateQueries({ queryKey: queryKeys.me });
+      client.invalidateQueries({ queryKey: queryKeys.users });
+    },
   });
 }
 
