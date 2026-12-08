@@ -87,7 +87,7 @@
 **Files:**
 - Create
   - `scripts/golden-capture.mjs`: Node 서버를 띄워 자료를 만든다. Task 14 에서 지운다.
-  - `crates/tdm-server/tests/golden/`: G1 DB 스냅샷, G2·G3 응답 기록(JSON), G4 `.tdm`, G6 KAT 값, G7 헤더 묶음, `README.md`(만든 방법과 판 정보)
+  - `testdata/golden/`(저장소 루트. `crates/*` 아래에 Cargo.toml 없는 폴더가 생기면 workspace 가 깨진다): G1 DB 스냅샷, G2·G3 응답 기록(JSON), G4 `.tdm`, G6 KAT 값, G7 헤더 묶음, `README.md`(만든 방법과 판 정보)
 - 올릴 샘플: `packages/core/test/fixtures/` 의 `td-export-0115/sample-app.{sql,md}`, `td-export-0152/shop.sql`, `dms/{as-is,to-be}.sql`. 루틴 덤프·BOM 파일·한글·이모지 이름은 스크립트 안에서 만든다.
 
 **Interfaces:**
