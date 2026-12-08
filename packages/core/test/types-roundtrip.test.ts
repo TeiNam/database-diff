@@ -1,10 +1,11 @@
 // Rust 경계 타입(crates/tdm-core 의 serde 타입)이 TS 값을 잃지 않는지 본다. TS 구현이 실제 픽스처로 만든 값을 __roundtrip_for_test 로
-// 그 타입으로 읽고 다시 써서, 그림자 비교 기준(sameShadowValue)으로 같아야 한다. TS 구현은 index 의 래퍼가 아니라 모듈 경로로 부른다.
+// 그 타입으로 읽고 다시 써서, 그림자 비교 기준(sameShadowValue)으로 같아야 한다. TS 구현은 index 의 래퍼가 아니라 모듈 경로로 부른다
+// (Rust 로 옮긴 공개 함수 suggestTarget 은 '../src' 래퍼로 불러 그림자 비교도 받는다).
 // TS 구현을 지우는 Task 14 에서 이 파일도 지운다
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
+import { MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, suggestTarget, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
 import { applyScript, type ApplyOptions, type ApplyResult } from '../src/apply';
 import { generateDdl } from '../src/ddl';
 import { holdAllStatements } from '../src/ddl-guard';
@@ -15,7 +16,6 @@ import { parseSqlDump } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';
 import { callRust } from '../src/rust/runtime';
 import { sameShadowValue } from '../src/rust/shadow';
-import { suggestTarget } from '../src/suggest';
 import { fixture, hasFixture, MD_SCENARIOS, SCENARIOS, tdExport } from './helpers';
 
 // typeName 은 TS 타입 이름이다. 'T[]' 는 배열을 받아 원소마다 T 로 읽는다. 같으면 undefined, 다르면 첫 차이의 경로

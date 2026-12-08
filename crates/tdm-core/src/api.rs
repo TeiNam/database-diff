@@ -5,8 +5,10 @@ use serde_json::{Map, Value, json};
 
 use crate::apply::types::{ApplyDefaults, ApplyError, ApplyOptions, MYSQL_DEFAULTS};
 use crate::canonical;
+use crate::comment_text;
 use crate::completeness::UNVERIFIED_PREFIX;
 use crate::ddl::Statement;
+use crate::diff;
 use crate::diff::{RenameMapping, SchemaDiff};
 use crate::dms_mapping::{DmsMapping, DmsWarning, MAX_DMS_RULES};
 use crate::error::CoreError;
@@ -14,6 +16,7 @@ use crate::migration_flow::MigrationFlow;
 use crate::model::{SchemaModel, UNIDENTIFIED_NAME};
 use crate::parse_dump::ParsedDump;
 use crate::rename_check::MAPPING_CONFLICT;
+use crate::suggest;
 use crate::suggest::TargetSuggestion;
 
 /// 영역(모듈) 하나의 공개 함수 분기: 아는 이름이면 `Some(결과)`, 모르면 `None`
@@ -22,8 +25,11 @@ type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
 /// 영역 목록. 영역을 옮기면 그 모듈의 `dispatch` 를 한 줄 더한다
 const AREAS: &[Dispatch] = &[
     canonical::dispatch,             // canonical.ts
+    comment_text::dispatch,          // comment-text.ts
+    diff::dispatch,                  // diff.ts
     crate::dms_mapping::dispatch,    // dms-mapping.ts
     crate::migration_flow::dispatch, // migration-flow.ts
+    suggest::dispatch,               // suggest.ts
     test_hooks,                      // 테스트 전용
 ];
 

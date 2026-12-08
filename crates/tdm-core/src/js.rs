@@ -80,7 +80,8 @@ pub fn utf16_slice(s: &str, start: usize, end: usize) -> String {
         .collect()
 }
 
-/// UTF-16 위치 → 바이트 위치. 글자 가운데(대리 쌍 사이)는 그 글자의 시작, 끝을 넘으면 `s.len()`
+/// UTF-16 위치 → 바이트 위치. 글자 가운데(대리 쌍 사이)는 그 글자의 시작, 끝을 넘으면 `s.len()`.
+/// 호출마다 O(n) 이다. 반복 경로에서 쓰지 말 것 (위치를 훑으면서 함께 센다, 판정 12)
 pub fn utf16_to_byte(s: &str, pos: usize) -> usize {
     let mut units = 0;
     for (byte, c) in s.char_indices() {
@@ -92,9 +93,18 @@ pub fn utf16_to_byte(s: &str, pos: usize) -> usize {
     s.len()
 }
 
-/// 바이트 위치 → UTF-16 위치. 글자 가운데는 그 글자의 시작, 끝을 넘으면 전체 길이
+/// 바이트 위치 → UTF-16 위치. 글자 가운데는 그 글자의 시작, 끝을 넘으면 전체 길이.
+/// 호출마다 O(n) 이다. 반복 경로에서 쓰지 말 것 (위치를 훑으면서 함께 센다, 판정 12)
 pub fn byte_to_utf16(s: &str, byte: usize) -> usize {
     s.get(..s.floor_char_boundary(byte)).map_or(0, utf16_len)
+}
+
+/// 원문 자리: UTF-16 위치(TS 와 같은 값)와 그 바이트 위치. 그 자리부터 다시 읽는 함수가 받는다
+/// (UTF-16 위치만 받으면 바이트 위치를 처음부터 다시 세야 한다, 판정 12)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pos {
+    pub utf16: usize,
+    pub byte: usize,
 }
 
 /// JS 공백 (`\s`·`trim`·ToNumber 가 함께 쓰는 25자). Rust `char::is_whitespace` 와 달리 U+FEFF 를 넣고 U+0085 를 뺀다

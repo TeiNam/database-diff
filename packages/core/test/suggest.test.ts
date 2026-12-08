@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { suggestTarget } from '../src/suggest';
+import { suggestTarget } from '../src';
 
 describe('suggestTarget', () => {
   it('td-export SQL 파일명과 헤더', () => {

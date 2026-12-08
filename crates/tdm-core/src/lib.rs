@@ -3,17 +3,27 @@
 
 pub mod api;
 pub mod apply;
+pub mod auto_name;
 pub mod canonical;
+pub mod comment_scan;
+pub mod comment_text;
 pub mod completeness;
+pub mod convert_keys;
+pub mod cursor;
 pub mod ddl;
 pub mod ddl_alter;
+pub mod delimiter_search;
 pub mod diff;
 pub mod dms_mapping;
 pub mod error;
 pub mod js;
+pub mod lexer;
 pub mod manual_review;
 pub mod migration_flow;
 pub mod model;
 pub mod parse_dump;
+pub mod partition_values;
 pub mod rename_check;
+pub mod routine_body;
+pub mod routine_defaults;
 pub mod suggest;

@@ -2,12 +2,29 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::api::read_arg;
+use crate::error::CoreError;
 use crate::manual_review::ManualTable;
 use crate::model::{
     Check, Column, ForeignKey, Index, Partitioning, Routine, RoutineKind, SchemaEvidence, Table,
     View,
 };
 use crate::rename_check::IgnoredRename;
+
+pub fn dispatch(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
+    match name {
+        "routineNameKey" => Some(
+            read_arg::<String>(name, args.first().unwrap_or(&Value::Null))
+                .map(|n| Value::String(routine_name_key(&n))),
+        ),
+        _ => None,
+    }
+}
+
+/// MySQL 루틴 이름은 대소문자를 구분하지 않는다. 저장소·화면도 이 키로 같은 루틴을 찾는다 (JS toLowerCase 와 같다)
+pub fn routine_name_key(name: &str) -> String {
+    name.to_lowercase()
+}
 
 /// `ViewDiff.op`·`RoutineDiff.op` 은 TS 에서 `'add'|'drop'|'modify'` 로 좁지만 같은 표기라 이 타입을 쓴다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -153,7 +170,18 @@ pub struct SchemaDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::call;
     use crate::rename_check::IgnoredRename;
+
+    /// 조사 §2: toLowerCase 와 같다 (İ → i̇, 어말 시그마, ẞ → ß)
+    #[test]
+    fn routine_name_key_lowercases_like_js() {
+        assert_eq!(
+            ["İSTANBUL", "ΣΑΣ", "ẞ", "AbC", "Σ", "AΣ B", "ΑΣ."].map(routine_name_key),
+            ["i̇stanbul", "σας", "ß", "abc", "σ", "aς b", "ας."]
+        );
+        assert_eq!(call("routineNameKey", r#"["ΣΑΣ"]"#), r#"{"ok":"σας"}"#);
+    }
 
     /// 판정 6: 서버가 붙이는 source·reversed 같은 모르는 키를 지킨다 (ignoredRenames[].mapping 으로 나간다)
     #[test]
