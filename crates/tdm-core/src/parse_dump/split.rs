@@ -1,6 +1,7 @@
 //! parse-dump.ts 의 문장 나누기 (splitStatements·splitDump·splitForApply·scanDump) 와 세션 SQL_MODE 추적
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use regex_lite::Regex;
@@ -54,11 +55,12 @@ pub struct DumpScan<S = DumpStatement> {
     pub truncated: bool,
 }
 
-/// 실행 주석의 여는 표지 (ALTER 적용, 리뷰 11회차 R11-2): '/*!' 의 원문 자리와 뒤에 붙은 버전 숫자 ('' 은 번호 없는 '/*!')
+/// 실행 주석의 여는 표지 (ALTER 적용, 리뷰 11회차 R11-2): '/*!' 의 원문 자리와 뒤에 붙은 버전 숫자 ('' 은 번호 없는 '/*!').
+/// digits 는 Rc 다: 중첩 주석마다 표지를 붙이므로 베끼면 O(주석 수 × 숫자 길이)다 (TS 는 같은 값을 가리킨다, fix1)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionMark {
     pub at: Pos,
-    pub digits: String,
+    pub digits: Rc<str>,
 }
 
 /// 실행 주석 안에서 연 일반 블록 주석 (리뷰 14회차 F1): at 은 그 '/*' 의 자리, mark 는 렉서가 그때 열려 있다고 본 가장 안쪽 실행 주석의 표지
@@ -68,11 +70,11 @@ pub struct NestedComment {
     pub mark: VersionMark,
 }
 
-/// 렉서가 주석으로 건너뛴 힌트 (리뷰 15회차 F4): at 은 그 '/*+' 의 자리, delimiter 는 그때의 구분자
+/// 렉서가 주석으로 건너뛴 힌트 (리뷰 15회차 F4): at 은 그 '/*+' 의 자리, delimiter 는 그때의 구분자 (VersionMark.digits 처럼 나눠 쓴다)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hint {
     pub at: Pos,
-    pub delimiter: String,
+    pub delimiter: Rc<str>,
 }
 
 /// 원문의 한 구간에서 렉서가 알린 것 (TS LexNotes): marks 는 연 실행 주석 표지, spaces 는 공백으로 건너뛴 ASCII 밖 공백, closes 는 실행 주석을
@@ -202,7 +204,7 @@ struct ChunkLog {
     ends: Vec<Pos>,
     commands: Vec<CommandLine>,
     /// 지금 구분자 (힌트에 붙인다)
-    delimiter: String,
+    delimiter: Rc<str>,
     /// 렉서가 열려 있다고 보는 표지 (가장 안쪽이 끝). DELIMITER 줄 뒤에서 렉서를 새로 읽혀도 그 앞의 것은 남지만, 렉서는 새로 연 것만 닫고
     /// 그 안에서만 nested 를 알리므로 끝의 것은 늘 렉서의 가장 안쪽 것이다
     open: Vec<VersionMark>,
@@ -214,7 +216,7 @@ impl Default for ChunkLog {
             notes: LexNotes::default(),
             ends: Vec::new(),
             commands: Vec::new(),
-            delimiter: ";".to_owned(),
+            delimiter: ";".into(),
             open: Vec::new(),
         }
     }
@@ -222,13 +224,14 @@ impl Default for ChunkLog {
 
 impl ChunkLog {
     fn commanded(&mut self, from: Pos, at: Pos, end: Pos, delimiter: &str) {
-        let previous = std::mem::replace(&mut self.delimiter, delimiter.to_owned());
+        // DELIMITER 줄마다 그 줄의 인자와 앞 인자를 한 번씩만 베낀다 (합은 원문 길이다)
+        let previous = std::mem::replace(&mut self.delimiter, delimiter.into());
         self.commands.push(CommandLine {
             from,
             at,
             end,
             delimiter: delimiter.to_owned(),
-            previous,
+            previous: previous.to_string(),
         });
     }
 
@@ -253,7 +256,7 @@ impl LexWatch for Watch<'_> {
         let mut log = self.0.borrow_mut();
         let mark = VersionMark {
             at,
-            digits: digits.to_owned(),
+            digits: digits.into(),
         };
         log.notes.marks.push(mark.clone());
         log.open.push(mark);
@@ -274,7 +277,7 @@ impl LexWatch for Watch<'_> {
 
     fn hinted(&mut self, at: Pos) {
         let mut log = self.0.borrow_mut();
-        let delimiter = log.delimiter.clone();
+        let delimiter = Rc::clone(&log.delimiter);
         log.notes.hints.push(Hint { at, delimiter });
     }
 
@@ -571,4 +574,58 @@ fn is_delimiter_command(text: &str, t: &Token) -> bool {
             .rev()
             .take_while(|&c| c != '\n')
             .all(is_js_space)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// split-performance.test.ts 의 계약: 서버 한도 1,000,000자 스크립트를 3초 안에 나눈다 (판정 12)
+    const MAX: usize = 1_000_000;
+    const BOUND: Duration = Duration::from_secs(3);
+    /// 구분자·버전 숫자 길이 (제한이 없다)
+    const LONG: usize = 100_000;
+
+    fn timed_split(text: &str) -> ApplySplit {
+        assert_eq!(text.len(), MAX);
+        let started = Instant::now();
+        let split = split_for_apply(text).unwrap();
+        let elapsed = started.elapsed();
+        assert!(elapsed < BOUND, "{elapsed:?}");
+        split
+    }
+
+    /// 리뷰 fix1 Important 1: 힌트마다 구분자를, 중첩 주석마다 표지를 베끼면 O(개수 × 길이)다 (1,000,000자에서 수 GB).
+    /// TS 처럼 한 값을 나눠 쓰므로 모두 같은 Rc 를 가리킨다
+    #[test]
+    fn hints_and_nested_comments_share_long_values() {
+        let head = format!("DELIMITER {}\n", "x".repeat(LONG));
+        let count = (MAX - head.len()) / "/*+*/".len();
+        let pad = " ".repeat(MAX - head.len() - count * "/*+*/".len());
+        let split = timed_split(&format!("{head}{}{pad}", "/*+*/".repeat(count)));
+        let hints = &split.trailing.hints;
+        assert_eq!((split.statements.len(), hints.len()), (0, count));
+        assert_eq!(hints[0].delimiter.len(), LONG);
+        assert!(
+            hints
+                .iter()
+                .all(|h| Rc::ptr_eq(&h.delimiter, &hints[0].delimiter))
+        );
+
+        let head = format!("/*!{} ", "9".repeat(LONG));
+        let count = (MAX - head.len() - "*/".len()) / "/**/".len();
+        let pad = " ".repeat(MAX - head.len() - "*/".len() - count * "/**/".len());
+        let split = timed_split(&format!("{head}{}{pad}*/", "/**/".repeat(count)));
+        let nested = &split.trailing.nested;
+        assert_eq!((split.statements.len(), nested.len()), (0, count));
+        let first = &split.trailing.marks[0];
+        assert_eq!(first.digits.len(), LONG);
+        assert!(
+            nested
+                .iter()
+                .all(|n| Rc::ptr_eq(&n.mark.digits, &first.digits))
+        );
+    }
 }

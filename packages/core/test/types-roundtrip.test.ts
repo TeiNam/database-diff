@@ -1,17 +1,16 @@
 // Rust 경계 타입(crates/tdm-core 의 serde 타입)이 TS 값을 잃지 않는지 본다. TS 구현이 실제 픽스처로 만든 값을 __roundtrip_for_test 로
 // 그 타입으로 읽고 다시 써서, 그림자 비교 기준(sameShadowValue)으로 같아야 한다. TS 구현은 index 의 래퍼가 아니라 모듈 경로로 부른다
-// (Rust 로 옮긴 공개 함수 suggestTarget·diffSchemas 는 '../src' 래퍼로 불러 그림자 비교도 받는다).
+// (Rust 로 옮긴 공개 함수 suggestTarget·diffSchemas·parseSqlDump·parseDmsMapping·buildMigrationFlow·flowRenameMappings 는 '../src' 래퍼로 불러 그림자 비교도 받는다).
 // TS 구현을 지우는 Task 14 에서 이 파일도 지운다
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { diffSchemas, MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, type RenameMapping, suggestTarget, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
+import { buildMigrationFlow, diffSchemas, flowRenameMappings, MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, parseDmsMapping, parseSqlDump, type RenameMapping, suggestTarget, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
 import { applyScript, type ApplyOptions, type ApplyResult } from '../src/apply';
 import { generateDdl } from '../src/ddl';
 import { holdAllStatements } from '../src/ddl-guard';
-import { parseDmsMapping } from '../src/dms-mapping';
-import { buildMigrationFlow, flowRenameMappings } from '../src/migration-flow';
-import { parseSqlDump } from '../src/parse-dump';
+// NaN 경우만 TS 구현을 부른다: TS 메모리의 NaN 이 경계 타입에서 null 이 되는지 보려면 TS 값이 필요하다 (래퍼는 이미 null 을 돌려준다)
+import { parseSqlDump as tsParseSqlDump } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';
 import { callRust } from '../src/rust/runtime';
 import { sameShadowValue } from '../src/rust/shadow';
@@ -51,7 +50,7 @@ describe('덤프 픽스처의 parseSqlDump·parseMdDump·suggestTarget', () => {
 
   // 판정 4: 숫자가 아닌 SRID·KEY_BLOCK_SIZE·PARTITIONS 는 TS 에서 NaN 이고, JSON 경계를 지나면 null 이다
   it('StoredNum 필드의 NaN 을 null 로 왕복한다', () => {
-    const parsed = parseSqlDump(
+    const parsed = tsParseSqlDump(
       tdExport(
         '/* Table : t */\nCREATE TABLE `t` (\n  `id` int NOT NULL,\n  `g` point NOT NULL /*!80003 SRID abc */,\n  KEY `ix` (`id`) KEY_BLOCK_SIZE=abc\n' +
           ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci\n/*!50100 PARTITION BY HASH (`id`)\nPARTITIONS abc */;\n',

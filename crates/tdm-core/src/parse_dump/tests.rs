@@ -210,11 +210,7 @@ fn split_for_apply_adds_offsets_and_marks() {
     let seen: Vec<(&str, Vec<(&str, &str)>)> = statements
         .iter()
         .map(|s| {
-            let marks = s
-                .notes
-                .marks
-                .iter()
-                .map(|m| (head(m.at), m.digits.as_str()));
+            let marks = s.notes.marks.iter().map(|m| (head(m.at), &*m.digits));
             (head(s.offset), marks.collect())
         })
         .collect();
@@ -710,4 +706,22 @@ fn dispatch_reads_one_string() {
         message.starts_with("core 인자 JSON 을 읽을 수 없습니다: parseSqlDump"),
         "{message}"
     );
+}
+
+/// 판정 4: 숫자가 아닌 SRID·KEY_BLOCK_SIZE·PARTITIONS 는 Rust 안에서 NaN 이고, 경계 출력에서는 키가 남은 채 null 이다
+/// (types-roundtrip.test.ts 의 NaN 경우와 같은 입력)
+#[test]
+fn non_numeric_stored_numbers_are_null_at_the_boundary() {
+    let sql = "/* Table : t */\nCREATE TABLE `t` (\n  `id` int NOT NULL,\n  `g` point NOT NULL /*!80003 SRID abc */,\n  KEY `ix` (`id`) KEY_BLOCK_SIZE=abc\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci\n/*!50100 PARTITION BY HASH (`id`)\nPARTITIONS abc */;\n";
+    let args = serde_json::to_string(&[sql]).unwrap();
+    let out: Value = serde_json::from_str(&call("parseSqlDump", &args)).unwrap();
+    let table = &out["ok"]["model"]["tables"][0];
+    let fields = [
+        (&table["columns"][1], "srid"),
+        (&table["indexes"][0], "keyBlockSize"),
+        (&table["partition"], "count"),
+    ];
+    for (object, key) in fields {
+        assert_eq!(object.get(key), Some(&Value::Null), "{key}: {object}");
+    }
 }
