@@ -1,0 +1,162 @@
+//! 로그인·로그아웃·현재 사용자 (routes/auth.ts, 정찰 §2.4·§2.6)
+use std::error::Error;
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::Response;
+use serde_json::{Value, json};
+
+use crate::app::{ApiError, AppContext, RateLimitRule, Req, Scope, json_reply};
+use crate::auth::password::{dummy_hash, verify_password_limited};
+use crate::auth::plugin::{Guard, require_login};
+use crate::auth::session::{
+    SESSION_COOKIE, create_session, delete_session, purge_expired_sessions,
+};
+use crate::db::connection::with_tx;
+use crate::errors::AppError;
+use crate::json_body::Json;
+use crate::repos::users::{User, find_login_candidate};
+use crate::time::now_ms;
+use crate::validate::{object, parse, string};
+
+const LOGIN_FAILED: &str = "사용자명 또는 비밀번호가 올바르지 않습니다";
+/// `reply.clearCookie(SESSION_COOKIE, { path: '/' })` 가 쓰는 줄. 보안 모드에서도 Secure 가 없다 (골든 G7)
+const CLEAR_COOKIE: &str =
+    "tdm_session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+const USERNAME_MAX: usize = 64;
+const PASSWORD_MAX: usize = 256;
+
+/// `LOGIN_RATE_LIMIT`: ip+사용자명마다 1분에 5번. 같은 NAT 뒤의 다른 사용자가 함께 잠기지 않게 한다
+pub const LOGIN_RATE_LIMIT: RateLimitRule = RateLimitRule {
+    max: 5,
+    window_ms: 60_000,
+    key: login_rate_key,
+};
+
+/// routes/auth.ts `authRoutes` (`/api/auth`)
+pub fn routes(scope: &mut Scope<'_>) {
+    scope.post("/login", login).rate_limit(LOGIN_RATE_LIMIT);
+    scope.post("/logout", logout);
+    scope.get("/me", me).guard(Guard::Login);
+}
+
+/// `loginRateKey`: 본문의 username 이 비지 않은 문자열이면 `ip:소문자 사용자명`, 아니면 ip
+pub fn login_rate_key(ip: &str, body: Option<&Json>) -> String {
+    match body.and_then(|body| body.get("username")) {
+        Some(Json::String(name)) if !name.is_empty() => format!("{ip}:{}", name.to_lowercase()),
+        _ => ip.to_owned(),
+    }
+}
+
+async fn login(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
+    let schema = object([
+        ("username", string().min(1).max(USERNAME_MAX)),
+        ("password", string().min(1).max(PASSWORD_MAX)),
+    ]);
+    let body = parse(&schema, req.body.as_ref())?;
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (user, token) = login_user(
+        &ctx,
+        &text("username"),
+        &text("password"),
+        verify_password_limited,
+    )
+    .await?;
+    let cookie = session_cookie(&token, ctx.config.cookie_secure)?;
+    let mut response = json_reply(user.public());
+    response.headers_mut().append(header::SET_COOKIE, cookie);
+    Ok(response)
+}
+
+/// 로그인 한 번: 후보를 찾아 비밀번호를 검증하고(없는 사용자도 같은 해시 비교), 같은 트랜잭션에서 다시 읽어
+/// 검증할 때와 같을 때만 세션을 만든다(검증하는 동안 재설정·비활성화가 끝났을 수 있다). 검증 함수는 인자로 받는다
+pub async fn login_user<F, Fut>(
+    ctx: &AppContext,
+    username: &str,
+    password: &str,
+    verify: F,
+) -> Result<(User, String), ApiError>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<bool, Box<dyn Error + Send + Sync>>>,
+{
+    let candidate = find_login_candidate(&ctx.db.lock(), username)?;
+    let stored = candidate
+        .as_ref()
+        .map_or_else(|| dummy_hash().to_owned(), |c| c.password_hash.clone());
+    let valid = verify(password.to_owned(), stored).await?;
+    let Some(candidate) = candidate.filter(|c| valid && !c.user.disabled) else {
+        return Err(login_failed());
+    };
+    let now = now_ms();
+    let conn = ctx.db.lock();
+    let token = with_tx(&conn, || {
+        let current = find_login_candidate(&conn, username)?;
+        let unchanged = current.is_some_and(|c| {
+            c.user.id == candidate.user.id
+                && !c.user.disabled
+                && c.password_hash == candidate.password_hash
+        });
+        if !unchanged {
+            return Err(login_failed());
+        }
+        purge_expired_sessions(&conn, now)?;
+        Ok(create_session(
+            &conn,
+            candidate.user.id,
+            ctx.session_ttl_ms(),
+            now,
+        )?)
+    })?;
+    Ok((candidate.user, token))
+}
+
+fn login_failed() -> ApiError {
+    AppError::new(StatusCode::UNAUTHORIZED, LOGIN_FAILED).into()
+}
+
+/// `setCookie(SESSION_COOKIE, token, {path: '/', httpOnly: true, sameSite: 'strict', secure})`.
+/// maxAge 없는 브라우저 세션 쿠키이고 만료는 서버의 expires_at 이 정한다(슬라이딩)
+fn session_cookie(token: &str, secure: bool) -> Result<HeaderValue, ApiError> {
+    let secure = if secure { "; Secure" } else { "" };
+    let cookie = format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly{secure}; SameSite=Strict");
+    HeaderValue::from_str(&cookie).map_err(|e| ApiError::Unhandled(Box::new(e)))
+}
+
+/// 세션이 이미 무효여도 200 이고 쿠키를 지운다
+async fn logout(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
+    if let Some(token) = req.cookie(SESSION_COOKIE).filter(|token| !token.is_empty()) {
+        delete_session(&ctx.db.lock(), token)?;
+    }
+    let mut response = json_reply(json!({"ok": true}));
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, HeaderValue::from_static(CLEAR_COOKIE));
+    Ok(response)
+}
+
+async fn me(_ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
+    Ok(json_reply(require_login(req.user.as_ref())?.public()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_key_uses_lowercased_username_only_when_it_is_a_non_empty_string() {
+        let object = |value: Json| Json::Object(vec![("username".into(), value)]);
+        let key = |body: Option<Json>| login_rate_key("1.2.3.4", body.as_ref());
+        assert_eq!(key(Some(object(Json::String("Kim".into())))), "1.2.3.4:kim");
+        assert_eq!(key(Some(object(Json::String(String::new())))), "1.2.3.4");
+        assert_eq!(key(Some(object(Json::Number(1.0)))), "1.2.3.4");
+        assert_eq!(key(Some(Json::String("kim".into()))), "1.2.3.4");
+        assert_eq!(key(None), "1.2.3.4");
+    }
+}

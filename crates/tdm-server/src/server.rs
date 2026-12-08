@@ -1,11 +1,81 @@
-//! 서버 실행 상태: pino 와 같은 JSON 로그(판정 S6, 정찰 §2.12)와 Fastify 와 같은 요청 ID(H25).
-//! `serve` 본체(server.ts: 설정 → DB → 앱 → listen → 신호에 닫기)도 HTTP 셸을 옮길 때 여기에 둔다
+//! 서버 실행: [`serve`](server.ts: 설정 → DB → 앱 → listen → 신호에 닫기), pino 와 같은 JSON 로그(판정 S6, 정찰 §2.12),
+//! Fastify 와 같은 요청 ID(H25)
+use std::future::Future;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::Router;
 use serde_json::{Map, Value};
+use tokio::net::TcpListener;
+
+use crate::app::{AppContext, build_app};
+use crate::auth::password::dummy_hash;
+use crate::config::{Config, db_path};
+use crate::db::connection::{DbError, close_db, open_db};
+
+/// server.ts: DB 를 열고 앱을 띄운다. SIGINT·SIGTERM 이면 새 연결을 받지 않고 처리 중인 요청을 끝낸 뒤
+/// DB 를 닫는다(PRAGMA optimize). 신호로 멈추면 Ok 다
+pub async fn serve(config: Config) -> Result<(), DbError> {
+    let db = open_db(db_path(&config))?;
+    let ctx = Arc::new(AppContext::new(db, config, Logger::new(std::io::stdout())));
+    let app = build_app(Arc::clone(&ctx))?;
+    // 없는 사용자 로그인의 비교 해시를 첫 요청 전에 만든다 (routes/auth.ts 는 모듈을 읽을 때 만든다)
+    tokio::task::spawn_blocking(|| {
+        dummy_hash();
+    })
+    .await?;
+    let shutdown = shutdown_signal()?;
+    let listener = TcpListener::bind((ctx.config.host.as_str(), ctx.config.port)).await?;
+    run(ctx, app, listener, shutdown).await
+}
+
+/// listen 한 소켓으로 `shutdown` 이 끝날 때까지 서빙하고 DB 를 닫는다. 연결의 주소가 `req.ip` 의 바탕이다
+pub async fn run(
+    ctx: Arc<AppContext>,
+    app: Router,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), DbError> {
+    let address = listener.local_addr()?;
+    let listening = format!("Server listening at http://{address}");
+    ctx.logger.log(Level::Info, &listening, Value::Null);
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await?;
+    match Arc::try_unwrap(ctx) {
+        Ok(ctx) => close_db(ctx.db),
+        // 앱이 아직 붙잡고 있으면 닫지 않고 통계만 갱신한다 (프로세스가 곧 끝난다)
+        Err(ctx) => Ok(ctx.db.lock().execute_batch("PRAGMA optimize")?),
+    }
+}
+
+/// SIGINT·SIGTERM 을 기다린다. 처리기는 listen 전에 걸고, 걸지 못하면 기동하지 않는다
+#[cfg(unix)]
+fn shutdown_signal() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+/// shortcut: unix 가 아니면 Ctrl-C 만 기다리고 처리기를 걸지 못하면 바로 멈춘다, 데스크톱판이 Windows 를 지원할 때 다시 본다
+#[cfg(not(unix))]
+fn shutdown_signal() -> std::io::Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
 
 /// pino level 숫자
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -34,8 +34,8 @@ const HEADER_LEN: usize = IV_OFFSET + IV_LEN; // 33
 const KEY_LEN: usize = 32;
 /// 암호화로 늘어나는 고정 바이트 수 (GCM 은 패딩이 없어 머리·태그뿐이다)
 pub const ENCRYPTION_OVERHEAD_BYTES: u64 = (HEADER_LEN + TAG_LEN) as u64; // 49
-/// `.tdm` 파일(암호문) 크기 상한. limits.ts `MAX_TRANSFER_BYTES` 와 같은 값이고 GCM 카운터 한도(2^32 블록)보다 훨씬 작다
-pub const MAX_TRANSFER_BYTES: u64 = 512 * 1024 * 1024;
+/// `.tdm` 파일(암호문) 크기 상한 (limits.rs). GCM 카운터 한도(2^32 블록)보다 훨씬 작다
+pub use crate::limits::MAX_TRANSFER_BYTES;
 
 // 비용 값은 코드에 고정한다(파일에서 읽지 않는다). N = 2^17
 const SCRYPT_LOG_N: u8 = 17;

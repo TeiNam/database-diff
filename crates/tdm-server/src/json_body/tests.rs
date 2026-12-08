@@ -417,3 +417,38 @@ fn parse_json_is_plain_json_parse() {
     );
     assert_eq!(Json::Null.get("a"), None);
 }
+
+/// 1M 깊이로 닫힌 본문을 HTTP 셸이 하는 순서대로(읽기 → 서로게이트 검사 → zod → 버리기) 보내도 스택을 넘지 않는다
+#[test]
+fn million_deep_body_goes_through_the_pipeline_without_stack() {
+    let depth = 1_000_000;
+    let body = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let parsed = read(BodyKind::Json, body.as_bytes())
+        .unwrap()
+        .expect("본문");
+    let value = crate::well_formed::assert_well_formed(parsed).unwrap();
+    let schema = crate::validate::object([("username", crate::validate::string())]);
+    assert!(crate::validate::safe_parse(&schema, Some(&value)).is_err());
+    // 깊은 값끼리 비교하고 찍어도 된다
+    let same = json(&body).unwrap();
+    assert!(value == same);
+    let shown = format!("{value:?}");
+    assert!(shown.len() < 1000, "{}", shown.len());
+    drop((value, same));
+}
+
+/// Debug 는 derive 와 같은 모양이고, 깊은 곳은 `…` 로 줄인다
+#[test]
+fn debug_looks_like_derive_and_cuts_deep_values() {
+    let value = json(r#"{"a":[1,"x",null,true],"b":{}}"#).unwrap();
+    assert_eq!(
+        format!("{value:?}"),
+        r#"Object([("a", Array([Number(1.0), String("x"), Null, Bool(true)])), ("b", Object([]))])"#
+    );
+    let deep = json(&format!("{}{}", "[".repeat(40), "]".repeat(40))).unwrap();
+    let shown = format!("{deep:?}");
+    assert_eq!(shown.matches("Array(").count(), DEBUG_DEPTH);
+    assert!(shown.contains('…'), "{shown}");
+    assert_ne!(json("[1]").unwrap(), json("[2]").unwrap());
+    assert_ne!(json(r#"{"a":1}"#).unwrap(), json(r#"{"b":1}"#).unwrap());
+}

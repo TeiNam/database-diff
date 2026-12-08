@@ -1,11 +1,13 @@
 //! 비밀번호 해시 (auth/password.ts, 정찰 §4.1). 저장 형식은 `scrypt$32768$8$1$<salt base64>$<hash base64>`(130자)다.
 //! 판정 S3: 저장 값은 엄격한 base64(표준 알파벳, 패딩 필수)로만 읽는다. Node 가 받아 주던 `0x8000`·패딩 없음·base64url 변형은 false 다.
-//! scrypt 라서 느리므로 `spawn_blocking` 으로 부른다
+//! scrypt 라서 느리므로 HTTP 경로는 [`verify_password_limited`] 로 blocking 스레드에서 부른다
+use std::error::Error;
 use std::sync::OnceLock;
 
 use base64ct::{Base64, Encoding};
 use scrypt::Params;
 use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
 
 // N = 2^15. 비용 값은 저장 값에서 읽지 않고 코드에 고정한다
 const LOG_N: u8 = 15;
@@ -59,6 +61,26 @@ fn derive(password: &str, salt: &[u8]) -> [u8; KEY_LENGTH] {
     scrypt::scrypt(password.as_bytes(), salt, &params, &mut hash)
         .expect("출력 64바이트는 유효하다");
     hash
+}
+
+/// 비밀번호 scrypt 를 동시에 돌리는 수. Node libuv 스레드 풀 기본 크기 4와 같은 효과이고, 넘으면 503 이 아니라 기다린다 (판정 S9)
+const PASSWORD_WORKERS: usize = 4;
+static PASSWORD_PERMITS: Semaphore = Semaphore::const_new(PASSWORD_WORKERS);
+
+/// [`verify_password`] 를 blocking 스레드에서 돌린다. 인증 없는 로그인 폭주가 blocking 스레드를 다 잡지 않게 동시 4개로 묶는다
+pub async fn verify_password_limited(
+    password: String,
+    stored: String,
+) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    limited(move || verify_password(&password, &stored)).await
+}
+
+/// 비밀번호 작업 한 건: 자리가 날 때까지 기다린 뒤 blocking 스레드에서 돌린다
+async fn limited<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Box<dyn Error + Send + Sync>> {
+    let _permit = PASSWORD_PERMITS.acquire().await?;
+    Ok(tokio::task::spawn_blocking(work).await?)
 }
 
 /// 없는 사용자의 로그인도 이 해시로 [`verify_password`] 를 돌려 응답 시간으로 계정 존재를 알 수 없게 한다 (routes/auth.ts:21-23).

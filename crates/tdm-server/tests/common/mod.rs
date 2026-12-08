@@ -1,14 +1,25 @@
-//! 통합 테스트 공용 도우미 (apps/server/test/helpers.ts). HTTP 도우미(testApp·login·as·multipart 등)는 HTTP 셸을 옮길 때 더한다
+//! 통합 테스트 공용 도우미 (apps/server/test/helpers.ts). HTTP 는 `tower::ServiceExt::oneshot` 으로 프로세스 안의 라우터를 부른다 (app.inject 자리)
 // 테스트 파일마다 쓰는 도우미가 달라 안 쓰는 항목 경고를 끈다
 #![allow(dead_code)]
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, HeaderValue, Method, Request, header};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use tdm_server::app::{AppContext, RouteModule, build_app_with};
+use tdm_server::auth::password::hash_password;
 use tdm_server::config::{Config, TrustProxy};
+use tdm_server::db::connection::open_db;
+use tdm_server::server::Logger;
+use tower::ServiceExt;
 
 // 골든 G6 KAT 도우미는 src 의 단위 테스트와 같은 파일을 쓴다
 #[path = "../../src/test_support.rs"]
@@ -70,4 +81,230 @@ pub fn insert_user(conn: &Connection, username: &str, password_hash: &str, role:
     )
     .unwrap();
     conn.last_insert_rowid()
+}
+
+/// helpers.ts `PASSWORD`: seed_user 가 만드는 계정의 비밀번호
+pub const PASSWORD: &str = "password-1234";
+
+/// helpers.ts `testApp()` 의 `{ app, db }`. 라우터와 그 앱이 쓰는 상태(DB 포함)
+pub struct TestApp {
+    pub app: Router,
+    pub ctx: Arc<AppContext>,
+}
+
+/// helpers.ts `testApp()`: 메모리 DB 와 TEST_CONFIG, 로그는 버린다
+pub fn test_app() -> TestApp {
+    test_app_with(test_config(), &[])
+}
+
+/// 설정을 바꾸거나 테스트용 라우트 모듈(`app.get('/api/boom')` 자리)을 더한 앱
+pub fn test_app_with(config: Config, extra: &[(&'static str, RouteModule)]) -> TestApp {
+    let db = open_db(":memory:").expect("메모리 DB");
+    let ctx = Arc::new(AppContext::new(db, config, Logger::new(std::io::sink())));
+    let app = build_app_with(Arc::clone(&ctx), extra).expect("앱을 만든다");
+    TestApp { app, ctx }
+}
+
+impl TestApp {
+    /// helpers.ts `seedUser`: 비밀번호는 [`PASSWORD`]
+    pub fn seed_user(&self, username: &str, role: &str) -> i64 {
+        let hash = hash_password(PASSWORD);
+        insert_user(&self.ctx.db.lock(), username, &hash, role)
+    }
+
+    pub fn inject(&self, method: &str, uri: &str) -> Inject {
+        inject(&self.app, method, uri)
+    }
+
+    /// helpers.ts `login`: `tdm_session=<값>` 쿠키 문자열
+    pub async fn login(&self, username: &str) -> String {
+        let res = self
+            .inject("POST", "/api/auth/login")
+            .csrf()
+            .json(json!({"username": username, "password": PASSWORD}))
+            .send()
+            .await;
+        assert_eq!(res.status, 200, "로그인 실패: {}", res.text());
+        let token = res.cookie("tdm_session").expect("tdm_session 쿠키");
+        format!("tdm_session={token}")
+    }
+
+    /// 첫 열의 정수 (COUNT 등)
+    pub fn count(&self, sql: &str) -> i64 {
+        int(&self.ctx.db.lock(), sql)
+    }
+}
+
+/// app.inject 요청. light-my-request 처럼 본문이 있으면 content-length 를 붙이고 host 는 `localhost:80` 이다
+pub struct Inject {
+    app: Router,
+    method: String,
+    uri: String,
+    headers: Vec<(String, Vec<u8>)>,
+    body: Option<Vec<u8>>,
+    chunked: bool,
+    remote: SocketAddr,
+}
+
+pub fn inject(app: &Router, method: &str, uri: &str) -> Inject {
+    Inject {
+        app: app.clone(),
+        method: method.to_owned(),
+        uri: uri.to_owned(),
+        headers: Vec::new(),
+        body: None,
+        chunked: false,
+        remote: SocketAddr::from(([127, 0, 0, 1], 41234)),
+    }
+}
+
+impl Inject {
+    /// 같은 이름을 여러 번 주면 헤더 줄이 여러 개가 된다. 값은 바이트 그대로다(latin1)
+    pub fn header(mut self, name: &str, value: impl AsRef<[u8]>) -> Self {
+        self.headers
+            .push((name.to_owned(), value.as_ref().to_vec()));
+        self
+    }
+
+    /// helpers.ts `CSRF`
+    pub fn csrf(self) -> Self {
+        self.header("x-requested-with", "tdm")
+    }
+
+    pub fn cookie(self, cookie: &str) -> Self {
+        self.header("cookie", cookie)
+    }
+
+    /// helpers.ts `as(cookie)`: 쿠키와 CSRF 헤더
+    pub fn logged_in(self, cookie: &str) -> Self {
+        self.cookie(cookie).csrf()
+    }
+
+    /// 객체 payload: JSON 문자열로 보내고 content-type 이 없으면 application/json 을 붙인다
+    pub fn json(self, value: Value) -> Self {
+        let this = if self.has_header("content-type") {
+            self
+        } else {
+            self.header("content-type", "application/json")
+        };
+        this.payload(value.to_string())
+    }
+
+    /// 문자열·바이트 payload: content-type 은 붙이지 않는다
+    pub fn payload(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    /// content-length 없이 `transfer-encoding: chunked` 로 보낸다
+    pub fn chunked(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = Some(body.into());
+        self.chunked = true;
+        self.header("transfer-encoding", "chunked")
+    }
+
+    /// 소켓 주소 (Node 의 req.socket.remoteAddress)
+    pub fn remote(mut self, ip: &str) -> Self {
+        self.remote = SocketAddr::new(ip.parse().expect("IP"), 41234);
+        self
+    }
+
+    fn has_header(&self, name: &str) -> bool {
+        self.headers
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case(name))
+    }
+
+    pub async fn send(self) -> Res {
+        let mut builder = Request::builder()
+            .method(Method::from_bytes(self.method.as_bytes()).expect("메서드"))
+            .uri(self.uri.as_str());
+        if !self.has_header("host") {
+            builder = builder.header(header::HOST, "localhost:80");
+        }
+        for (name, value) in &self.headers {
+            builder = builder.header(
+                name.as_str(),
+                HeaderValue::from_bytes(value).expect("헤더 값"),
+            );
+        }
+        if let (Some(body), false) = (&self.body, self.chunked) {
+            builder = builder.header(header::CONTENT_LENGTH, body.len());
+        }
+        let body = self.body.map_or_else(Body::empty, Body::from);
+        let mut request = builder.body(body).expect("요청");
+        request.extensions_mut().insert(ConnectInfo(self.remote));
+        let response = self.app.oneshot(request).await.expect("응답");
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("본문")
+            .to_vec();
+        Res {
+            status,
+            headers,
+            body,
+        }
+    }
+}
+
+/// inject 응답
+#[derive(Debug)]
+pub struct Res {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
+}
+
+impl Res {
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|e| panic!("JSON 이 아닙니다({e}): {}", self.text()))
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// 첫 값 (latin1)
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.headers
+            .get(name)
+            .map(|v| v.as_bytes().iter().map(|&b| char::from(b)).collect())
+    }
+
+    pub fn set_cookies(&self) -> Vec<String> {
+        self.headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+            .collect()
+    }
+
+    /// `res.cookies.find(c => c.name === name)?.value`
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.set_cookies().iter().find_map(|line| {
+            let pair = line.split(';').next()?;
+            let (key, value) = pair.split_once('=')?;
+            (key == name).then(|| value.to_owned())
+        })
+    }
+
+    /// Set-Cookie 의 속성 이름 (소문자) → 값
+    pub fn cookie_attributes(&self, name: &str) -> Option<Vec<(String, String)>> {
+        let line = self
+            .set_cookies()
+            .into_iter()
+            .find(|line| line.starts_with(&format!("{name}=")))?;
+        Some(
+            line.split(';')
+                .skip(1)
+                .map(|part| {
+                    let (key, value) = part.trim().split_once('=').unwrap_or((part.trim(), ""));
+                    (key.to_ascii_lowercase(), value.to_owned())
+                })
+                .collect(),
+        )
+    }
 }

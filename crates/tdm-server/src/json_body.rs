@@ -15,12 +15,16 @@
 //! serde_json 은 `1e400`(Infinity)과 짝 없는 서로게이트 이스케이프를 읽지 못하고 JS 객체 키 순서도 모른다.
 //! 그래서 JSON.parse 를 그대로 옮긴 [`Json`] 으로 읽는다
 use std::collections::HashMap;
+use std::fmt;
 
 use axum::http::{HeaderMap, StatusCode, header};
 use tdm_core::js::{js_trim_end, js_trim_start};
 
-/// JSON.parse 가 만드는 값. 수는 JS double 이다
-#[derive(Debug, PartialEq)]
+/// Debug 로 찍는 깊이. 더 깊은 값은 `…` 로 줄인다 (로그·테스트가 깊은 본문을 찍어도 스택을 넘지 않게)
+const DEBUG_DEPTH: usize = 32;
+
+/// JSON.parse 가 만드는 값. 수는 JS double 이다.
+/// `Debug`·`PartialEq`·`Drop` 은 깊이에 상관없이 스택을 쓰지 않게 직접 구현했다(derive 는 재귀라 깊은 본문에서 abort 한다)
 pub enum Json {
     Null,
     Bool(bool),
@@ -39,6 +43,96 @@ impl Json {
             Json::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
+    }
+}
+
+/// derive 와 같은 모양이다. [`DEBUG_DEPTH`] 보다 깊은 값은 `…` 로 줄인다
+impl fmt::Debug for Json {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Shown {
+            value: self,
+            depth: 0,
+        }
+        .fmt(f)
+    }
+}
+
+struct Shown<'a> {
+    value: &'a Json,
+    depth: usize,
+}
+
+impl fmt::Debug for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.depth >= DEBUG_DEPTH {
+            return f.write_str("…");
+        }
+        let depth = self.depth + 1;
+        match self.value {
+            Json::Null => f.write_str("Null"),
+            Json::Bool(b) => f.debug_tuple("Bool").field(b).finish(),
+            Json::Number(n) => f.debug_tuple("Number").field(n).finish(),
+            Json::String(s) => f.debug_tuple("String").field(s).finish(),
+            Json::Array(items) => f.debug_tuple("Array").field(&Items(items, depth)).finish(),
+            Json::Object(entries) => f
+                .debug_tuple("Object")
+                .field(&Entries(entries, depth))
+                .finish(),
+        }
+    }
+}
+
+struct Items<'a>(&'a [Json], usize);
+
+impl fmt::Debug for Items<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let depth = self.1;
+        f.debug_list()
+            .entries(self.0.iter().map(|value| Shown { value, depth }))
+            .finish()
+    }
+}
+
+struct Entries<'a>(&'a [(String, Json)], usize);
+
+impl fmt::Debug for Entries<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let depth = self.1;
+        f.debug_list()
+            .entries(
+                self.0
+                    .iter()
+                    .map(|(key, value)| (key, Shown { value, depth })),
+            )
+            .finish()
+    }
+}
+
+/// derive 와 같은 비교(수는 f64 `==`)를 스택 없이 한다
+impl PartialEq for Json {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some(pair) = pending.pop() {
+            match pair {
+                (Json::Null, Json::Null) => {}
+                (Json::Bool(a), Json::Bool(b)) if a == b => {}
+                (Json::Number(a), Json::Number(b)) if a == b => {}
+                (Json::String(a), Json::String(b)) if a == b => {}
+                (Json::Array(a), Json::Array(b)) if a.len() == b.len() => {
+                    pending.extend(a.iter().zip(b))
+                }
+                (Json::Object(a), Json::Object(b)) if a.len() == b.len() => {
+                    for ((ka, va), (kb, vb)) in a.iter().zip(b) {
+                        if ka != kb {
+                            return false;
+                        }
+                        pending.push((va, vb));
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
     }
 }
 
@@ -396,7 +490,7 @@ fn parse_hex4(digits: &[u8]) -> Option<u16> {
 }
 
 /// JS 객체 키 순서: 배열 인덱스 키(0..=2^32-2 의 정규 10진 표기)가 수 순서로 먼저, 나머지는 만든 순서다
-fn js_key_order(mut entries: Vec<(String, Json)>) -> Vec<(String, Json)> {
+pub(crate) fn js_key_order(mut entries: Vec<(String, Json)>) -> Vec<(String, Json)> {
     if entries.iter().any(|(key, _)| array_index(key).is_some()) {
         entries.sort_by_key(|(key, _)| array_index(key).map_or((1, 0), |i| (0, i)));
     }
@@ -463,11 +557,7 @@ impl BodyError {
 /// Content-Type 으로 파서를 고른다. 없으면 본문이 있을 때만 415 다 (handle-request.js)
 pub fn body_kind(headers: &HeaderMap) -> Result<BodyKind, BodyError> {
     let Some(content_type) = headers.get(header::CONTENT_TYPE) else {
-        let is_empty = headers
-            .get(header::CONTENT_LENGTH)
-            .is_none_or(|v| v.as_bytes() == b"0")
-            && headers.get(header::TRANSFER_ENCODING).is_none();
-        return if is_empty {
+        return if is_empty_body(headers) {
             Ok(BodyKind::Empty)
         } else {
             Err(BodyError::UnsupportedMediaType)
@@ -486,6 +576,14 @@ pub fn body_kind(headers: &HeaderMap) -> Result<BodyKind, BodyError> {
         Some(_) => Err(BodyError::UnsupportedMediaType),
         None => Err(BodyError::InvalidMediaType),
     }
+}
+
+/// `isEmptyBody`: transfer-encoding 이 없고 content-length 가 없거나 정확히 `0` 이다 (handle-request.js)
+pub(crate) fn is_empty_body(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_LENGTH)
+        .is_none_or(|v| v.as_bytes() == b"0")
+        && headers.get(header::TRANSFER_ENCODING).is_none()
 }
 
 /// Fastify ContentType (lib/content-type.js): `;` 앞을 첫 `/` 로 나눠 type 은 앞의, subtype 은 뒤의 JS 공백을 떼고
@@ -521,15 +619,21 @@ pub fn parse_body(
             if text.is_empty() {
                 return Err(BodyError::Invalid);
             }
-            // secure-json-parse: 앞 BOM 하나를 떼고 JSON.parse 한다
-            let parsed = parse_json(text.strip_prefix('\u{FEFF}').unwrap_or(&text))
-                .map_err(|_| BodyError::Invalid)?;
-            if has_prototype_key(&parsed.value) {
-                return Err(BodyError::Invalid);
-            }
-            Ok(Some(parsed))
+            secure_parse(&text)
+                .map(Some)
+                .map_err(|_| BodyError::Invalid)
         }
     }
+}
+
+/// secure-json-parse: 앞 BOM 하나를 떼고 JSON.parse 한 뒤, `__proto__`·`constructor.prototype` 키가 있으면 거부한다.
+/// multipart 의 JSON 필드(Content-Type `application/json`)도 이것으로 읽는다
+pub(crate) fn secure_parse(text: &str) -> Result<Parsed, SyntaxError> {
+    let parsed = parse_json(text.strip_prefix('\u{FEFF}').unwrap_or(text))?;
+    if has_prototype_key(&parsed.value) {
+        return Err(SyntaxError);
+    }
+    Ok(parsed)
 }
 
 /// UTF-8 로 읽고 잘못된 바이트는 U+FFFD 로 바꾼다. 바꾼 뒤의 바이트 수가 content-length 와 다르면 400 이다 (content-type-parser.js rawBody)

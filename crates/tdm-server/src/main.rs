@@ -5,6 +5,8 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use tdm_server::cli::backup;
+use tdm_server::config::Config;
+use tdm_server::server;
 
 const USAGE: &str =
     "사용법: tdm-server [serve | create-admin <username> | backup <저장할 경로> | healthcheck]";
@@ -33,11 +35,24 @@ fn run(args: &[String]) -> Result<(), String> {
             let _ = writeln!(std::io::stdout(), "{done}");
             Ok(())
         }
-        name @ ("serve" | "create-admin" | "healthcheck") => {
+        "serve" => serve(),
+        name @ ("create-admin" | "healthcheck") => {
             Err(format!("아직 구현되지 않은 명령입니다: {name}"))
         }
         _ => Err(USAGE.to_owned()),
     }
+}
+
+/// server.ts: 환경 변수로 설정을 읽고 서버를 띄운다. 신호로 멈추면 0 으로 끝난다
+fn serve() -> Result<(), String> {
+    let config = Config::from_env(std::env::vars_os())?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("런타임을 만들지 못했습니다: {e}"))?;
+    runtime
+        .block_on(server::serve(config))
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
