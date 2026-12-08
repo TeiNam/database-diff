@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useCreateUser, useMe, usePatchUser, useUsers } from '../api/hooks';
 import type { Role } from '../api/types';
+import { askText } from '../lib/dialogs';
 import { isAdmin as isAdminUser, ROLE_OPTIONS } from '../lib/roles';
 import s from './Page.module.css';
 
@@ -36,8 +37,8 @@ export function UsersPage() {
   const [resetError, setResetError] = useState<string | null>(null);
   if (me.isPending) return <section className={s.page}><p className={s.muted}>불러오는 중…</p></section>;
   if (!isAdmin) return <section className={s.page}><p className={s.empty}>관리자만 볼 수 있습니다</p></section>;
-  const resetPassword = (id: number) => {
-    const password = window.prompt('새 비밀번호 (10자 이상)');
+  const resetPassword = async (id: number) => {
+    const password = await askText('새 비밀번호 (10자 이상)', { password: true });
     if (!password) return;
     if (password.length < MIN_PASSWORD_LENGTH) {
       setResetError(`비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다`);

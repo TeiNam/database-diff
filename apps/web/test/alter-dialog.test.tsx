@@ -2,12 +2,12 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { VersionSummary } from '../src/api/types';
 import { AlterDialog } from '../src/features/alter/AlterDialog';
 import { HistoryPage } from '../src/pages/HistoryPage';
 import { alterBodies, DERIVED, fingerprint, mockAlterApi, NO_SUGGESTION, PREVIEW, previewOf, SAVED, version } from './alter-fixtures';
-import { json, mockApi, renderWithProviders } from './render';
+import { answerDialog, json, mockApi, renderWithProviders } from './render';
 
 describe('AlterDialog', () => {
   it('SQL 버전만 기준으로 고르고(기본: 최신), 미리보기 뒤에만 저장한다 — 스키마 기본값은 마지막 ALTER 적용 값', async () => {
@@ -230,7 +230,6 @@ describe('HistoryPage — viewer 와 열린 스크립트 패널', () => {
     'DELETE /api/versions/12': { ok: true },
     'DELETE /api/versions/11': { ok: true },
   });
-  afterEach(() => vi.restoreAllMocks());
 
   it('viewer 에게는 ALTER 적용 버튼이 없지만, 파생 버전의 기준 배지와 스크립트 보기는 열린다', async () => {
     mockHistory({ id: 4, username: 'kim', role: 'viewer' }, [version(12, 2, 'sql', { derivedFrom: DERIVED }), version(11, 1, 'sql')]);
@@ -244,7 +243,6 @@ describe('HistoryPage — viewer 와 열린 스크립트 패널', () => {
 
   // 첫 목록 조회는 지우기 전, 이후 조회는 `after`. 패널을 연 채로 지운 뒤 `after` 목록의 tbody 행 수를 돌려준다
   async function deleteWithPanelOpen(after: VersionSummary[], deleteButton: string, settled: () => Promise<unknown>) {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     let listed = 0;
     const before = [version(12, 2, 'sql', { derivedFrom: DERIVED }), version(11, 1, 'sql')];
     mockHistory({ id: 3, username: 'park', role: 'dba' }, () => (listed++ === 0 ? before : after));
@@ -253,6 +251,7 @@ describe('HistoryPage — viewer 와 열린 스크립트 패널', () => {
     await user.click(await screen.findByRole('button', { name: 'ALTER 적용 (기준 v1)' }));
     expect(await screen.findByText(SCRIPT)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: deleteButton }));
+    await answerDialog(user, '확인');
     await settled();
     return screen.getByRole('table').querySelectorAll('tbody tr').length;
   }
