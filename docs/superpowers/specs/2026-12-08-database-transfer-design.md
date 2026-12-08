@@ -170,6 +170,7 @@ Schema 는 이름으로 짝을 짓는다.
 | `POST /api/databases/import/preview` | multipart 로 파일을 받아 Database 별 판정(새로 만들기·이어 붙이기·거부), 변경 요약, 빠질 매핑, 경고를 돌려준다 |
 | `POST /api/databases/import` | multipart 로 파일과 Database 별 선택(`uid → { mode: create·append·overwrite, name?, confirmName? }`)을 받아 적용한다 |
 
+- 내보내기 경로는 [암호화 설계](2026-12-08-transfer-encryption-design.md)에서 `POST /api/databases/export`(본문 `ids`·`passphrase`)로 바뀌었다.
 - 기존 multipart 플러그인을 쓰되 파일 크기 한도는 따로 둔다. 상수는 `limits.ts` 에 둔다.
 - 오류는 기존 `AppError` 로 한국어 메시지를 낸다.
 

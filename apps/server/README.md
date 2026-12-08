@@ -45,8 +45,8 @@ Behind a reverse proxy such as nginx or ALB, the socket address of every request
 - **Other requests wait**: building an export and applying an uploaded `.tdm` file run synchronously, so the server answers no other request until a large export or import finishes. Each import preview uploads and processes the whole file again (it applies everything and rolls back), and so does the final import.
 - **Proxy body size**: the server accepts one `.tdm` file of up to 512 MB. Set the proxy's request body limit to at least that, plus a little for the multipart envelope (nginx: `client_max_body_size 520m;` — the default 1 MB rejects almost every file).
 - **Proxy read timeout**: raise the proxy's response timeout (nginx: `proxy_read_timeout`, default 60 s) above the longest export or import. If the proxy gives up first, the user sees a 504 while the server keeps going and may still commit the import — check the Database tree before importing again.
-- **Temp space**: an export writes a full copy of the app database to the OS temp directory before trimming it, and an import stores the upload there. Keep free space of at least the app database's size there.
-- **Leftover temp directories**: each request removes its `tdm-transfer-*` (export) or `tdm-import-*` (import) directory, but a crash or kill in the middle leaves it behind. Remove leftover `tdm-*` directories in the OS temp directory while the server is stopped.
+- **Temp space**: an export writes a full copy of the app database to the OS temp directory before trimming it, and an import stores the upload there. Keep free space of at least the app database's size there. An import keeps the received encrypted file and the decrypted file together in the same temp directory, so it needs about twice the size of the file being imported (about 1 GB at the limit).
+- **Leftover temp directories**: each request removes its `tdm-transfer-*` (export) or `tdm-import-*` (import) directory, but a crash or kill in the middle leaves it behind. A leftover `tdm-import-*` directory may still hold the decrypted plaintext, so remove leftover `tdm-*` directories in the OS temp directory while the server is stopped.
 
 ## API summary
 
@@ -58,10 +58,10 @@ All paths are under `/api`. Requests that change state must include the `X-Reque
 | GET·POST·PATCH | `/users[/:id]` | admin |
 | GET | `/tree`, `/schemas/:id`, `/schemas/:id/versions` | logged in |
 | POST·PATCH·DELETE | `/databases[/:id]` (`confirmName` required for deletion) | admin, dba |
-| POST | `/databases/export` (JSON: `ids` (1 to 100), `passphrase`; returns the encrypted `.tdm` file as an attachment) | admin, dba |
+| POST | `/databases/export` (JSON: `ids` (1 to 100), `passphrase`; returns the encrypted `.tdm` file as an attachment; 413 when the encrypted file would exceed the import limit; 503 when two key derivations are already running) | admin, dba |
 | GET | `/databases/links` (pairs of Database ids linked by rename or DMS mappings: `[[a, b], …]`) | admin, dba |
-| POST | `/databases/import/preview` (multipart: `files` (one `.tdm`) + `passphrase` + `choices` JSON `{ [uid]: { mode: 'create'\|'append'\|'overwrite', name?, confirmName? } }`; dry run, returns the import report) | admin, dba |
-| POST | `/databases/import` (same input; applies it; 409 with the report in `details` when any Database is rejected or needs a new name) | admin, dba |
+| POST | `/databases/import/preview` (multipart: `files` (one `.tdm`) + `passphrase` + `choices` JSON `{ [uid]: { mode: 'create'\|'append'\|'overwrite', name?, confirmName? } }`; dry run, returns the import report; 503 when two key derivations are already running) | admin, dba |
+| POST | `/databases/import` (same input; applies it; 409 with the report in `details` when any Database is rejected or needs a new name; 503 when two key derivations are already running) | admin, dba |
 | DELETE | `/schemas/:id` (`confirmName` required; cascades to versions and object history) | admin, dba |
 | POST | `/uploads` (multipart: `meta` JSON + `files`) | admin, dba |
 | GET | `/versions/:id`, `/versions/:id/source` | logged in |

@@ -45,8 +45,8 @@ nginx·ALB 같은 리버스 프록시 뒤에 두면 모든 요청의 소켓 주�
 - **다른 요청이 대기함**: 내보내기 파일 생성과 업로드한 `.tdm` 파일 적용은 동기로 실행되므로, 큰 내보내기·가져오기가 끝날 때까지 서버는 다른 요청에 응답하지 않습니다. 가져오기 미리보기도 파일 전체를 다시 업로드해 처리하고(모두 적용했다가 롤백), 최종 가져오기도 마찬가지입니다.
 - **프록시 본문 크기**: 서버는 최대 512 MB 의 `.tdm` 파일 하나를 받습니다. 프록시의 요청 본문 한도를 이보다 크게, multipart 봉투 몫을 조금 더해 설정하세요(nginx: `client_max_body_size 520m;` — 기본값 1 MB 는 거의 모든 파일을 거부합니다).
 - **프록시 읽기 타임아웃**: 프록시의 응답 타임아웃(nginx: `proxy_read_timeout`, 기본 60초)을 가장 오래 걸리는 내보내기·가져오기보다 길게 올리세요. 프록시가 먼저 포기하면 사용자는 504 를 보지만 서버는 계속 처리하며 가져오기를 커밋할 수도 있습니다. 다시 가져오기 전에 Database 트리를 확인하세요.
-- **임시 공간**: 내보내기는 정리하기 전에 앱 데이터베이스 전체 사본을 OS 임시 디렉터리에 쓰고, 가져오기는 업로드를 거기에 저장합니다. 그곳에 앱 데이터베이스 크기 이상의 여유 공간을 두세요.
-- **남은 임시 디렉터리**: 각 요청은 자신의 `tdm-transfer-*`(내보내기) 또는 `tdm-import-*`(가져오기) 디렉터리를 지우지만, 중간에 크래시하거나 강제 종료되면 남습니다. 서버를 멈춘 상태에서 OS 임시 디렉터리의 남은 `tdm-*` 디렉터리를 지우세요.
+- **임시 공간**: 내보내기는 정리하기 전에 앱 데이터베이스 전체 사본을 OS 임시 디렉터리에 쓰고, 가져오기는 업로드를 거기에 저장합니다. 그곳에 앱 데이터베이스 크기 이상의 여유 공간을 두세요. 가져오기는 받은 암호화 파일과 푼 파일을 같은 임시 디렉터리에 함께 두므로, 가져올 파일 크기의 약 2배(한도에서 약 1GB)가 필요합니다.
+- **남은 임시 디렉터리**: 각 요청은 자신의 `tdm-transfer-*`(내보내기) 또는 `tdm-import-*`(가져오기) 디렉터리를 지우지만, 중간에 크래시하거나 강제 종료되면 남습니다. 남은 `tdm-import-*` 디렉터리에는 암호를 푼 평문이 있을 수 있으니, 서버를 멈춘 상태에서 OS 임시 디렉터리의 남은 `tdm-*` 디렉터리를 지우세요.
 
 ## API 요약
 
@@ -58,10 +58,10 @@ nginx·ALB 같은 리버스 프록시 뒤에 두면 모든 요청의 소켓 주�
 | GET·POST·PATCH | `/users[/:id]` | admin |
 | GET | `/tree`, `/schemas/:id`, `/schemas/:id/versions` | 로그인 |
 | POST·PATCH·DELETE | `/databases[/:id]` (삭제 시 `confirmName` 필요) | admin, dba |
-| POST | `/databases/export` (JSON: `ids`(1~100개), `passphrase`. 암호화된 `.tdm` 파일을 첨부로 반환) | admin, dba |
+| POST | `/databases/export` (JSON: `ids`(1~100개), `passphrase`. 암호화된 `.tdm` 파일을 첨부로 반환. 암호화한 파일이 가져오기 한도를 넘으면 413. 키 생성이 이미 2개 돌고 있으면 503) | admin, dba |
 | GET | `/databases/links` (이름 변경이나 DMS 매핑으로 이어진 Database id 쌍: `[[a, b], …]`) | admin, dba |
-| POST | `/databases/import/preview` (multipart: `files`(`.tdm` 하나) + `passphrase` + `choices` JSON `{ [uid]: { mode: 'create'\|'append'\|'overwrite', name?, confirmName? } }`. 드라이런, 가져오기 보고서를 반환) | admin, dba |
-| POST | `/databases/import` (입력 동일. 실제로 적용. 거부되거나 새 이름이 필요한 Database 가 있으면 409 이고 `details` 에 보고서) | admin, dba |
+| POST | `/databases/import/preview` (multipart: `files`(`.tdm` 하나) + `passphrase` + `choices` JSON `{ [uid]: { mode: 'create'\|'append'\|'overwrite', name?, confirmName? } }`. 드라이런, 가져오기 보고서를 반환. 키 생성이 이미 2개 돌고 있으면 503) | admin, dba |
+| POST | `/databases/import` (입력 동일. 실제로 적용. 거부되거나 새 이름이 필요한 Database 가 있으면 409 이고 `details` 에 보고서. 키 생성이 이미 2개 돌고 있으면 503) | admin, dba |
 | DELETE | `/schemas/:id` (`confirmName` 필요, 버전·객체 이력까지 연쇄 삭제) | admin, dba |
 | POST | `/uploads` (multipart: `meta` JSON + `files`) | admin, dba |
 | GET | `/versions/:id`, `/versions/:id/source` | 로그인 |
