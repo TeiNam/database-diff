@@ -21,8 +21,10 @@ type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
 
 /// 영역 목록. 영역을 옮기면 그 모듈의 `dispatch` 를 한 줄 더한다
 const AREAS: &[Dispatch] = &[
-    canonical::dispatch, // canonical.ts
-    test_hooks,          // 테스트 전용
+    canonical::dispatch,             // canonical.ts
+    crate::dms_mapping::dispatch,    // dms-mapping.ts
+    crate::migration_flow::dispatch, // migration-flow.ts
+    test_hooks,                      // 테스트 전용
 ];
 
 /// 인자 값을 TS 타입에 대응하는 Rust 타입으로 읽는다. 타입에 맞지 않으면 경계 오류다 (판정 2)

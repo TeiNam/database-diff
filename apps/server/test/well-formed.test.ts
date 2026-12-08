@@ -60,7 +60,8 @@ describe('신뢰 경계에서 짝 없는 서로게이트를 거른다', () => {
     const source = dmsFixture('mapping.json');
     const lone = source.replace('"value": "promotion"', '"value": "promotion\\ud800"');
     expect(lone).not.toBe(source);
-    expect(() => parseOrReject(lone, 'legacy')).toThrow(LONE_SURROGATE_MESSAGE);
+    // core 의 JSON 파서가 짝 없는 서로게이트 이스케이프를 받지 않는다 (DmsParseError → 400)
+    expect(() => parseOrReject(lone, 'legacy')).toThrow(expect.objectContaining({ status: 400, message: 'JSON 형식이 아닙니다' }));
     expect(parseOrReject(source, 'legacy').mapping.tables.length).toBeGreaterThan(0);
   });
 });

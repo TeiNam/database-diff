@@ -120,6 +120,16 @@ describe('그림자 모드 (vitest 설정의 TDM_CORE_SHADOW=1)', () => {
     expect(sameShadowValue({ a: [1, 'x\udc00'], gone: undefined }, { a: [1, 'xy'] })).toBe('$.a[1]');
   });
 
+  // 판정 5 는 던진 오류의 문구에도 닿는다 (DMS clip 64 가 대리 쌍을 가른 문구)
+  it('던진 오류 문구의 외짝 서로게이트도 U+FFFD 와 같다고 본다', () => {
+    const tsThrows = routed('__error_for_test', (_kind: string, _message: string): never => {
+      throw new DmsParseError('a\ud83d…');
+    });
+    const e = thrownBy(() => tsThrows('DmsParseError', 'a\ufffd…'));
+    expect(e).toBeInstanceOf(DmsParseError);
+    expect((e as Error).message).toBe('a\ufffd…');
+  });
+
   // JSON 경계에서 유한하지 않은 수(NaN·±Infinity)는 null 이 된다. 비교도 양쪽의 유한하지 않은 수를 null 로 본다
   it('NaN·±Infinity 는 null 과 같다고 본다', () => {
     const pair = (ts: unknown, rust: unknown) => routed('canonicalJson', () => ts, { revive: () => rust })();

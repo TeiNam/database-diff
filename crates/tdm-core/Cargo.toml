@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+indexmap = "2.14.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 

@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { generateDdl, renderDdl } from '../src/ddl';
 import { diffSchemas } from '../src/diff';
-import { type DmsMapping, parseDmsMapping } from '../src/dms-mapping';
-import { buildMigrationFlow, toRenameMappings, toReverseRenameMappings } from '../src/migration-flow';
+import { buildMigrationFlow, type DmsMapping, parseDmsMapping } from '../src';
+import { toRenameMappings, toReverseRenameMappings } from '../src/migration-flow';
 import { parseSqlDump } from '../src/parse-dump';
 import { fixture, tdExport } from './helpers';
 

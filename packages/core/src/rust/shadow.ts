@@ -74,7 +74,7 @@ function normalizeObject(v: object, inner: (x: unknown) => unknown): unknown {
   if (v instanceof Map || v instanceof Set || Array.isArray(v)) return [...v].map(inner);
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'Invalid Date' : v.toISOString() };
   if (v instanceof RegExp) return { $regexp: String(v) };
-  if (v instanceof Error) return { class: v.constructor.name, message: v.message, ...(inner({ ...v }) as object) };
+  if (v instanceof Error) return { class: v.constructor.name, message: inner(v.message), ...(inner({ ...v }) as object) };
   return Object.fromEntries(
     Object.entries(v)
       .filter(([, x]) => x !== undefined)

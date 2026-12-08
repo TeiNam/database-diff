@@ -140,10 +140,19 @@ const MAX_SHOWN_LENGTH = 64;
 const clip = (v: string) => (v.length > MAX_SHOWN_LENGTH ? `${v.slice(0, MAX_SHOWN_LENGTH)}…` : v);
 const tooLong = (...v: Array<string | undefined>) => v.some((x) => x !== undefined && x.length > MAX_PATTERN_LENGTH);
 
+// u 플래그에서 \p{Surrogate} 는 짝을 이룬 서로게이트(이모지 등)에는 맞지 않고 짝 없는 것에만 맞는다
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
+// 판정 7: Rust core 의 JSON 파서(serde_json)처럼 짝 없는 서로게이트 이스케이프(키·문자열 값)를 받지 않는다. 던지면 readRules 가 JSON 형식 오류로 바꾼다
+function rejectLoneSurrogate(key: string, value: unknown): unknown {
+  if (LONE_SURROGATE.test(key) || (typeof value === 'string' && LONE_SURROGATE.test(value))) throw new SyntaxError('짝 없는 서로게이트');
+  return value;
+}
+
 function readRules(text: string): unknown[] {
   let json: unknown;
   try {
-    json = JSON.parse(text.replace(/^\uFEFF/, ''));
+    json = JSON.parse(text.replace(/^\uFEFF/, ''), rejectLoneSurrogate);
   } catch {
     throw new DmsParseError('JSON 형식이 아닙니다');
   }
