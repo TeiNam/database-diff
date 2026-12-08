@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiDownload } from '../../api/client';
 import { useDatabaseLinks, useTree } from '../../api/hooks';
 import { Icon } from '../../components/Icon';
@@ -20,6 +20,12 @@ export function ExportDialog({ initialIds, onClose }: { initialIds: number[]; on
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, onClose);
   const backdrop = useBackdropClose(onClose);
+  // 닫기는 취소로 본다. StrictMode 는 effect 를 두 번 돌리므로 setup 에서 켜고 cleanup 에서 끈다
+  const isMounted = useRef(false);
+  useEffect(() => {
+    isMounted.current = true;
+    return () => { isMounted.current = false; };
+  }, []);
 
   const list = tree.data ?? [];
   const nameOf = (id: number) => list.find((d) => d.id === id)?.name;
@@ -44,9 +50,12 @@ export function ExportDialog({ initialIds, onClose }: { initialIds: number[]; on
     setBusy(true);
     try {
       const { blob, filename } = await apiDownload('/databases/export', { ids, passphrase });
+      // 닫은 뒤 늦게 온 응답은 버린다 (옛 파일을 내려받거나 새로 연 대화상자를 닫지 않는다)
+      if (!isMounted.current) return;
       downloadBlob(filename, blob);
       onClose();
     } catch (e) {
+      if (!isMounted.current) return;
       setError(e instanceof Error ? e.message : '내보내지 못했습니다');
       setBusy(false);
     }
@@ -94,7 +103,7 @@ export function ExportDialog({ initialIds, onClose }: { initialIds: number[]; on
         <footer className={u.foot}>
           {ids.length === 0 && <span className={u.footHint}>내보낼 Database 를 1개 이상 고르세요</span>}
           <button type="button" className={u.btn} onClick={onClose}>닫기</button>
-          <button type="button" className={u.btn} disabled={!canExport} onClick={onExport}>{label}</button>
+          <button type="button" className={`${u.btn} ${u.primary}`} disabled={!canExport} onClick={onExport}>{label}</button>
         </footer>
       </div>
     </div>

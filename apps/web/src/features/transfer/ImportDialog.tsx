@@ -10,6 +10,9 @@ import s from './transfer.module.css';
 
 type Choices = Record<string, ImportChoice>;
 
+// 같은 입력으로 다시 보내도 될 일시 오류: status 가 없거나(네트워크 실패) 500 이상(503 포함). 4xx 는 같은 입력이면 늘 다시 난다
+const isTransient = (e: unknown): boolean => !(e instanceof ApiError) || e.status >= 500;
+
 type SchemaReport = DatabaseImportReport['schemas'][number];
 
 const addedCount = (d: DatabaseImportReport) => d.schemas.reduce((n, sc) => n + sc.addedVersions.length, 0);
@@ -101,9 +104,14 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     setConfirms({ ...confirms, [uid]: value });
     if (isFromApply && file) runPreview(file, choices); // 409 로 거부된 표시를 걷어 낸다
   };
-  // 칸을 벗어나면 다시 보낸다. 같은 암호로 보낸 마지막 요청이 진행 중이거나 성공했으면(오류가 없으면) 건너뛴다
+  // 일시 오류 뒤에만 같은 입력으로 다시 보낸다. 4xx 뒤에는 암호나 파일·모드를 바꿔야 다시 보낸다
+  const canRetry = !!file && isPassphraseValid && error !== undefined && isTransient(error);
+  const onRetry = () => {
+    if (file) runPreview(file, choices);
+  };
+  // 칸을 벗어나면 암호가 마지막 요청과 다를 때 보낸다. 같은 암호면 그 요청이 일시 오류로 끝났을 때만 다시 보낸다
   const onPassphraseBlur = () => {
-    if (file && isPassphraseValid && (passphrase !== sentPassphrase.current || error !== undefined)) runPreview(file, choices);
+    if (file && isPassphraseValid && (passphrase !== sentPassphrase.current || canRetry)) runPreview(file, choices);
   };
   const onApply = () => {
     if (!file || !report) return;
@@ -207,7 +215,12 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             {report && report.addedRefs > 0 && <p>{`새로 이을 매핑 ${report.addedRefs}개`}</p>}
             {report && list('빠지는 매핑', report.dropped)}
             {report && list('경고', report.warnings)}
-            {error && <p role="alert" className={u.warn}>{error.message}</p>}
+            {error && (
+              <div className={s.item}>
+                <p role="alert" className={u.warn}>{error.message}</p>
+                {canRetry && <button type="button" className={u.btn} onClick={onRetry}>다시 시도</button>}
+              </div>
+            )}
           </>
         )}
         <footer className={u.foot}>

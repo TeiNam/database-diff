@@ -227,6 +227,33 @@ describe('ImportDialog', () => {
     expect(previewCalls(calls).map((c) => passphraseOf(c.init))).toEqual([PASS, PASS]);
   });
 
+  it('틀린 암호(400) 뒤 같은 암호로 칸을 벗어나면 다시 보내지 않는다', async () => {
+    const calls = mockApi({ [PREVIEW]: json({ error: '암호가 틀렸거나 파일이 손상되었습니다' }, 400) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('암호가 틀렸거나 파일이 손상되었습니다');
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument(); // 같은 입력이면 늘 다시 나는 오류다
+    await user.click(screen.getByLabelText('파일 암호'));
+    await user.tab(); // 값은 그대로 두고 칸을 벗어난다
+    expect(previewCalls(calls).map((c) => passphraseOf(c.init))).toEqual([PASS]);
+  });
+
+  it('503 뒤에는 다시 시도 버튼이 보이고, 누르면 다시 미리보기한다', async () => {
+    const busy = '다른 내보내기·가져오기를 처리하는 중입니다 — 잠시 뒤 다시 시도하세요';
+    let count = 0;
+    const calls = mockApi({ [PREVIEW]: () => (++count === 1 ? json({ error: busy }, 503) : report([dbReport()])) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent(busy);
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(await screen.findByText('app: v3, v4 추가')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(previewCalls(calls).map((c) => passphraseOf(c.init))).toEqual([PASS, PASS]);
+  });
+
   it('틀린 암호는 alert 로 보인다', async () => {
     mockApi({ [PREVIEW]: json({ error: '암호가 틀렸거나 파일이 손상되었습니다' }, 400) });
     renderWithProviders(<ImportDialog onClose={() => undefined} />);

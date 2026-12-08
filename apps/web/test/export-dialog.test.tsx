@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { configure, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportDialog } from '../src/features/transfer/ExportDialog';
@@ -79,7 +79,11 @@ describe('ExportDialog', () => {
     });
     const calls = mockApi({ ...BASE, 'POST /api/databases/export': file });
     const onClose = vi.fn();
+    // main.tsx 처럼 루트를 StrictMode 로 그린다 — effect 를 두 번 돌려도 열려 있는 동안에는 내려받아야 한다
+    // (Route 안에 둔 StrictMode 는 effect 를 두 번 돌리지 않아 이 확인이 되지 않는다)
+    configure({ reactStrictMode: true });
     renderWithProviders(<ExportDialog initialIds={[1]} onClose={onClose} />);
+    configure({ reactStrictMode: false });
     const user = userEvent.setup();
     await fill(user, PASS);
     await user.click(btn(1));
@@ -102,6 +106,25 @@ describe('ExportDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(downloadBlob).not.toHaveBeenCalled();
     expect(btn(1)).toBeEnabled();
+  });
+
+  it('요청 중에 닫으면 늦게 온 응답은 내려받지 않고 onClose 를 다시 부르지 않는다', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const late = new Response('enc', { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="old.tdm"' } });
+    mockApi({ ...BASE, 'POST /api/databases/export': async () => { await held; return late; } });
+    const onClose = vi.fn();
+    const view = renderWithProviders(<ExportDialog initialIds={[1]} onClose={onClose} />);
+    const user = userEvent.setup();
+    await fill(user, PASS);
+    await user.click(btn(1));
+    await user.click(screen.getAllByRole('button', { name: '닫기' })[0]!); // 응답이 오기 전에 머리글 X 로 닫는다
+    expect(onClose).toHaveBeenCalledTimes(1);
+    view.unmount(); // 부모가 대화상자를 내린다 (HomePage 의 setExportIds(undefined))
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(downloadBlob).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('Tab 순환에 내보내기 버튼이 마지막 요소로 포함된다', async () => {
