@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { useDeleteDatabase, useMe, useTree } from '../api/hooks';
+import { ExportDialog } from '../features/transfer/ExportDialog';
 import { confirmByName } from '../lib/confirm-name';
 import { canEdit } from '../lib/roles';
 import s from './Page.module.css';
@@ -19,6 +21,7 @@ export function HomePage() {
 function DatabaseList() {
   const tree = useTree();
   const remove = useDeleteDatabase();
+  const [exportIds, setExportIds] = useState<number[]>();
   const list = tree.data ?? [];
   const onDelete = (id: number, name: string) => {
     if (!confirmByName('Database', name)) return;
@@ -38,6 +41,7 @@ function DatabaseList() {
                 <td className="mono">{d.name}</td>
                 <td>{d.schemas.length}</td>
                 <td>
+                  <button type="button" className={s.btn} aria-label={`${d.name} 내보내기`} onClick={() => setExportIds([d.id])}>내보내기</button>{' '}
                   <button type="button" className={`${s.btn} ${s.danger}`} aria-label={`${d.name} 삭제`} disabled={remove.isPending}
                     onClick={() => onDelete(d.id, d.name)}>삭제</button>
                 </td>
@@ -46,6 +50,7 @@ function DatabaseList() {
           </tbody>
         </table>
       )}
+      {exportIds && <ExportDialog initialIds={exportIds} onClose={() => setExportIds(undefined)} />}
       {remove.error && <p role="alert" className={s.error}>{remove.error.message}</p>}
     </>
   );

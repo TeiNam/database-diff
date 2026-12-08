@@ -7,6 +7,7 @@ import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, 
 export const queryKeys = {
   me: ['me'] as const,
   tree: ['tree'] as const,
+  databaseLinks: ['databaseLinks'] as const,
   schema: (id?: number) => ['schema', id] as const,
   versions: (schemaId?: number) => ['versions', schemaId] as const,
   version: (id?: number) => ['version', id] as const,
@@ -48,6 +49,9 @@ export function useLogout() {
     },
   });
 }
+
+// 매핑으로 이어진 Database id 쌍 (admin·dba 전용)
+export const useDatabaseLinks = () => useQuery({ queryKey: queryKeys.databaseLinks, queryFn: () => api<[number, number][]>('/databases/links') });
 
 export const useTree = () => useQuery({ queryKey: queryKeys.tree, queryFn: () => api<TreeDatabase[]>('/tree') });
 
