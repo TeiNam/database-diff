@@ -21,9 +21,10 @@ const schemaLine = (sc: DatabaseImportReport['schemas'][number]): string => {
 };
 
 // Database 하나의 요약 줄들. 이어 붙이기는 Schema 마다 한 줄, 나머지는 한 줄
-function summaryLines(d: DatabaseImportReport, mode: string, chosenName: string): string[] {
+// 보고서의 mode 로만 그린다 — 선택과 어긋난 옛 보고서에서 지워질 개수를 지어내지 않는다
+function summaryLines(d: DatabaseImportReport, chosenName: string): string[] {
   if (d.targetName === null) return [`새 Database \`${chosenName}\` (Schema ${d.schemas.length}개, 버전 ${addedCount(d)}개)`];
-  if (mode === 'overwrite') return [`Schema ${d.removed?.schemas ?? 0}개 · 버전 ${d.removed?.versions ?? 0}개가 지워집니다`];
+  if (d.mode === 'overwrite') return d.removed ? [`Schema ${d.removed.schemas}개 · 버전 ${d.removed.versions}개가 지워집니다`] : [];
   return d.schemas.map(schemaLine);
 }
 
@@ -88,8 +89,9 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const nameOf = (d: DatabaseImportReport) => choices[d.uid]?.name ?? d.name;
   const dbs = report?.databases ?? [];
   const isBusy = preview.isPending || apply.isPending;
-  const canApply = !!report && !isBusy
-    && dbs.every((d) => d.status !== 'rejected' && d.status !== 'needs-name' && (modeOf(d) !== 'overwrite' || confirms[d.uid] === d.targetName))
+  // 미리보기가 실패했거나 보고서 mode 가 선택과 다르면(재미리보기 전) 적용하지 않는다
+  const canApply = !!report && !isBusy && !error
+    && dbs.every((d) => d.mode === modeOf(d) && d.status !== 'rejected' && d.status !== 'needs-name' && (modeOf(d) !== 'overwrite' || confirms[d.uid] === d.targetName))
     && (dbs.some((d) => d.status === 'ok') || report.addedRefs > 0);
 
   const renderDatabase = (d: DatabaseImportReport) => {
@@ -109,6 +111,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {d.status === 'rejected' && <p role="alert" className={u.warn}>{d.reason}</p>}
+        {d.status === 'needs-name' && d.reason && <p className={u.warn}>{d.reason}</p>}
         {hasName && (
           <label className={s.field}>새 이름
             <input key={choices[d.uid]?.name ?? ''} defaultValue={choices[d.uid]?.name ?? ''}
@@ -118,11 +121,14 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
               }} />
           </label>
         )}
-        {d.status !== 'needs-name' && <ul className={s.lines}>{summaryLines(d, mode, nameOf(d)).map((line) => <li key={line}>{line}</li>)}</ul>}
+        {d.mode === mode && <ul className={s.lines}>{summaryLines(d, nameOf(d)).map((line) => <li key={line}>{line}</li>)}</ul>}
         {mode === 'overwrite' && (
-          <label className={s.field}>확인할 이름
-            <input value={confirms[d.uid] ?? ''} onChange={(e) => onConfirm(d.uid, e.target.value)} />
-          </label>
+          <>
+            <label className={s.field}>확인할 이름
+              <input value={confirms[d.uid] ?? ''} onChange={(e) => onConfirm(d.uid, e.target.value)} />
+            </label>
+            <span className={s.hint}>`{d.targetName}` 을(를) 입력하세요</span>
+          </>
         )}
       </fieldset>
     );
@@ -144,7 +150,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             <p>가져왔습니다</p>
             <ul className={s.lines}>
               {result.databases.map((d) => (
-                <li key={d.uid}>{nameOf(d)}: {summaryLines(d, d.mode, nameOf(d)).join(' / ')}</li>
+                <li key={d.uid}>{d.targetName ?? nameOf(d)}: {summaryLines(d, nameOf(d)).join(' / ')}</li>
               ))}
             </ul>
             {list('경고', result.warnings)}

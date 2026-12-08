@@ -71,13 +71,15 @@ describe('ImportDialog', () => {
   it('이름이 겹치면 새 이름을 받는다', async () => {
     const calls = mockApi({
       [PREVIEW]: (init: RequestInit) => (choicesOf(init) === '{}'
-        ? report([dbReport({ targetName: null, mode: 'create', status: 'needs-name', schemas: [schema('app', 'created', [1])] })])
+        ? report([dbReport({ targetName: null, mode: 'create', status: 'needs-name', reason: '같은 이름의 다른 Database 가 있습니다', schemas: [schema('app', 'created', [1])] })])
         : report([dbReport({ targetName: null, mode: 'create', status: 'ok', schemas: [schema('app', 'created', [1])] })])),
     });
     renderWithProviders(<ImportDialog onClose={() => undefined} />);
     const user = userEvent.setup();
     await pickFile(user);
     const input = await screen.findByLabelText('새 이름');
+    expect(screen.getByText('새 Database `shop` (Schema 1개, 버전 1개)')).toBeInTheDocument();
+    expect(screen.getByText('같은 이름의 다른 Database 가 있습니다')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
     await user.type(input, 'shop-2');
     await user.tab();
@@ -86,6 +88,32 @@ describe('ImportDialog', () => {
     expect(await screen.findByText('새 Database `shop-2` (Schema 1개, 버전 1개)')).toBeInTheDocument();
     expect(screen.getByLabelText('새 이름')).toHaveValue('shop-2');
     expect(screen.getByRole('button', { name: '가져오기' })).toBeEnabled();
+  });
+
+  it('덮어쓰기 미리보기가 실패하면 옛 보고서로 적용하지 못한다', async () => {
+    mockApi({
+      [PREVIEW]: (init: RequestInit) => (choicesOf(init) === '{}' ? report([dbReport()]) : json({ error: '서버 오류' }, 500)),
+    });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: v3, v4 추가');
+    await user.click(screen.getByRole('radio', { name: '덮어쓰기' }));
+    expect(await screen.findByText('서버 오류')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('확인할 이름'), 'shop');
+    expect(screen.queryByText(/지워집니다/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
+  });
+
+  it('덮어쓰기에서 입력할 대상 이름을 보여 준다', async () => {
+    const overwrite = dbReport({ name: 'shop', targetName: 'shop-2', mode: 'overwrite', removed: { schemas: 1, versions: 1 } });
+    mockApi({ [PREVIEW]: (init: RequestInit) => (choicesOf(init) === '{}' ? report([dbReport({ targetName: 'shop-2' })]) : report([overwrite])) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: v3, v4 추가');
+    await user.click(screen.getByRole('radio', { name: '덮어쓰기' }));
+    expect(await screen.findByText('`shop-2` 을(를) 입력하세요')).toBeInTheDocument();
   });
 
   it('모두 최신이어도 새로 이어질 매핑이 있으면 켜진다', async () => {
