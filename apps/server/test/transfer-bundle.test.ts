@@ -5,12 +5,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { all, one, openDb, run } from '../src/db/connection';
 import { getVersionMeta } from '../src/repos/versions';
-import { ingest } from '../src/services/ingest';
+import { ingest, sha256 } from '../src/services/ingest';
 import { uploadMigration } from '../src/services/migration-service';
 import { openBundle } from '../src/services/transfer/bundle';
 import { exportDatabases } from '../src/services/transfer/export';
 import type { MappingRef } from '../src/services/transfer/format';
 import { importBundle } from '../src/services/transfer/import';
+import { LONE_SURROGATE_MESSAGE } from '../src/well-formed';
 import { dmsFixture, seedUser } from './helpers';
 
 let dirs: string[] = [];
@@ -128,6 +129,29 @@ describe('받은 .tdm 파일 열기', () => {
   it('JSON 이 아닌 ref 도 거부한다', async () => {
     const path = await tweaked((f) => run(f, "UPDATE transfer_refs SET payload = 'not json'"));
     expect(() => openBundle(path)).toThrow(BAD_REF);
+  });
+
+  // 파일 속 JSON 은 가져온 뒤 core 에 들어간다. \ud800 같은 이스케이프는 JSON 을 읽으면 짝 없는 서로게이트가 된다
+  it('모델·근거·ref·매핑 원문 JSON 에 짝 없는 서로게이트가 있으면 거부한다', async () => {
+    const model = await tweaked((f) => {
+      const r = one<{ id: number; model_json: string }>(f, 'SELECT id, model_json FROM object_revisions LIMIT 1')!;
+      const json = r.model_json.replace('"name":"', '"name":"\\ud800');
+      expect(json).not.toBe(r.model_json);
+      run(f, 'UPDATE object_revisions SET model_json = ?, content_hash = ? WHERE id = ?', json, sha256(json), r.id); // 해시를 맞춰도 거부한다
+    });
+    expect(() => openBundle(model)).toThrow(LONE_SURROGATE_MESSAGE);
+    const evidence = await tweaked((f) => {
+      expect(run(f, `UPDATE schema_version_evidence SET evidence_json = '{"x":"\\udc00",' || substr(evidence_json, 2)`).changes).toBeGreaterThan(0);
+    });
+    expect(() => openBundle(evidence)).toThrow(LONE_SURROGATE_MESSAGE);
+    const ref = pairRef();
+    const withRevision = (edit: Partial<(typeof ref.revisions)[number]>) => setRef({ ...ref, revisions: [{ ...ref.revisions[0]!, ...edit }] });
+    const note = await tweaked(withRevision({ note: 'n\ud800' }));
+    expect(() => openBundle(note)).toThrow(LONE_SURROGATE_MESSAGE);
+    const source = await tweaked(withRevision({ source: '{"x":"\\ud800"}' }));
+    expect(() => openBundle(source)).toThrow(LONE_SURROGATE_MESSAGE);
+    // 매핑 원문은 parseDmsMapping 처럼 BOM 을 떼고 읽는다 (BOM 이 붙은 정상 원문은 받는다)
+    expect(open(await tweaked(withRevision({ source: '\uFEFF{"x":"😀"}' }))).refs).toHaveLength(1);
   });
 
   it('Database 식별값 형식이 틀리면 거부한다', async () => {

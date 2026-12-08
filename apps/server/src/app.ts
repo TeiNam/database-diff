@@ -20,6 +20,7 @@ import { userRoutes } from './routes/users';
 import { versionRoutes } from './routes/versions';
 import { registerWeb } from './static';
 import { AppCache } from './services/cache';
+import { assertWellFormed } from './well-formed';
 
 export interface AppContext {
   db: Db;
@@ -67,6 +68,10 @@ export async function buildApp(deps: { db: Db; config: Config }, opts: { logger?
   await app.register(rateLimit, { global: false, hook: 'preHandler' });
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES, files: MAX_UPLOAD_FILES } });
   registerAuth(app, ctx);
+  // JSON 본문은 라우트에 닿기 전에 한 곳에서 본다. multipart 필드의 JSON 은 라우트가 읽을 때 본다 (uploads·transfer)
+  app.addHook('preValidation', async (req) => {
+    assertWellFormed(req.body);
+  });
   app.setErrorHandler(handleError);
   const hasWeb = await registerWeb(app, deps.config.webDist);
   app.setNotFoundHandler((req, reply) => {

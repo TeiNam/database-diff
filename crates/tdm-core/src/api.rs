@@ -10,7 +10,31 @@ type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
 /// 영역 목록. 영역을 옮기면 그 모듈의 `dispatch` 를 한 줄 더한다
 const AREAS: &[Dispatch] = &[
     canonical::dispatch, // canonical.ts
+    test_hooks,          // 테스트 전용
 ];
+
+/// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다, packages/core/test/shadow.test.ts).
+/// `__error_for_test(kind, message, extra?)` 는 그 종류의 오류를 돌려준다. 모르는 종류는 `Error`
+fn test_hooks(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
+    if name != "__error_for_test" {
+        return None;
+    }
+    let text = |i: usize| args.get(i).and_then(Value::as_str).unwrap_or_default();
+    let message = text(1);
+    let mut error = match text(0) {
+        "ParseError" => CoreError::parse_error(message),
+        "DigitLeadingNameError" => CoreError::digit_leading_name_error(message),
+        "LexError" => CoreError::lex_error(message),
+        "UnsafeValueError" => CoreError::unsafe_value_error(message),
+        "DmsParseError" => CoreError::dms_parse_error(message),
+        "ApplyFailure" => CoreError::apply_failure(message),
+        _ => CoreError::error(message),
+    };
+    if let Some(Value::Object(extra)) = args.get(2) {
+        error.extra = extra.clone();
+    }
+    Some(Err(error))
+}
 
 /// `{"ok": 값}` 또는 `{"err": {"kind": TS 오류 클래스 이름, "message": 문구, …추가 필드}}`
 pub fn call(name: &str, args_json: &str) -> String {
@@ -56,6 +80,33 @@ mod tests {
         assert_eq!(
             call("nope", "[]"),
             r#"{"err":{"kind":"Error","message":"알 수 없는 core 함수: nope"}}"#
+        );
+    }
+
+    #[test]
+    fn error_for_test_returns_each_kind() {
+        for kind in [
+            "Error",
+            "ParseError",
+            "DigitLeadingNameError",
+            "LexError",
+            "UnsafeValueError",
+            "DmsParseError",
+            "ApplyFailure",
+        ] {
+            assert_eq!(
+                call("__error_for_test", &format!(r#"["{kind}","문구"]"#)),
+                format!(r#"{{"err":{{"kind":"{kind}","message":"문구"}}}}"#)
+            );
+        }
+    }
+
+    #[test]
+    fn objects_keep_insertion_order() {
+        // serde_json preserve_order: 추가 필드는 넣은 순서대로, 그 뒤에 kind·message
+        assert_eq!(
+            call("__error_for_test", r#"["ApplyFailure","m",{"z":1,"a":2}]"#),
+            r#"{"err":{"z":1,"a":2,"kind":"ApplyFailure","message":"m"}}"#
         );
     }
 

@@ -7,7 +7,7 @@ FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS node-host
 FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS wasm
 ARG BUILDARCH
 COPY --from=node-host /usr/local/bin/node /usr/local/bin/node
-# wasm-bindgen CLI: crates/tdm-core-wasm 의 크레이트와 같은 0.2.130. 공식 릴리스 tar.gz 를 SHA256 으로 확인한다
+# wasm-bindgen CLI: crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판(0.2.130)과 같아야 한다 (바꿀 때 함께 바꾼다). 공식 릴리스 tar.gz 를 SHA256 으로 확인한다
 ADD --checksum=sha256:9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f \
     https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz /tmp/wasm-bindgen/amd64.tar.gz
 ADD --checksum=sha256:99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d \

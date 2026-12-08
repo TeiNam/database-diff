@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { all, latestMigrationVersion, migrate, one, type Db } from '../../db/connection';
 import { AppError } from '../../errors';
+import { hasLoneSurrogate, LONE_SURROGATE_MESSAGE } from '../../well-formed';
 import { sha256 } from '../ingest';
 import { DatabaseUidSchema, MappingRefSchema, refDbUids, TRANSFER_APP_ID, TRANSFER_FORMAT, type MappingRef } from './format';
 
@@ -12,6 +13,8 @@ const NOT_TDM = '내보내기 파일(.tdm)이 아닙니다';
 const TAMPERED = '내보내기 파일의 내용이 해시와 맞지 않습니다 — 손상되었거나 수정된 파일입니다';
 const BAD_REFS = '내보내기 파일의 매핑 정보가 올바르지 않습니다';
 const bad = (message: string) => new AppError(400, message);
+// 원문·모델이 클 수 있어 한 행씩 읽는다
+const rows = <T>(db: Db, sql: string) => db.prepare(sql).iterate() as unknown as Iterable<T>;
 
 // 호출자가 bundle.db.close() 한다. 실패하면 여기서 닫고 AppError(400) 를 던진다
 export function openBundle(path: string): Bundle {
@@ -67,18 +70,29 @@ function verify(db: Db): MappingRef[] {
   // 내보내기는 고른 Database 에 걸린 매핑만 담는다 — 파일 속 Database 와 닿지 않는 ref 는 받지 않는다
   const inFile = new Set(uids);
   if (!refs.every((ref) => refDbUids(ref).some((uid) => inFile.has(uid)))) throw bad(BAD_REFS);
+  verifyWellFormed(db, refs);
   return refs;
 }
 
 // 가져오기는 원문 해시로 이력을 맞대고 리비전 해시로 리비전을 재사용하므로, 파일이 준 해시를 내용으로 다시 계산해 대조한다 (model_hash 는 보지 않는다).
-// 원문이 없는 버전도 대조할 수 없어 거부한다. 원문·모델이 클 수 있어 한 행씩 읽는다
+// 원문이 없는 버전도 대조할 수 없어 거부한다
 function verifyHashes(db: Db): void {
-  const rows = <T>(sql: string) => db.prepare(sql).iterate() as unknown as Iterable<T>;
-  for (const v of rows<{ source_sha256: string; source_text: unknown }>('SELECT v.source_sha256, s.source_text FROM schema_versions v LEFT JOIN schema_version_sources s ON s.version_id = v.id')) {
+  for (const v of rows<{ source_sha256: string; source_text: unknown }>(db, 'SELECT v.source_sha256, s.source_text FROM schema_versions v LEFT JOIN schema_version_sources s ON s.version_id = v.id')) {
     if (typeof v.source_text !== 'string' || sha256(v.source_text) !== v.source_sha256) throw bad(TAMPERED);
   }
-  for (const r of rows<{ content_hash: string; model_json: string }>('SELECT content_hash, model_json FROM object_revisions')) {
+  for (const r of rows<{ content_hash: string; model_json: string }>(db, 'SELECT content_hash, model_json FROM object_revisions')) {
     if (sha256(r.model_json) !== r.content_hash) throw bad(TAMPERED);
+  }
+}
+
+// 가져온 모델·근거·매핑 원문은 뒤에 JSON 으로 읽혀 core 에 들어간다. 그 JSON 이 짝 없는 서로게이트(\ud800 같은 이스케이프)를 담고 있으면 받지 않는다.
+// JSON 이 아닌 값은 SyntaxError 로 끝나 openBundle 이 '내보내기 파일이 아닙니다'로 거부한다. 매핑 원문은 parseDmsMapping 처럼 앞의 BOM 을 떼고 읽는다
+function verifyWellFormed(db: Db, refs: MappingRef[]): void {
+  const isLone = (json: string) => hasLoneSurrogate(JSON.parse(json));
+  const dmsSources = refs.flatMap((ref) => (ref.kind === 'migration_pair' ? ref.revisions.map((r) => r.source.replace(/^\uFEFF/, '')) : []));
+  if (hasLoneSurrogate(refs) || dmsSources.some(isLone)) throw bad(LONE_SURROGATE_MESSAGE);
+  for (const sql of ['SELECT model_json AS json FROM object_revisions', 'SELECT evidence_json AS json FROM schema_version_evidence']) {
+    for (const { json } of rows<{ json: string }>(db, sql)) if (isLone(json)) throw bad(LONE_SURROGATE_MESSAGE);
   }
 }
 

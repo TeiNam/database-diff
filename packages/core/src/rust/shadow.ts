@@ -45,15 +45,28 @@ export function routed<A extends unknown[], R>(name: string, tsImpl: (...args: A
 
 const shape = (o: Outcome) => ('error' in o ? { throws: normalize(o.error) } : { value: normalize(o.value) });
 
-// 비교용 정규화: undefined 속성은 없는 것으로, Map·Set 은 항목 배열로, 오류는 클래스 이름·문구·추가 필드로 본다
-function normalize(v: unknown): unknown {
-  if (v instanceof Map || v instanceof Set || Array.isArray(v)) return [...v].map(normalize);
-  if (v instanceof Error) return { class: v.constructor.name, message: v.message, ...(normalize({ ...v }) as object) };
+// 비교용 정규화: undefined 속성은 없는 것으로, Map·Set 은 항목 배열로, Date 는 시각, RegExp 는 원문, 오류는 클래스 이름·문구·추가 필드로 본다.
+// 순환 참조는 표시로 바꾼다 (지금 경로에 있는 객체만 본다 — 여러 곳에서 같은 객체를 가리키는 것은 순환이 아니다)
+function normalize(v: unknown, path: Set<object> = new Set()): unknown {
   if (v === null || typeof v !== 'object') return v;
+  if (path.has(v)) return { $circular: true };
+  path.add(v);
+  try {
+    return normalizeObject(v, (x) => normalize(x, path));
+  } finally {
+    path.delete(v);
+  }
+}
+
+function normalizeObject(v: object, inner: (x: unknown) => unknown): unknown {
+  if (v instanceof Map || v instanceof Set || Array.isArray(v)) return [...v].map(inner);
+  if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'Invalid Date' : v.toISOString() };
+  if (v instanceof RegExp) return { $regexp: String(v) };
+  if (v instanceof Error) return { class: v.constructor.name, message: v.message, ...(inner({ ...v }) as object) };
   return Object.fromEntries(
     Object.entries(v)
       .filter(([, x]) => x !== undefined)
-      .map(([k, x]) => [k, normalize(x)]),
+      .map(([k, x]) => [k, inner(x)]),
   );
 }
 
@@ -85,7 +98,19 @@ function firstDiff(ts: unknown, rust: unknown, path: string): Diff | undefined {
   return Object.is(ts, rust) || ts === rust ? undefined : { path, ts, rust };
 }
 
+// 불일치 문구용 표시. 어떤 값이 와도 던지지 않는다 (BigInt 는 "10n", 직렬화할 수 없으면 String·객체 태그)
 function show(v: unknown): string {
-  const text = JSON.stringify(v) ?? String(v);
+  const text =
+    textOrUndefined(() => JSON.stringify(v, (_key, x: unknown) => (typeof x === 'bigint' ? `${x}n` : x))) ??
+    textOrUndefined(() => String(v)) ??
+    Object.prototype.toString.call(v);
   return text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
+}
+
+function textOrUndefined(run: () => string | undefined): string | undefined {
+  try {
+    return run();
+  } catch {
+    return undefined;
+  }
 }

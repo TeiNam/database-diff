@@ -1,7 +1,9 @@
 # Database Diff (MySQL ver.)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
+![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
 ![Node.js](https://img.shields.io/badge/Node.js-22.13+-339933.svg)
+![WebAssembly](https://img.shields.io/badge/WebAssembly-wasm32-654FF0.svg)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB.svg)
 ![Fastify](https://img.shields.io/badge/Fastify-5.12-000000.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
@@ -88,7 +90,12 @@ docker compose -f docker/compose.yaml exec -it app \
 - 빌드된 이미지는 GHCR에도 올라갑니다: `docker pull ghcr.io/teinam/database-diff-manager:latest`
 - compose 파일은 포트를 `127.0.0.1`에만 열고, 이 호스트에서 HTTP로 직접 접속하도록 `COOKIE_SECURE=false`를 둡니다. LAN에 열려면 HTTPS 리버스 프록시를 앞에 두고 `COOKIE_SECURE`를 지운 뒤(기본 `true`), 필요하면 `TRUST_PROXY`를 설정하세요.
 
-## 로컬 실행 (Node.js 22.13+)
+## 로컬 실행 (Node.js 22.13+, Rust)
+
+core의 일부를 Rust로 작성해 WebAssembly로 실행하므로 로컬 빌드에는 다음도 필요합니다.
+
+- [rustup](https://rustup.rs)으로 설치한 Rust. 툴체인 버전은 `rust-toolchain.toml`에 고정되어 있고, 처음 쓸 때 rustup이 설치합니다(또는 저장소에서 `rustup toolchain install` 실행).
+- `crates/tdm-core-wasm/Cargo.toml`에 고정한 버전의 wasm-bindgen-cli: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
 
 ```bash
 npm install
@@ -96,6 +103,8 @@ npm run build                                   # 웹 빌드 (apps/web/dist)
 npm run create-admin -w @tdm/server -- admin    # 최초 관리자 (터미널에서 비밀번호 입력)
 COOKIE_SECURE=false npm start                   # http://127.0.0.1:3000
 ```
+
+루트 스크립트(`npm run build`, `npm start`, `npm test`, `npm run typecheck`, `npm run dev:server`, `npm run dev:web`)는 WebAssembly를 먼저 빌드합니다(`npm run build:wasm`). `npm test -w @tdm/core` 같은 워크스페이스 스크립트를 돌리기 전에는 `npm run build:wasm`을 직접 실행하세요.
 
 환경변수(`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`)와 API 목록은 [apps/server/README.md](apps/server/README.md)에 있습니다.
 
@@ -134,6 +143,7 @@ Schema·Database 삭제는 이름을 직접 입력해야 진행되며, 그 아�
 | 패키지 | 역할 |
 |---|---|
 | `packages/core` | 파서·프린터·diff·DDL 생성 (런타임 의존성 0, 서버·브라우저 공용) — [README](packages/core/README.md) |
+| `crates/` | Rust core(`tdm-core`)와 WebAssembly 바인딩(`tdm-core-wasm`). `npm run build:wasm`이 `packages/core`에 넣음 |
 | `apps/server` | Fastify + node:sqlite API, 인증, 업로드, 빌드된 웹 서빙 — [README](apps/server/README.md) |
 | `apps/web` | React 화면 (트리, GitHub 스타일 diff, DDL, 업로드, 이력, 계정) |
 | `docker/` | Dockerfile, compose.yaml |
@@ -143,8 +153,10 @@ Schema·Database 삭제는 이름을 직접 입력해야 진행되며, 그 아�
 ```bash
 npm run dev:server   # API (127.0.0.1:3000, HTTP 개발용 쿠키)
 npm run dev:web      # Vite (http://localhost:5173, /api 는 3000으로 프록시)
-npm test             # 전체 테스트
+npm test             # 워크스페이스 전체 테스트 (Rust 테스트는 아래 cargo test)
 npm run typecheck
+npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). 위 스크립트는 먼저 실행하고, -w 스크립트 전에는 직접 실행
+cargo test --workspace            # Rust core 테스트 (CI는 cargo fmt --check, cargo clippy도 실행)
 npm run test:mysql -w @tdm/core   # 생성 DDL과 ALTER 적용 결과를 MySQL 8.0/8.4 컨테이너에서 실제로 적용해 검증 (Docker 필요)
                                   #   (포트는 MYSQL80_PORT / MYSQL84_PORT 로 변경, 기본 33080 / 33084)
 ```

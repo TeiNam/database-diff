@@ -4,6 +4,7 @@ import { AppError } from '../errors';
 import { getSchema } from '../repos/catalog';
 import { addMigration, getMigration, getMigrationSource, latestMigrationId, type MigrationMeta } from '../repos/migrations';
 import { getVersionMeta, loadVersion, type VersionMeta } from '../repos/versions';
+import { assertWellFormed } from '../well-formed';
 import type { AppCache } from './cache';
 
 export type MigrationFlowResponse =
@@ -31,10 +32,10 @@ export interface MigrationRef {
   direction: RenameDirection;
 }
 
-// 파싱 불가·지정 스키마 룰 없음은 400. 업로드 자체를 거부한다. fromSchema 는 BASE(As-Is) Schema 이름
+// 파싱 불가·지정 스키마 룰 없음·짝 없는 서로게이트(원문 JSON 의 \ud800 같은 이스케이프)는 400. 업로드 자체를 거부한다. fromSchema 는 BASE(As-Is) Schema 이름
 export function parseOrReject(source: string, fromSchema: string): { mapping: DmsMapping; warnings: DmsWarning[] } {
   try {
-    return parseDmsMapping(source, { fromSchema });
+    return assertWellFormed(parseDmsMapping(source, { fromSchema }));
   } catch (e) {
     if (e instanceof DmsParseError) throw new AppError(400, e.message);
     throw e;

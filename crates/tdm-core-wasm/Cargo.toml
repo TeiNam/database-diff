@@ -9,5 +9,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 tdm-core = { path = "../tdm-core" }
-# CLI(scripts/build-wasm.mjs, CI, docker/Dockerfile)와 같은 판으로 고정한다
+# wasm-bindgen CLI 판의 기준. scripts/build-wasm.mjs 가 여기서 읽고, CI(.github/workflows/docker.yml)·docker/Dockerfile 은 같은 판을 SHA256 과 함께 고정한다 (바꿀 때 함께 바꾼다)
 wasm-bindgen = "=0.2.130"

@@ -7,6 +7,7 @@ import { AppError } from '../errors';
 import { MAX_UPLOAD_FILES, UPLOAD_BODY_LIMIT } from '../limits';
 import { NameSchema, NoteSchema, SafeFilename } from '../schemas';
 import { ingest } from '../services/ingest';
+import { assertWellFormed } from '../well-formed';
 
 export interface UploadResult {
   filename: string;
@@ -38,7 +39,7 @@ function parseMeta(raw: string | undefined): FileMeta[] {
   } catch {
     throw new AppError(400, 'meta 필드가 올바른 JSON이 아닙니다');
   }
-  const meta = MetaSchema.parse(parsed);
+  const meta = MetaSchema.parse(assertWellFormed(parsed));
   if (new Set(meta.map((m) => m.filename)).size !== meta.length) throw new AppError(400, '같은 파일명이 meta에 두 번 들어 있습니다');
   return meta;
 }

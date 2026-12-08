@@ -1,7 +1,9 @@
 # Database Diff (MySQL ver.)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
+![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
 ![Node.js](https://img.shields.io/badge/Node.js-22.13+-339933.svg)
+![WebAssembly](https://img.shields.io/badge/WebAssembly-wasm32-654FF0.svg)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB.svg)
 ![Fastify](https://img.shields.io/badge/Fastify-5.12-000000.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
@@ -88,7 +90,12 @@ docker compose -f docker/compose.yaml exec -it app \
 - Images are published to GHCR: `docker pull ghcr.io/teinam/database-diff-manager:latest`
 - The compose file publishes the port on `127.0.0.1` only and sets `COOKIE_SECURE=false` for direct HTTP access from this host. To expose it on a LAN, put an HTTPS reverse proxy in front, remove `COOKIE_SECURE` (default `true`), and set `TRUST_PROXY` if needed.
 
-## Run locally (Node.js 22.13+)
+## Run locally (Node.js 22.13+, Rust)
+
+Part of the core is written in Rust and runs as WebAssembly, so a local build also needs:
+
+- Rust, installed with [rustup](https://rustup.rs). The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use (or run `rustup toolchain install` in the repository).
+- wasm-bindgen-cli at the version pinned in `crates/tdm-core-wasm/Cargo.toml`: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
 
 ```bash
 npm install
@@ -96,6 +103,8 @@ npm run build                                   # build the web app (apps/web/di
 npm run create-admin -w @tdm/server -- admin    # first admin (enter the password in a terminal)
 COOKIE_SECURE=false npm start                   # http://127.0.0.1:3000
 ```
+
+The root scripts (`npm run build`, `npm start`, `npm test`, `npm run typecheck`, `npm run dev:server`, `npm run dev:web`) build the WebAssembly first (`npm run build:wasm`). Run `npm run build:wasm` yourself before a workspace script such as `npm test -w @tdm/core`.
 
 Environment variables (`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`) and the API list are in [apps/server/README.md](apps/server/README.md).
 
@@ -134,6 +143,7 @@ Deleting a Schema or Database requires typing its name, and removes every versio
 | Package | Role |
 |---|---|
 | `packages/core` | Parser, printer, diff, DDL generator (zero runtime dependencies, shared by server and browser) — [README](packages/core/README.md) |
+| `crates/` | Rust core (`tdm-core`) and its WebAssembly binding (`tdm-core-wasm`); `npm run build:wasm` embeds it in `packages/core` |
 | `apps/server` | Fastify + node:sqlite API, auth, uploads, serves the built web app — [README](apps/server/README.md) |
 | `apps/web` | React UI (tree, GitHub-style diff, DDL, upload, history, accounts) |
 | `docker/` | Dockerfile, compose.yaml |
@@ -143,8 +153,10 @@ Deleting a Schema or Database requires typing its name, and removes every versio
 ```bash
 npm run dev:server   # API (127.0.0.1:3000, HTTP dev cookies)
 npm run dev:web      # Vite (http://localhost:5173, proxies /api to 3000)
-npm test             # all tests
+npm test             # all workspace tests (Rust tests: cargo test below)
 npm run typecheck
+npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). The scripts above run it first; run it yourself before -w scripts
+cargo test --workspace            # Rust core tests (CI also runs cargo fmt --check and cargo clippy)
 npm run test:mysql -w @tdm/core   # applies generated DDL and ALTER-apply scripts on MySQL 8.0/8.4 containers (requires Docker)
                                   #   (override ports with MYSQL80_PORT / MYSQL84_PORT, default 33080 / 33084)
 ```

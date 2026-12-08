@@ -1,7 +1,14 @@
 // Rust core(WASM) 호출 경계. Node 서버(tsx)·vitest(jsdom 포함)·브라우저가 같은 경로로 불러온다:
-// base64 로 담은 WASM 바이트를 풀어 최상위 await 로 인스턴스를 만든다 (../../wasm 은 npm run build:wasm 이 만든다)
+// base64 로 담은 WASM 바이트를 풀어 최상위 await 로 인스턴스를 만든다 (../../wasm 은 npm run build:wasm 이 만든다).
+// core 입력 범위는 JSON 으로 나타낼 수 있는 값이다: 짝이 맞지 않는 서로게이트가 없는 문자열, 중첩 126 단 이하, 함수·Date·구멍 난 배열·클래스 인스턴스 없음.
+// 범위 밖 값은 경계 오류('core 인자 JSON 을 읽을 수 없습니다: …')가 나거나 TS 구현과 결과가 다르다. 서버는 신뢰 경계에서 짝 없는 서로게이트를 거른다
 import { WASM_BASE64 } from '../../wasm/bytes.js';
 import init, { __wbg_reset_state, call } from '../../wasm/tdm_core_wasm.js';
+import { ApplyFailure } from '../apply/types';
+import { DigitLeadingNameError, ParseError } from '../cursor';
+import { DmsParseError } from '../dms-mapping';
+import { LexError } from '../lexer';
+import { UnsafeValueError } from '../sql-safety';
 
 // src 타입 검사(tsconfig.src.json)는 DOM·node 타입 없이 ES2023 lib 만 쓰므로 전역 atob 이 선언되어 있지 않다.
 // 실행 환경(Node 16+·브라우저)은 전역으로 제공하므로 선언만 둔다
@@ -12,8 +19,18 @@ await init({ module_or_path: Uint8Array.from(atob(WASM_BASE64), (c) => c.charCod
 type MakeError = (message: string, extra: Record<string, unknown>) => Error;
 type Envelope = { ok: unknown } | { err: { kind: string; message: string; [field: string]: unknown } };
 
-// 결과 봉투의 err.kind(TS 오류 클래스 이름) → 그 클래스로 다시 만드는 함수. 영역 래퍼(rust/<영역>.ts)가 등록한다
-const errorClasses = new Map<string, MakeError>([['Error', (message, extra) => Object.assign(new Error(message), extra)]]);
+// 결과 봉투의 err.kind(TS 오류 클래스 이름) → 그 클래스. 추가 필드는 만든 오류에 붙인다.
+// 이름은 문자열로 적는다 (웹 빌드는 클래스 이름을 줄인다). 생성자가 다른 오류는 registerErrorClass 로 더한다
+const ERROR_CLASSES: [string, new (message: string) => Error][] = [
+  ['Error', Error],
+  ['ParseError', ParseError],
+  ['DigitLeadingNameError', DigitLeadingNameError],
+  ['LexError', LexError],
+  ['UnsafeValueError', UnsafeValueError],
+  ['DmsParseError', DmsParseError],
+  ['ApplyFailure', ApplyFailure],
+];
+const errorClasses = new Map<string, MakeError>(ERROR_CLASSES.map(([kind, Class]) => [kind, (message, extra) => Object.assign(new Class(message), extra)]));
 
 export function registerErrorClass(kind: string, make: MakeError): void {
   errorClasses.set(kind, make);
@@ -25,10 +42,8 @@ export function callRust(name: string, args: unknown[]): unknown {
   let out: string;
   try {
     out = call(name, argsJson);
-  } catch (cause) {
-    // panic 은 트랩으로 끝나 인스턴스(메모리·스택)를 더 믿을 수 없다. 새로 만들어 다음 호출에 쓴다
-    __wbg_reset_state();
-    throw new Error(`core 내부 오류: ${name}`, { cause });
+  } catch (trap) {
+    throw trapped(name, trap);
   }
   const envelope = JSON.parse(out) as Envelope;
   if ('ok' in envelope) return envelope.ok;
@@ -36,4 +51,16 @@ export function callRust(name: string, args: unknown[]): unknown {
   const make = errorClasses.get(kind);
   if (!make) throw new Error(`등록되지 않은 core 오류 종류: ${kind}: ${message}`);
   throw make(message, extra);
+}
+
+// panic 은 트랩으로 끝나 인스턴스(메모리·스택)를 더 믿을 수 없다. 새로 만들어 다음 호출에 쓴다
+function trapped(name: string, trap: unknown): Error {
+  const error = new Error(`core 내부 오류: ${name}`, { cause: trap });
+  try {
+    __wbg_reset_state();
+  } catch (resetError) {
+    // 다시 만들지 못하면 다음 호출도 실패한다. 트랩(cause)과 함께 남긴다
+    return Object.assign(error, { resetError });
+  }
+  return error;
 }

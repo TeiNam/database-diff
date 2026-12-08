@@ -9,29 +9,38 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-// crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 크레이트와 같은 판이어야 한다
-const WASM_BINDGEN_VERSION = '0.2.130';
-
 const root = join(import.meta.dirname, '..');
 const outDir = join(root, 'packages/core/wasm');
 const cargoHome = process.env.CARGO_HOME || join(homedir(), '.cargo');
 
-function installedWasmBindgen() {
-  try {
-    return execFileSync('wasm-bindgen', ['--version'], { encoding: 'utf8' }).trim();
-  } catch {
-    return undefined; // 없음
-  }
-}
-
-const found = installedWasmBindgen();
-if (found !== `wasm-bindgen ${WASM_BINDGEN_VERSION}`) {
-  console.error(`wasm-bindgen ${WASM_BINDGEN_VERSION} 이 필요합니다 (지금: ${found ?? '없음'}).`);
-  console.error(`설치: cargo install wasm-bindgen-cli --version ${WASM_BINDGEN_VERSION} --locked`);
+function fail(...lines) {
+  for (const line of lines) console.error(line);
   process.exit(1);
 }
 
-execFileSync('cargo', ['build', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'tdm-core-wasm'], {
+function versionOf(command) {
+  try {
+    return execFileSync(command, ['--version'], { cwd: root, encoding: 'utf8' }).trim();
+  } catch {
+    return undefined; // 없거나 실행되지 않는다
+  }
+}
+
+// CLI 는 crates/tdm-core-wasm/Cargo.toml 이 고정한 wasm-bindgen 크레이트와 같은 판이어야 한다 (판은 그 파일 한 곳에서 정한다)
+const manifest = 'crates/tdm-core-wasm/Cargo.toml';
+const wasmBindgenVersion = /^wasm-bindgen\s*=\s*"=([^"]+)"/m.exec(readFileSync(join(root, manifest), 'utf8'))?.[1];
+if (!wasmBindgenVersion) fail(`${manifest} 에서 wasm-bindgen = "=X.Y.Z" 를 찾지 못했습니다.`);
+
+if (!versionOf('cargo')) {
+  fail('cargo 를 실행하지 못했습니다. Rust 는 rustup 으로 설치합니다: https://rustup.rs', '툴체인 판은 rust-toolchain.toml 이 정하고, 처음 빌드할 때 rustup 이 내려받습니다.');
+}
+const found = versionOf('wasm-bindgen');
+if (found !== `wasm-bindgen ${wasmBindgenVersion}`) {
+  fail(`wasm-bindgen ${wasmBindgenVersion} 이 필요합니다 (지금: ${found ?? '없음'}).`, `설치: cargo install wasm-bindgen-cli --version ${wasmBindgenVersion} --locked`);
+}
+
+// --locked: Cargo.lock 과 다르게 의존성을 풀지 않는다 (로컬·CI·Docker 가 같은 판으로 빌드한다)
+execFileSync('cargo', ['build', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'tdm-core-wasm'], {
   cwd: root,
   stdio: 'inherit',
   // RUSTFLAGS 와 같지만 경로에 공백이 있어도 안전하다 (0x1f 로 구분)

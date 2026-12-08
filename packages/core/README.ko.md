@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어
 
-td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비교해 BASE를 TARGET으로 바꾸는 MySQL 8.0/8.4 DDL을 만드는 순수 TypeScript 패키지다. 런타임 의존성이 없고 `node:` 모듈을 쓰지 않으므로 서버와 브라우저에서 함께 쓴다. 앱은 생성한 DDL을 보여 주고 복사하게 할 뿐, 직접 실행하지 않는다.
+td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비교해 BASE를 TARGET으로 바꾸는 MySQL 8.0/8.4 DDL을 만드는 TypeScript 패키지다. Rust로 옮긴 함수는 패키지에 넣은 WebAssembly로 실행한다(`crates/`, `npm run build:wasm`이 빌드). 런타임 의존성이 없고 `node:` 모듈을 쓰지 않으므로 서버와 브라우저에서 함께 쓴다. 앱은 생성한 DDL을 보여 주고 복사하게 할 뿐, 직접 실행하지 않는다.
 
 ## 공개 API
 
@@ -54,6 +54,8 @@ const sql = renderDdl(generateDdl(diff), diff.partial);
 - DDL을 만들 때는 TARGET의 `unknown` 속성을 짝지어진 BASE 객체 값으로 채운다. 채우지 못한 속성은 해당 문장의 `notes`에 적는다. 생성 컬럼 표현식처럼 올바른 SQL을 만들 수 없으면 SQL을 주석 처리한 수동 확인 문장(`comment: true`)을 만든다.
 
 ## 테스트
+
+먼저 저장소 루트에서 `npm run build:wasm`을 실행한다. Rust core를 `packages/core/wasm`으로 빌드하며 Rust와 wasm-bindgen-cli가 필요하다(루트 README 참고). 루트의 `npm test`와 `npm run typecheck`는 알아서 실행한다.
 
 ```bash
 npm test -w @tdm/core        # 단위·골든 테스트

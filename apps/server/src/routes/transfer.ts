@@ -13,6 +13,7 @@ import { databaseLinks } from '../repos/catalog';
 import { ENCRYPTION_OVERHEAD_BYTES, PassphraseSchema, decryptBundleFile, encryptBundle } from '../services/transfer/crypto';
 import { exportDatabases } from '../services/transfer/export';
 import { ImportChoicesSchema, importBundle } from '../services/transfer/import';
+import { assertWellFormed } from '../well-formed';
 
 const MAX_EXPORT_IDS = 100;
 const ExportBody = z.object({
@@ -56,7 +57,7 @@ function parseChoices(raw: string | undefined) {
   } catch {
     throw new AppError(400, '선택 정보가 올바른 JSON 이 아닙니다');
   }
-  return ImportChoicesSchema.parse(parsed);
+  return ImportChoicesSchema.parse(assertWellFormed(parsed));
 }
 
 export function transferRoutes(app: FastifyInstance, ctx: AppContext): void {

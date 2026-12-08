@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJson } from '../src';
+import { ApplyFailure } from '../src/apply/types';
+import { DigitLeadingNameError, ParseError } from '../src/cursor';
+import { DmsParseError } from '../src/dms-mapping';
+import { LexError } from '../src/lexer';
 import { callRust } from '../src/rust/runtime';
 import { routed } from '../src/rust/shadow';
+import { UnsafeValueError } from '../src/sql-safety';
 
 // 던진 값을 돌려준다 (클래스까지 확인하려고)
 function thrownBy(run: () => unknown): unknown {
@@ -86,6 +91,25 @@ describe('그림자 모드 (vitest 설정의 TDM_CORE_SHADOW=1)', () => {
     expect(() => pair({ a: 1 }, { a: 1, b: null })).toThrow('core 그림자 불일치: canonicalJson $.value.b: ts=undefined rust=null');
   });
 
+  it('Date 는 시각으로, RegExp 는 원문으로 비교한다', () => {
+    const pair = (ts: unknown, rust: unknown) => routed('canonicalJson', () => ts, { revive: () => rust })();
+    expect(pair(new Date(0), new Date(0))).toEqual(new Date(0));
+    expect(() => pair(new Date(0), new Date(1))).toThrow('core 그림자 불일치: canonicalJson $.value.$date: ts="1970-01-01T00:00:00.000Z" rust="1970-01-01T00:00:00.001Z"');
+    expect(() => pair(new Date(Number.NaN), new Date(0))).toThrow('core 그림자 불일치: canonicalJson $.value.$date: ts="Invalid Date" rust="1970-01-01T00:00:00.000Z"');
+    expect(() => pair(/a/g, /a/i)).toThrow('core 그림자 불일치: canonicalJson $.value.$regexp: ts="/a/g" rust="/a/i"');
+    expect(() => pair(new Date(0), {})).toThrow('core 그림자 불일치: canonicalJson $.value.$date: ts="1970-01-01T00:00:00.000Z" rust=undefined');
+  });
+
+  it('BigInt·순환 값이 있어도 불일치 문구를 만든다', () => {
+    const pair = (ts: unknown, rust: unknown) => routed('canonicalJson', () => ts, { revive: () => rust })();
+    expect(() => pair(10n, 10)).toThrow('core 그림자 불일치: canonicalJson $.value: ts="10n" rust=10');
+    expect(() => pair({ big: [1n] }, {})).toThrow('core 그림자 불일치: canonicalJson $.value.big: ts=["1n"] rust=undefined');
+    const loop: Record<string, unknown> = { x: 1 };
+    loop.self = loop;
+    expect(pair(loop, loop)).toBe(loop);
+    expect(() => pair(loop, { x: 1 })).toThrow('core 그림자 불일치: canonicalJson $.value.self: ts={"$circular":true} rust=undefined');
+  });
+
   it('그림자 모드를 끄면 TS 구현은 부르지 않고 Rust 결과만 돌려준다', () => {
     vi.stubEnv('TDM_CORE_SHADOW', '');
     const tsImpl = vi.fn((_value: unknown) => 'x');
@@ -109,5 +133,61 @@ describe('Rust 호출 경계', () => {
     expect(canonicalJson({ b: 1, a: 2 })).toBe('{"a":2,"b":1}');
     expect(() => callRust('__panic_for_test', [])).toThrow('core 내부 오류: __panic_for_test');
     expect(canonicalJson([1])).toBe('[1]');
+  });
+
+  it.each([
+    ['Error', Error],
+    ['ParseError', ParseError],
+    ['DigitLeadingNameError', DigitLeadingNameError],
+    ['LexError', LexError],
+    ['UnsafeValueError', UnsafeValueError],
+    ['DmsParseError', DmsParseError],
+    ['ApplyFailure', ApplyFailure],
+  ] as const)('Rust 의 %s 오류는 같은 TS 클래스로 다시 만들어진다', (kind, Class) => {
+    const e = thrownBy(() => callRust('__error_for_test', [kind, `${kind} 문구`]));
+    expect((e as Error).constructor).toBe(Class);
+    expect((e as Error).message).toBe(`${kind} 문구`);
+  });
+
+  it('DigitLeadingNameError 는 ParseError 이기도 하고, DmsParseError 는 name 을 갖는다', () => {
+    expect(thrownBy(() => callRust('__error_for_test', ['DigitLeadingNameError', 'm']))).toBeInstanceOf(ParseError);
+    expect((thrownBy(() => callRust('__error_for_test', ['DmsParseError', 'm'])) as Error).name).toBe('DmsParseError');
+  });
+
+  // 자기 필드: DmsParseError 는 생성자가 name 을 붙이고, 그 밖에는 Rust 가 보낸 추가 필드만 있다
+  it.each([
+    ['ApplyFailure', ApplyFailure, {}],
+    ['DmsParseError', DmsParseError, { name: 'DmsParseError' }],
+  ] as const)('%s 의 추가 필드는 다시 만든 오류에 붙는다', (kind, Class, own) => {
+    const extra = { line: 3, stmt: 'DROP TABLE t' };
+    const e = thrownBy(() => callRust('__error_for_test', [kind, 'm', extra]));
+    expect(e).toBeInstanceOf(Class);
+    expect({ ...(e as object) }).toEqual({ ...own, ...extra });
+  });
+});
+
+// core 입력 범위는 JSON 으로 나타낼 수 있는 값이다 (src/rust/runtime.ts). 범위 밖 입력은 경계 오류로 끝난다.
+// routed 를 거치면 그림자 모드가 불일치로 바꾸므로 callRust 를 바로 부른다
+describe('core 입력 범위 (JSON 경계)', () => {
+  const nested = (depth: number): unknown => {
+    let value: unknown = 0;
+    for (let i = 0; i < depth; i++) value = [value];
+    return value;
+  };
+
+  it('짝이 맞지 않는 서로게이트가 든 문자열은 경계 오류다', () => {
+    for (const text of ['a\ud800', '\udc00', '\ude00\ud83d']) {
+      const e = thrownBy(() => callRust('canonicalJson', [{ name: text }]));
+      expect((e as Error).constructor).toBe(Error);
+      expect((e as Error).message).toMatch(/^core 인자 JSON 을 읽을 수 없습니다: canonicalJson: /);
+    }
+    expect(callRust('canonicalJson', [{ name: '😀' }])).toBe('{"name":"😀"}');
+  });
+
+  it('중첩은 126 단까지 받고, 그보다 깊으면 경계 오류다', () => {
+    expect(callRust('canonicalJson', [nested(126)])).toBe(`${'['.repeat(126)}0${']'.repeat(126)}`);
+    const e = thrownBy(() => callRust('canonicalJson', [nested(127)]));
+    expect((e as Error).constructor).toBe(Error);
+    expect((e as Error).message).toMatch(/^core 인자 JSON 을 읽을 수 없습니다: canonicalJson: recursion limit exceeded/);
   });
 });

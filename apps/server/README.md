@@ -8,6 +8,7 @@ An API server that manages td-export definition files (.sql/.md) as versions and
 
 ```bash
 npm install                                         # from the repository root
+npm run build:wasm                                  # Rust core → WebAssembly (needs Rust and wasm-bindgen-cli, see the root README)
 npm run create-admin -w @tdm/server -- admin       # first admin (password is entered at the prompt)
 npm run dev -w @tdm/server                          # http://127.0.0.1:3000
 ```
@@ -79,6 +80,8 @@ Roles: `admin` (everything, including account management), `dba` (every data cha
 A migration mapping belongs to a Schema pair (As-Is → To-Be). Uploading again for the same pair adds a revision, and the latest revision is applied automatically whenever the BASE version belongs to the From Schema and the TARGET version to the To Schema. When BASE and TARGET are the other way round, the reverse pair's DMS mapping and manual renames are inverted so the revert DDL also uses RENAME (manual renames for a pair take precedence; if the pair was never saved — saving an empty list counts — the renames saved for the reverse pair are inverted and returned with `reversed: true`; the table of a column/index rename is mapped through the inverted manual table renames, then the DMS table renames; only renames actually applied by the reverse pair's diff are inverted). When a manual table rename overrides a DMS table rename, the DMS column/index renames move to the final table correspondence. The Migration table is built only for the forward pair. Renames in `GET /diff` carry `source: 'dms' | 'manual'`. `PUT /diff/renames` saves manual renames only: entries identical to a DMS-derived rename are dropped on the server before the 500-entry limit is applied, and a save where two mappings (at least one manual) go to the same name is rejected with 400.
 
 ## Testing
+
+Run `npm run build:wasm` first (the root `npm test` and `npm run typecheck` run it for you).
 
 ```bash
 npm test -w @tdm/server

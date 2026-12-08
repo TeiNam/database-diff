@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 
-# wasm-bindgen CLI: crates/tdm-core-wasm 의 크레이트와 같은 판. 러너(x86_64 Linux)용 공식 릴리스 tar.gz 의 SHA256 으로 확인한다
+# wasm-bindgen CLI: crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판과 같아야 한다 (바꿀 때 함께 바꾼다). 러너(x86_64 Linux)용 공식 릴리스 tar.gz 의 SHA256 으로 확인한다
 env:
   WASM_BINDGEN_VERSION: '0.2.130'
   WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
@@ -52,8 +52,9 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
           install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # --locked: Cargo.lock 과 다르게 의존성을 풀지 않는다
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

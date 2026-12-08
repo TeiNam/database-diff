@@ -27,6 +27,11 @@ impl CoreError {
         Self::new("ParseError", message)
     }
 
+    /// ParseError 의 하위 클래스 (cursor.ts: 숫자로 시작하는 이름)
+    pub fn digit_leading_name_error(message: impl Into<String>) -> Self {
+        Self::new("DigitLeadingNameError", message)
+    }
+
     pub fn lex_error(message: impl Into<String>) -> Self {
         Self::new("LexError", message)
     }
