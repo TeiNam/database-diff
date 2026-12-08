@@ -143,15 +143,17 @@ const postImport = (path: string, { file, choices, passphrase }: ImportInput) =>
   return api<ImportReport>(path, { method: 'POST', form });
 };
 
+// 가져오기 두 훅은 gcTime 0: 대화상자를 닫으면 암호가 든 입력을 MutationCache 에서 바로 지운다 (onSuccess 는 그대로 돈다)
 // 가져오기 미리보기 (dry run, 아무것도 쓰지 않는다)
 export function useImportPreview() {
-  return useMutation<ImportReport, ApiError, ImportInput>({ mutationFn: (input) => postImport('/databases/import/preview', input) });
+  return useMutation<ImportReport, ApiError, ImportInput>({ mutationFn: (input) => postImport('/databases/import/preview', input), gcTime: 0 });
 }
 
 export function useImportDatabases() {
   const client = useQueryClient();
   return useMutation<ImportReport, ApiError, ImportInput>({
     mutationFn: (input) => postImport('/databases/import', input),
+    gcTime: 0,
     // 덮어쓰기는 Schema·버전 id 를 새로 매기고 매핑도 바뀌므로 열려 있는 모든 화면의 캐시를 버린다.
     // 지운 행의 id 를 새 행이 다시 받을 수 있어 id 로 캐시한 내용은 무효화가 아니라 지운다 (다시 열 때 옛 내용이 먼저 보이지 않게)
     onSuccess: () => {

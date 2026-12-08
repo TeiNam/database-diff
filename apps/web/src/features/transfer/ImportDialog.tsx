@@ -101,9 +101,9 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     setConfirms({ ...confirms, [uid]: value });
     if (isFromApply && file) runPreview(file, choices); // 409 로 거부된 표시를 걷어 낸다
   };
-  // 칸을 벗어날 때 암호가 마지막 미리보기 요청과 다를 때만 다시 보낸다
+  // 칸을 벗어나면 다시 보낸다. 같은 암호로 보낸 마지막 요청이 진행 중이거나 성공했으면(오류가 없으면) 건너뛴다
   const onPassphraseBlur = () => {
-    if (file && isPassphraseValid && passphrase !== sentPassphrase.current) runPreview(file, choices);
+    if (file && isPassphraseValid && (passphrase !== sentPassphrase.current || error !== undefined)) runPreview(file, choices);
   };
   const onApply = () => {
     if (!file || !report) return;
