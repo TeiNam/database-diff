@@ -433,7 +433,7 @@ impl DumpParse {
     }
 }
 
-fn warning(
+pub(crate) fn warning(
     code: ParseWarningCode,
     kind: ParseWarningKind,
     object: &str,

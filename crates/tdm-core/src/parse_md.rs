@@ -18,7 +18,7 @@ use crate::model::{
     EvidenceLevel, Fidelity, Index, IndexField, IndexKind, SchemaModel, Table, TableField,
     TableKind, TableOption, View, ViewKind,
 };
-use crate::parse_dump::{ParseWarning, ParseWarningCode, ParseWarningKind, ParsedDump};
+use crate::parse_dump::{ParseWarningCode, ParseWarningKind, ParsedDump, warning};
 use crate::parse_view::parse_create_view;
 use crate::sql_safety::assert_word;
 
@@ -243,23 +243,6 @@ pub fn parse_md_dump(text: &str) -> ParsedDump {
         evidence: Some(evidence),
     };
     ParsedDump { model, warnings }
-}
-
-/// TS 경고 객체 { code, kind, object, line, message }. parse_dump 의 같은 도우미는 다른 Task 의 모듈이라 공개하지 않고 따로 둔다
-fn warning(
-    code: ParseWarningCode,
-    kind: ParseWarningKind,
-    object: &str,
-    line: usize,
-    message: &str,
-) -> ParseWarning {
-    ParseWarning {
-        code,
-        kind,
-        object: object.to_owned(),
-        line: line as f64,
-        message: message.to_owned(),
-    }
 }
 
 fn name_of(real_names: &HashMap<&str, String>, heading: &str) -> String {
