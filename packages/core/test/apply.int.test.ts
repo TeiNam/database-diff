@@ -7,7 +7,7 @@
 import { readdirSync } from 'node:fs';
 import mysql, { type Connection } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyScript, printSqlDump } from '../src/apply';
+import { applyScript, printSqlDump } from '../src';
 import { RE_EXPORT } from '../src/apply/types';
 import { canonicalJson } from '../src/canonical';
 import { generateDdl } from '../src/ddl';

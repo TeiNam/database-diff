@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, MYSQL_DEFAULTS, resolveDefaults } from '../../src/apply';
+import { applyScript, MYSQL_DEFAULTS, resolveDefaults } from '../../src';
 import { ApplyFailure, DEFAULT_SQL_MODE, RE_EXPORT } from '../../src/apply/types';
 import { parseSqlDump, printTable } from '../../src';
 import { fixture, tdExport } from '../helpers';

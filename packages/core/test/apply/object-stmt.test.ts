@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, printSqlDump, type ApplyResult } from '../../src/apply';
+import { applyScript, printSqlDump, type ApplyResult } from '../../src';
 import { isCreateRoutine } from '../../src/apply/object-stmt';
 import { DEFAULT_SQL_MODE, RE_EXPORT } from '../../src/apply/types';
 import { canonicalJson } from '../../src/canonical';

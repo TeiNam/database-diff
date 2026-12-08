@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::diff::RenameMapping;
-use crate::model::SchemaModel;
+use crate::error::CoreError;
+use crate::model::{ColumnFormat, ColumnStorage, ForeignKey, Index, SchemaModel};
 
 /// 스키마 기본 문자셋·콜레이션 (덤프에 DB 기본값이 없어 사용자가 정한다)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,11 +73,117 @@ pub enum ApplyResult {
     },
 }
 
+/// 문장을 적용할 수 없을 때 (MySQL 이 거부하거나 1차 지원 범위 밖) 던지는 `ApplyFailure`. 메시지는 화면에 그대로 보인다
+pub fn fail<T>(reason: impl Into<String>) -> Result<T, CoreError> {
+    Err(CoreError::apply_failure(reason))
+}
+
+/// TS `e instanceof ApplyFailure`: LongComment(comment_length.rs)는 ApplyFailure 의 하위 종류다
+pub fn is_apply_failure(e: &CoreError) -> bool {
+    matches!(
+        e.kind,
+        "ApplyFailure" | crate::apply::comment_length::LONG_COMMENT_KIND
+    )
+}
+
+/// TS 의 `(why: string) => never` 거부 함수 (기본값 안내의 bad·reExport): 이유를 받아 던질 오류를 만든다
+pub type Refusal<'a> = &'a dyn Fn(&str) -> CoreError;
+
+/// 1차 지원 범위 밖이라 거부하는 메시지의 끝에 ' — ' 로 붙이는 안내 (화면에 그대로 보인다)
+pub const RE_EXPORT: &str = "td-export 로 다시 뽑아 올려 주세요";
+
 /// MySQL 8.0·8.4 의 기본 문자셋·콜레이션
 pub static MYSQL_DEFAULTS: LazyLock<ApplyDefaults> = LazyLock::new(|| ApplyDefaults {
     charset: "utf8mb4".into(),
     collation: "utf8mb4_0900_ai_ci".into(),
 });
+
+/// 처음 세션의 문자셋·콜레이션: mysql 클라이언트 8.0·8.4 의 기본 연결 (스크립트는 UTF-8 이다)
+pub static CLIENT_DEFAULTS: LazyLock<ApplyDefaults> = LazyLock::new(|| ApplyDefaults {
+    charset: "utf8mb4".into(),
+    collation: "utf8mb4_0900_ai_ci".into(),
+});
+
+/// 스크립트에 SET SQL_MODE 가 없고 ApplyOptions.sqlMode 도 주지 않았을 때 루틴에 붙는 SQL_MODE (MySQL 8.0/8.4 기본값)
+pub const DEFAULT_SQL_MODE: &str = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
+
+/// CURRENT_TIMESTAMP(n) 의 n (없거나 0 이면 None — 정의 파서는 1~6 만 넣는다)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NowSpec {
+    pub fsp: Option<usize>,
+}
+
+/// 사람이 쓴 기본값 (정규화 전)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultSpec {
+    Null,
+    String(String),
+    /// 부호 포함 원문 ('-1', '0.5'). TRUE/FALSE 는 '1'/'0'
+    Number(String),
+    /// b'101' 원문
+    Bit(String),
+    Now(NowSpec),
+}
+
+/// 사람이 쓴 컬럼 정의 (정규화 전). type 은 normalize_user_type 을 거친 값
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ColumnSpec {
+    pub name: String,
+    pub r#type: String,
+    /// 쓴 그대로 (utf8 → utf8mb3 는 정규화 때)
+    pub charset: Option<String>,
+    pub collation: Option<String>,
+    /// None: NULL/NOT NULL 을 쓰지 않음 (NULL 허용)
+    pub nullable: Option<bool>,
+    pub default: Option<DefaultSpec>,
+    pub on_update: Option<NowSpec>,
+    pub auto_increment: bool,
+    pub comment: Option<String>,
+    pub invisible: bool,
+    pub srid: Option<f64>,
+    pub storage: Option<ColumnStorage>,
+    pub column_format: Option<ColumnFormat>,
+    /// 컬럼 안 PRIMARY KEY (또는 KEY)
+    pub primary_key: bool,
+    /// 컬럼 안 UNIQUE [KEY]
+    pub unique: bool,
+}
+
+/// FIRST·AFTER (TS `Position` 의 undefined 는 `Option<Position>` 의 None)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Position {
+    First,
+    After(String),
+}
+
+/// 인덱스 정의. named=false 면 이름은 '' 이고 적용할 때 MySQL 규칙으로 짓는다
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexItem {
+    pub index: Index,
+    pub named: bool,
+}
+
+/// FK 정의. named=false 면 fk.name 은 '' 이고 '<테이블>_ibfk_N' 으로 짓는다. index_name: FOREIGN KEY 뒤에 쓴 인덱스 이름
+#[derive(Debug, Clone, PartialEq)]
+pub struct FkItem {
+    pub fk: ForeignKey,
+    pub index_name: Option<String>,
+    pub named: bool,
+}
+
+/// TS `IndexItem | FkItem` (kind 'index'·'fk')
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConstraintItem {
+    Index(IndexItem),
+    Fk(FkItem),
+}
+
+/// TS `{ kind: 'column'; spec } | ConstraintItem`
+#[derive(Debug, Clone, PartialEq)]
+pub enum TableItem {
+    Column(ColumnSpec),
+    Constraint(ConstraintItem),
+}
 
 #[cfg(test)]
 mod tests {
