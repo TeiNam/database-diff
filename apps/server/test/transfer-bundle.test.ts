@@ -122,6 +122,21 @@ describe('받은 .tdm 파일 열기', () => {
     expect(() => openBundle(path)).toThrow('Database');
   });
 
+  it('뷰가 있는 파일은 거부한다', async () => {
+    const path = await tweaked((f) => f.exec('CREATE VIEW v AS SELECT 1'));
+    expect(() => openBundle(path)).toThrow('허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)');
+  });
+
+  it('트리거가 있는 파일은 거부한다', async () => {
+    const path = await tweaked((f) => f.exec('CREATE TRIGGER t AFTER INSERT ON transfer_meta BEGIN SELECT 1; END'));
+    expect(() => openBundle(path)).toThrow('허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)');
+  });
+
+  it('표 구조가 다른 파일은 거부한다', async () => {
+    const path = await tweaked((f) => f.exec('ALTER TABLE databases ADD COLUMN extra TEXT'));
+    expect(() => openBundle(path)).toThrow('내보내기 파일의 표 구조가 이 앱과 다릅니다');
+  });
+
   it('일관성이 깨진 파일은 외래 키 검사로 거부한다', async () => {
     const path = await tweaked((f) => {
       f.exec('PRAGMA foreign_keys = OFF');

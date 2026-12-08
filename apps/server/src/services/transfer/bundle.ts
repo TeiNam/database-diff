@@ -25,7 +25,7 @@ export function openBundle(path: string): Bundle {
 }
 
 function verify(db: Db): MappingRef[] {
-  // 파일 안의 뷰·트리거·생성 열이 실행되지 않게 하고, 지원하면 스키마 손상 쓰기도 막는다
+  // trusted_schema=OFF 는 스키마 객체(뷰·트리거·생성 열 등) 안에서 안전하지 않은 함수·가상 테이블을 못 쓰게 할 뿐이다. 뷰·트리거 자체는 아래에서 따로 거부한다
   db.exec('PRAGMA trusted_schema = OFF');
   // Node 에 따라 없을 수 있다 (feature-detect)
   (db as { enableDefensive?: (on: boolean) => void }).enableDefensive?.(true);
@@ -33,13 +33,19 @@ function verify(db: Db): MappingRef[] {
   if (one<{ application_id: number }>(db, 'PRAGMA application_id')?.application_id !== TRANSFER_APP_ID) throw bad(NOT_TDM);
   if (one<{ integrity_check: string }>(db, 'PRAGMA integrity_check')?.integrity_check !== 'ok') throw bad('내보내기 파일이 손상되었습니다');
 
+  const forbidden = one<{ n: number }>(db, "SELECT count(*) AS n FROM sqlite_schema WHERE type IN ('view', 'trigger') OR sql LIKE 'CREATE VIRTUAL TABLE%'")!.n;
+  if (forbidden > 0) throw bad('내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다');
+
   const version = one<{ user_version: number }>(db, 'PRAGMA user_version')?.user_version ?? 0;
   if (version > latestMigrationVersion()) throw bad('이 파일은 더 새 버전의 앱에서 내보냈습니다 — 앱을 새 버전으로 올리세요');
 
-  db.exec('PRAGMA foreign_keys = ON');
-  migrate(db); // 옛 버전 파일은 앱 스키마로 올린다 (backfillEvidence 는 대상에 붙인 뒤 가져오기에서)
+  // 형식 번호는 스키마 버전과 무관하므로 모르는 형식은 마이그레이션 전에 거른다
   const format = one<{ value: string }>(db, "SELECT value FROM transfer_meta WHERE key = 'format'")?.value;
   if (format !== String(TRANSFER_FORMAT)) throw bad(`지원하지 않는 내보내기 형식입니다 (${format ?? '없음'})`);
+
+  db.exec('PRAGMA foreign_keys = ON');
+  migrate(db);
+  if (!sameStructure(db)) throw bad('내보내기 파일의 표 구조가 이 앱과 다릅니다'); // 옛 버전 파일은 앱 스키마로 올린다 (backfillEvidence 는 대상에 붙인 뒤 가져오기에서)
 
   if (one<{ n: number }>(db, 'SELECT count(*) AS n FROM databases')!.n === 0) throw bad('내보내기 파일에 Database 가 없습니다');
   if (all(db, 'PRAGMA foreign_key_check').length > 0) throw bad('내보내기 파일의 데이터 관계가 올바르지 않습니다');
@@ -51,4 +57,25 @@ function verify(db: Db): MappingRef[] {
       throw bad('내보내기 파일의 매핑 정보가 올바르지 않습니다');
     }
   });
+}
+
+const FILE_ONLY = new Set(['transfer_meta', 'transfer_refs']);
+
+// 표·인덱스 이름과 표별 열 구성(이름·타입·NOT NULL·PK)만 비교한다. SQLite 빌드마다 다른 DDL 원문은 비교하지 않는다
+function structureOf(db: Db): unknown {
+  const objects = all<{ type: string; name: string }>(db, "SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name").filter((o) => !FILE_ONLY.has(o.name));
+  const columns = objects
+    .filter((o) => o.type === 'table')
+    .map((o) => ({ table: o.name, cols: all<{ name: string; type: string; notnull: number; pk: number }>(db, `PRAGMA table_xinfo("${o.name}")`).map(({ name, type, notnull, pk }) => ({ name, type, notnull, pk })) }));
+  return { objects, columns };
+}
+
+function sameStructure(db: Db): boolean {
+  const ref = new DatabaseSync(':memory:');
+  try {
+    migrate(ref);
+    return JSON.stringify(structureOf(ref)) === JSON.stringify(structureOf(db));
+  } finally {
+    ref.close();
+  }
 }
