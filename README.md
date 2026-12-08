@@ -58,6 +58,23 @@ To make a few schema changes without applying them to a real database and re-exp
 
 The design document lists the main rules and rejected statements: [docs/superpowers/specs/2026-10-13-alter-apply-design.md](docs/superpowers/specs/2026-10-13-alter-apply-design.md) (Korean).
 
+## Export and import
+
+Move Databases between two installations of this tool, for example from the operations server to a temporary installation at a project site, and back after the work. An admin or dba exports one or more Databases to a `.tdm` file (a SQLite file) and imports it on the other side. A desktop version is planned; it does not exist yet.
+
+| Item | Details |
+|---|---|
+| Export | Pick one or several Databases; the dialog suggests adding Databases linked to them by mappings. The file is named `{name}-{YYYYMMDD-HHmm}.tdm` for one Database and `tdm-{n}db-{YYYYMMDD-HHmm}.tdm` for several (server local time). It holds every Schema, version (source, model, completeness evidence, derivation info), object and revision, plus the rename and DMS migration mappings of the chosen Databases. A mapping to a Database outside the file is kept as a reference (Database uid, Database name, Schema name, version number or revision) |
+| Not in the file | Sessions, password hashes (blank) and roles (all `viewer`). Only the usernames of uploaders are kept, for attribution. Accounts are not transferred: on import the uploader becomes the account with the same username (case-insensitive), or else the importing user. Upload times and version numbers are preserved |
+| Same Database | A Database is recognized by an internal uid, assigned when it is created and kept through export and import (not shown in the UI). The same name with a different uid is a different Database |
+| Steps | **Preview** is a dry run: per Database it shows what would be created, appended or deleted, the mappings that would be dropped, warnings and rejection reasons. **Apply** sends the same file again (the server keeps nothing between the two steps) and applies the whole file in one transaction. If any Database is rejected or needs a new name, nothing is applied (409) |
+| Create | No Database with the same uid exists. If a different Database already has the name, enter a new name |
+| Append | Default when the same uid exists. The server's Database keeps its name. Schemas are matched by name; a Schema missing on the server is copied whole. For an existing Schema, the version lists are compared by (version number, source SHA-256, model hash). If the server's list is the start of the file's, only the newer versions are appended. If the file's list is the start of the server's (behind or identical), the result is "already up to date", not an error. Otherwise the histories diverged and the Database is rejected — use overwrite. It is also rejected when the first version to append has a lower number than the server's next version number, so a version deleted on the server is not resurrected. Revisions with the same content are reused. Rename mappings are taken when a new version is involved or the server has none for that pair; if both have the pair with different content, the server's is kept with a warning. DMS mappings follow the same "start of the list" rule per (From Schema, To Schema) pair |
+| Overwrite | Replaces the server's Database content with the file's. Type the server's Database name to confirm. The server's Database name is kept |
+| Mapping reconnection | A counterpart inside the same file is connected directly; a counterpart outside is looked up on the server by (uid, Schema name, version number or revision). If it is not found, only that mapping is dropped and listed in the preview (not a rejection). On overwrite, mappings between the Database and other Databases on the server are kept and re-attached when the same Schema and version exist in the new content; the rest are listed as dropped |
+| File checks | The file must be this tool's (`PRAGMA application_id`), pass integrity and foreign-key checks and contain no views or triggers; stored hashes are recomputed. A file from an older app version is migrated on import; a file from a newer one is rejected (update the app). This release raises the schema to v10, so both installations need this version or later |
+| Limits | 512MB per file; admin and dba only |
+
 ## Run with Docker
 
 ```bash
@@ -103,6 +120,7 @@ The command refuses to overwrite an existing file. To restore, stop the server, 
 | Browse, compare, copy/download DDL, export HTML report | ✓ | ✓ | ✓ |
 | Save rename mappings (affects everyone's diff results) | ✓ | ✓ | — |
 | Upload; apply ALTER scripts; create, edit, delete Databases; delete versions and Schemas | ✓ | ✓ | — |
+| Export and import Databases | ✓ | ✓ | — |
 | Upload or delete DMS migration mappings | ✓ | ✓ | — |
 | Manage accounts | ✓ | — | — |
 
