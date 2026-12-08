@@ -31,10 +31,18 @@ const MigrationRevisionSchema = z.object({
   source: z.string(),
 });
 
-// 받은 파일의 transfer_refs.payload 검증용
+const sameSchema = (a: SchemaKey, b: SchemaKey) => a.dbUid === b.dbUid && a.schemaName === b.schemaName;
+
+// 받은 파일의 transfer_refs.payload 검증용. 가져올 때 SQLite 제약 오류로 터지지 않도록 불변식도 여기서 거른다
 export const MappingRefSchema: z.ZodType<MappingRef> = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('rename_set'), base: VersionKeySchema, target: VersionKeySchema, mappings: z.array(RenameRowSchema) }),
-  z.object({ kind: z.literal('migration_pair'), from: SchemaKeySchema, to: SchemaKeySchema, nextRevision: z.number().int().positive(), revisions: z.array(MigrationRevisionSchema) }),
+  z
+    .object({ kind: z.literal('rename_set'), base: VersionKeySchema, target: VersionKeySchema, mappings: z.array(RenameRowSchema) })
+    .refine((r) => !(sameSchema(r.base, r.target) && r.base.versionNo === r.target.versionNo)),
+  z
+    .object({ kind: z.literal('migration_pair'), from: SchemaKeySchema, to: SchemaKeySchema, nextRevision: z.number().int().positive(), revisions: z.array(MigrationRevisionSchema) })
+    .refine((r) => !sameSchema(r.from, r.to))
+    .refine((r) => new Set(r.revisions.map((v) => v.revision)).size === r.revisions.length)
+    .refine((r) => r.revisions.every((v) => r.nextRevision > v.revision)),
 ]);
 
 // 앱 DB 테이블 분류. 마이그레이션이 테이블을 추가하면 표류 방지 테스트가 실패해 여기와 내보내기·가져오기 코드를 함께 고치게 한다
