@@ -50,7 +50,9 @@ const resurrected = (schema: string, n: number) => `\`${schema}\` 에서 지운 
 
 const sameVersion = (a: HistoryRecord, b: HistoryRecord) =>
   a.version_no === b.version_no && a.source_sha256 === b.source_sha256 && a.model_hash === b.model_hash;
-const isPrefix = (head: HistoryRecord[], of: HistoryRecord[]) => head.length <= of.length && head.every((v, i) => sameVersion(v, of[i]));
+// head 가 of 의 앞부분인지 (같은 자리끼리 same 으로 비교). DMS 리비전 판정(refs.ts)도 같은 규칙을 쓴다
+export const isPrefix = <T>(head: readonly T[], of: readonly T[], same: (a: T, b: T) => boolean) =>
+  head.length <= of.length && head.every((v, i) => same(v, of[i]));
 const numbers = (history: HistoryRecord[]) => history.map((v) => Number(v.version_no));
 const isRoutineKind = (kind: string) => kind === 'function' || kind === 'procedure';
 
@@ -60,8 +62,8 @@ function judge(schemaName: string, b: HistoryRecord[], target: { next: number; h
   if (!target) return { schemaName, status: 'created', addedVersions: numbers(b) };
   const t = target.history;
   // 파일이 대상 이력의 앞부분이면(같은 파일, 대상에만 새 버전이 있는 오래된 파일, 빈 Schema) 붙일 것도 잃을 것도 없다
-  if (isPrefix(b, t)) return { schemaName, status: 'up-to-date', addedVersions: [] };
-  if (!isPrefix(t, b)) {
+  if (isPrefix(b, t, sameVersion)) return { schemaName, status: 'up-to-date', addedVersions: [] };
+  if (!isPrefix(t, b, sameVersion)) {
     // 어느 쪽도 상대의 앞부분이 아니면 두 목록에 모두 있는 자리에서 처음 어긋난다. 번호가 작은 쪽이 처음 갈라진 버전이다
     const split = t.findIndex((v, i) => !sameVersion(v, b[i]));
     return rejected(diverged(schemaName, Math.min(Number(t[split].version_no), Number(b[split].version_no))));
