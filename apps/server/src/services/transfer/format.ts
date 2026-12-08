@@ -37,7 +37,9 @@ const sameSchema = (a: SchemaKey, b: SchemaKey) => a.dbUid === b.dbUid && a.sche
 export const MappingRefSchema: z.ZodType<MappingRef> = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('rename_set'), base: VersionKeySchema, target: VersionKeySchema, mappings: z.array(RenameRowSchema) })
-    .refine((r) => !(sameSchema(r.base, r.target) && r.base.versionNo === r.target.versionNo)),
+    .refine((r) => !(sameSchema(r.base, r.target) && r.base.versionNo === r.target.versionNo))
+    // 한 쌍 안에서 ux_renames 와 같은 키 (kind, coalesce(table_name, ''), old_name) 가 겹치면 넣을 때 UNIQUE 위반이 난다
+    .refine((r) => new Set(r.mappings.map((m) => JSON.stringify([m.kind, m.tableName ?? '', m.oldName]))).size === r.mappings.length),
   z
     .object({ kind: z.literal('migration_pair'), from: SchemaKeySchema, to: SchemaKeySchema, nextRevision: z.number().int().positive(), revisions: z.array(MigrationRevisionSchema) })
     .refine((r) => !sameSchema(r.from, r.to))

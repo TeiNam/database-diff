@@ -174,6 +174,20 @@ describe('ref 불변식', () => {
     expect(() => openBundle(path)).toThrow(BAD_REF);
   });
 
+  const tableRename = { kind: 'table', tableName: null, oldName: 'tb_cust', newName: 'customer', createdBy: 'admin' } as const;
+  const renameSet = (mappings: unknown[]) => ({ kind: 'rename_set', base: versionKey, target: { ...versionKey, versionNo: 2 }, mappings });
+
+  it('rename_set 안에 같은 매핑이 두 번 있으면 거부한다', async () => {
+    // ux_renames 처럼 (kind, tableName, oldName) 으로 본다 — newName 만 달라도 같은 매핑이다
+    const path = await tweaked(setRef(renameSet([tableRename, { ...tableRename, newName: 'client' }])));
+    expect(() => openBundle(path)).toThrow(BAD_REF);
+  });
+
+  it('서로 다른 매핑 두 개인 rename_set 은 받는다', async () => {
+    const ref = renameSet([tableRename, { kind: 'column', tableName: 'customer', oldName: 'cust_nm', newName: 'name', createdBy: 'admin' }]);
+    expect(open(await tweaked(setRef(ref))).refs).toEqual([ref]);
+  });
+
   it('migration_pair 의 from 과 to 가 같은 스키마면 거부한다', async () => {
     const ref = pairRef();
     const path = await tweaked(setRef({ ...ref, to: ref.from }));
