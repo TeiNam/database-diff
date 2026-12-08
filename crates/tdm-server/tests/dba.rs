@@ -1,12 +1,12 @@
 //! dba.test.ts: dba 는 계정 관리를 뺀 모든 데이터 변경을 실제로 할 수 있다.
 //! 아직 없는 라우트의 단계는 그 라우트를 옮기는 Task 가 이 파일에 더한다:
-//! - 첫 시험의 업로드 v1·v2 와 버전 삭제(Task 9), rename 저장(Task 10), 전환 매핑 올리기·삭제(Task 11)
+//! - 첫 시험의 rename 저장(Task 10), 전환 매핑 올리기·삭제(Task 11)
 //! - '같은 버전끼리는 rename 매핑을 저장할 수 없다 (400)' 는 ingest·PUT /api/diff/renames 를 쓴다(Task 10)
 mod common;
 
 use common::logged_in_app;
 use serde_json::json;
-use tdm_server::repos::catalog::{ensure_database, ensure_schema};
+use tdm_server::repos::versions::get_version_meta;
 
 // describe('dba 역할')
 
@@ -15,12 +15,27 @@ use tdm_server::repos::catalog::{ensure_database, ensure_schema};
 async fn uploads_database_crud_version_and_schema_delete_renames_and_mappings() {
     let s = logged_in_app().await;
     let as_dba = |method: &str, url: &str| s.t.inject(method, url).logged_in(&s.dba);
-    // shortcut: 업로드가 만들 Schema 'app' 을 같은 catalog 함수로 만든다, Task 9 가 업로드 v1·v2 와 버전 삭제로 바꾼다
-    let schema_id = {
-        let conn = s.t.ctx.db.lock();
-        let database_id = ensure_database(&conn, "db").unwrap();
-        ensure_schema(&conn, database_id, "app").unwrap()
+    let file = "s.sql";
+    let upload = |content: &'static str, schema_name: &str| {
+        let meta = json!([{"filename": file, "databaseName": "db", "schemaName": schema_name}])
+            .to_string();
+        let request = as_dba("POST", "/api/uploads")
+            .multipart(&[("meta", &meta)], &[(file, content.as_bytes())]);
+        async move { request.send().await.json()["results"][0].clone() }
     };
+    let v1 = upload("CREATE TABLE `members` (\n  `id` int NOT NULL\n);", "app").await;
+    assert_eq!((&v1["status"], &v1["versionNo"]), (&json!("ok"), &json!(1)));
+    let v2 = upload("CREATE TABLE `member` (\n  `id` int NOT NULL\n);", "app").await["versionId"]
+        .clone();
+
+    let removed = as_dba("DELETE", &format!("/api/versions/{v2}"))
+        .send()
+        .await;
+    assert_eq!(removed.status, 200);
+    let v1_id = v1["versionId"].as_i64().unwrap();
+    let schema_id = get_version_meta(&s.t.ctx.db.lock(), v1_id)
+        .unwrap()
+        .schema_id;
     let url = format!("/api/schemas/{schema_id}");
     let deleted = as_dba("DELETE", &url)
         .json(json!({"confirmName": "app"}))

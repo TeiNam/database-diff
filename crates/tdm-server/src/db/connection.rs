@@ -10,6 +10,8 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tdm_core::js::js_trim_end;
 
+use crate::services::evidence_backfill::backfill_evidence;
+
 /// DB 계층의 오류. 문구(`Display`)가 Node 의 `e.message` 자리다. SQLite 엔진 문구는 계약이 아니다 (판정 S2)
 pub type DbError = Box<dyn Error + Send + Sync>;
 
@@ -61,7 +63,7 @@ impl Db {
     }
 }
 
-/// `openDb`: 폴더가 없으면 만들고 연 뒤 PRAGMA 를 걸고 마이그레이션한다. `:memory:` 는 메모리 DB 다
+/// `openDb`: 폴더가 없으면 만들고 연 뒤 PRAGMA 를 걸고 마이그레이션하고 근거를 다시 판정한다. `:memory:` 는 메모리 DB 다
 pub fn open_db(path: impl AsRef<Path>) -> Result<Db, DbError> {
     let path = path.as_ref();
     if path != Path::new(":memory:")
@@ -76,6 +78,10 @@ pub fn open_db(path: impl AsRef<Path>) -> Result<Db, DbError> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.execute_batch(PRAGMAS)?;
     migrate(&conn, None)?;
+    // 마이그레이션 직후 단계: 판정 전에 올린 버전의 완전성 증거를 원문으로 채운다 (15회차 1, 멱등). 경고는 Node 의 console.warn 처럼 stderr 로
+    backfill_evidence(&conn, &mut |line| {
+        let _ = writeln!(std::io::stderr(), "{line}");
+    })?;
     // 오래 떠 있는 서버도 쿼리 통계를 갖도록 기동 시 한 번 (종료 시에도 실행)
     conn.execute_batch("PRAGMA optimize=0x10002")?;
     Ok(Db(Mutex::new(conn)))

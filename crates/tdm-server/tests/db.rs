@@ -236,7 +236,7 @@ fn journal_mode(conn: &Connection) -> String {
         .unwrap()
 }
 
-/// open_db 가 G1 사본을 마이그레이션 없이 연다. 표 내용은 그대로이고 WAL 로 바뀐다
+/// open_db 가 G1 사본을 마이그레이션 없이 연다. 기동 시 재판정(backfill)도 할 일이 없어 표 내용은 그대로이고(브리프: G1 에서 아무것도 바꾸지 않는다) WAL 로 바뀐다
 fn check_g1(path: &Path, journal_before: &str) {
     let before = Connection::open(path).unwrap();
     assert_eq!(journal_mode(&before), journal_before);
@@ -249,7 +249,7 @@ fn check_g1(path: &Path, journal_before: &str) {
         let conn = db.lock();
         assert_eq!(int(&conn, "PRAGMA user_version"), 10);
         assert_eq!(journal_mode(&conn), "wal");
-        // 마이그레이션이 돌았다면 003 이 업로드 데이터를 비우고 010 은 열을 다시 더하다 실패한다
+        // 마이그레이션이 돌았다면 003 이 업로드 데이터를 비우고 010 은 열을 다시 더하다 실패한다. 재판정이 돌았다면 judged_by 가 backfill 이 된다
         assert_eq!(table_rows(&conn), rows);
         assert_eq!(
             strings(&conn, "SELECT username FROM users ORDER BY id", []),

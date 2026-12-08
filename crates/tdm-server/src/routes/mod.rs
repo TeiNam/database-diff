@@ -2,7 +2,9 @@
 pub mod auth;
 pub mod databases;
 pub mod objects;
+pub mod uploads;
 pub mod users;
+pub mod versions;
 
 use crate::app::RouteModule;
 
@@ -11,5 +13,7 @@ pub(crate) const ROUTES: &[(&str, RouteModule)] = &[
     ("/api/auth", auth::routes),
     ("/api/users", users::routes),
     ("/api", databases::routes),
+    ("/api/uploads", uploads::routes),
+    ("/api", versions::routes),
     ("/api/objects", objects::routes),
 ];

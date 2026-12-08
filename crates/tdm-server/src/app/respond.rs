@@ -70,15 +70,17 @@ fn framework_error(status: StatusCode, code: Option<&str>) -> Response {
     AppError::new(status, client_message(status, code)).into_response()
 }
 
-/// pino err 직렬화(`{type, message, stack}`)로 남긴다. 원인 문구는 응답에 싣지 않는다
+/// pino err 직렬화 `{type, message, stack}`
+pub(crate) fn err_json(message: &str) -> Value {
+    json!({"type": "Error", "message": message, "stack": format!("Error: {message}")})
+}
+
+/// 원인은 로그에만 남기고 응답에 싣지 않는다
 fn unhandled(logger: &Logger, request_id: &str, message: &str) -> Response {
     logger.log(
         Level::Error,
         UNHANDLED_MESSAGE,
-        json!({
-            "reqId": request_id,
-            "err": {"type": "Error", "message": message, "stack": format!("Error: {message}")},
-        }),
+        json!({"reqId": request_id, "err": err_json(message)}),
     );
     AppError::internal(request_id).into_response()
 }

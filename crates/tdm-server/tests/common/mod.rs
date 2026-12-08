@@ -2,6 +2,7 @@
 // 테스트 파일마다 쓰는 도우미가 달라 안 쓰는 항목 경고를 끈다
 #![allow(dead_code)]
 
+use std::fs;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ use tdm_server::config::{Config, TrustProxy};
 use tdm_server::db::connection::open_db;
 use tdm_server::repos::users::create_user;
 use tdm_server::server::Logger;
+use tdm_server::services::ingest::{IngestInput, IngestResult, ingest};
 use tower::ServiceExt;
 
 // 골든 G6 KAT 도우미는 src 의 단위 테스트와 같은 파일을 쓴다
@@ -191,6 +193,70 @@ pub async fn logged_in_app_with(extra: &[(&'static str, RouteModule)]) -> Logged
     }
 }
 
+/// helpers.ts `SAMPLE_SQL`·`SAMPLE_MD`: 업로드 파일명은 td-export 0.1.15 형식이다
+pub const SAMPLE_SQL: &str = "sample-app(10.0.0.15).sql";
+pub const SAMPLE_MD: &str = "sample-app(10.0.0.15).md";
+
+/// core 테스트 픽스처 `packages/core/test/fixtures/<rel>` (readFileSync utf8)
+pub fn fixture(rel: &str) -> String {
+    let path = format!(
+        "{}/../../packages/core/test/fixtures/{rel}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// helpers.ts `sampleText`: 내용은 core 픽스처 td-export-0115 의 sample-app 이다
+pub fn sample_text(name: &str) -> String {
+    let kind = if name.ends_with(".md") { "md" } else { "sql" };
+    fixture(&format!("td-export-0115/sample-app.{kind}"))
+}
+
+/// helpers.ts `multipart`: (content-type 값, 본문). 파일은 `name="files"`·application/octet-stream 이다
+pub fn multipart(fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> (String, Vec<u8>) {
+    const BOUNDARY: &str = "----tdmtestboundary";
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        let part = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        );
+        body.extend_from_slice(part.as_bytes());
+    }
+    for (filename, content) in files {
+        let head = format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        );
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={BOUNDARY}"), body)
+}
+
+/// helpers.ts `ingestLegacy`: 옛 스키마(user_version < 7)에서 올린 것처럼 저장한다. 지금의 ingest 는 완전성 증거(007·008)와
+/// databases.uid(010)를 쓰므로 그 표·열을 잠시 만들었다가 지워 옛 앱이 남긴 상태(증거 행 없음)로 되돌린다
+pub fn ingest_legacy(conn: &Connection, input: &IngestInput<'_>) -> IngestResult {
+    conn.execute_batch(
+        "CREATE TABLE schema_version_evidence (version_id INTEGER PRIMARY KEY, level TEXT NOT NULL, evidence_json TEXT NOT NULL, judged_by TEXT NOT NULL, judge_rev INTEGER NOT NULL DEFAULT 0, stale_reason TEXT) STRICT",
+    )
+    .unwrap();
+    let columns = strings(conn, "SELECT name FROM pragma_table_info('databases')", []);
+    let needs_uid = !columns.iter().any(|name| name == "uid");
+    if needs_uid {
+        conn.execute_batch("ALTER TABLE databases ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+            .unwrap();
+    }
+    let result = ingest(conn, input);
+    conn.execute_batch("DROP TABLE schema_version_evidence")
+        .unwrap();
+    if needs_uid {
+        conn.execute_batch("ALTER TABLE databases DROP COLUMN uid")
+            .unwrap();
+    }
+    result.expect("ingest")
+}
+
 /// app.inject 요청. light-my-request 처럼 본문이 있으면 content-length 를 붙이고 host 는 `localhost:80` 이다
 pub struct Inject {
     app: Router,
@@ -250,6 +316,12 @@ impl Inject {
     pub fn payload(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.body = Some(body.into());
         self
+    }
+
+    /// helpers.ts `multipart` 본문과 그 content-type
+    pub fn multipart(self, fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> Self {
+        let (content_type, body) = multipart(fields, files);
+        self.header("content-type", content_type).payload(body)
     }
 
     /// content-length 없이 `transfer-encoding: chunked` 로 보낸다

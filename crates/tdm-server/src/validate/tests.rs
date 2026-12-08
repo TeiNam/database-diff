@@ -689,3 +689,22 @@ fn parse_failure_is_400_with_details() {
         Ok(json!({"username": "a", "password": "b"}))
     );
 }
+
+/// JS `String(JSON.parse(text))` (Node 26 에서 확인한 값). 호출할 수 없는 own toString 은 TypeError 라 None 이다
+#[test]
+fn js_string_matches_node_string_conversion() {
+    for (text, expected) in [
+        ("null", Some("null")),
+        ("true", Some("true")),
+        ("-0", Some("0")),
+        ("1e21", Some("1e+21")),
+        ("\"a\"", Some("a")),
+        ("[1,null,[2,\"x\"],{}]", Some("1,,2,x,[object Object]")),
+        ("{\"a\":1}", Some("[object Object]")),
+        ("{\"toString\":1}", None),
+        ("[{\"toString\":1}]", None),
+    ] {
+        let parsed = parse_json(text).expect("올바른 JSON");
+        assert_eq!(js_string(&parsed.value).as_deref(), expected, "{text}");
+    }
+}

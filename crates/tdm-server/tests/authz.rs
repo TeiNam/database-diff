@@ -2,25 +2,24 @@
 //!
 //! CASES 는 TS 표 그대로이고, 줄마다 그 라우트를 옮기는 Task 번호를 붙였다. [`MOUNTED`] 에 든 Task 의 줄만 역할 네 개로 확인한다.
 //! 아직 옮기지 않은 줄은 404 여야 한다([`unmounted_routes_are_404_until_their_task`]) — 라우트를 옮기는 Task 가 MOUNTED 에 번호를 더하면 그 줄이 켜진다.
-//! TS 의 beforeAll 은 sample-app 을 ingest 한다. ingest 는 Task 9 가 옮기므로, 그 결과에 기대는 줄(200)은 Task 9 몫이다.
-//! 다만 Task 7 의 두 라우트(`GET /api/schemas/1`·`/api/objects/1/history`)는 [`seed_sample`] 이 만든 Schema·객체로 본다
+//! TS 의 beforeAll 처럼 [`seed_sample`] 이 sample-app 을 ingest 한다
 mod common;
 
 use std::sync::Arc;
 
 use axum::response::Response;
-use common::{TestApp, logged_in_app_with};
+use common::{SAMPLE_SQL, TestApp, logged_in_app_with, sample_text};
 use serde_json::json;
 use tdm_server::app::{ApiError, AppContext, Req, RouteModule, Scope, json_reply};
 use tdm_server::auth::plugin::Guard;
 use tdm_server::auth::session::create_session;
-use tdm_server::limits::{MIGRATION_BODY_LIMIT, UPLOAD_BODY_LIMIT};
-use tdm_server::repos::catalog::{ensure_database, ensure_schema};
+use tdm_server::limits::MIGRATION_BODY_LIMIT;
 use tdm_server::repos::users::{UserPatch, create_user, update_user};
+use tdm_server::services::ingest::{IngestInput, ingest};
 use tdm_server::time::now_ms;
 
 /// 옮긴 라우트의 Task 번호. 라우트를 옮기는 Task 가 여기에 번호를 더한다
-const MOUNTED: &[u8] = &[6, 7];
+const MOUNTED: &[u8] = &[6, 7, 9];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Expect {
@@ -267,18 +266,19 @@ fn is_mounted(c: &Case) -> bool {
     MOUNTED.contains(&c.task)
 }
 
-/// beforeAll 의 ingest 가 남길 것 가운데 Task 7 라우트가 읽는 둘: Schema 1(db/sample-app)과 그 Schema 의 객체 1.
-/// shortcut: 객체는 같은 열로 직접 넣는다, Task 9 가 ingest 를 옮기면 sample-app ingest 로 바꾼다
+/// beforeAll: `ingest(ctx.db, {databaseName: 'db', schemaName: 'sample-app', filename: SAMPLE_SQL, text: sampleText(SAMPLE_SQL), userId: 1})`.
+/// Schema 1·버전 1·객체 1 이 생긴다
 fn seed_sample(t: &TestApp) {
-    let conn = t.ctx.db.lock();
-    let database_id = ensure_database(&conn, "db").unwrap();
-    assert_eq!(ensure_schema(&conn, database_id, "sample-app").unwrap(), 1);
-    conn.execute(
-        "INSERT INTO objects (schema_id, kind, name) VALUES (1, 'table', 'members')",
-        [],
-    )
-    .unwrap();
-    assert_eq!(conn.last_insert_rowid(), 1);
+    let text = sample_text(SAMPLE_SQL);
+    let input = IngestInput {
+        database_name: "db",
+        schema_name: "sample-app",
+        filename: SAMPLE_SQL,
+        text: &text,
+        user_id: 1,
+        ..IngestInput::default()
+    };
+    ingest(&t.ctx.db.lock(), &input).unwrap();
 }
 
 /// 쿠키가 없으면 익명(CSRF 헤더만)
@@ -443,19 +443,8 @@ fn diff_stand_in(scope: &mut Scope<'_>) {
     scope.put("/renames", ok).guard(Guard::Editor);
 }
 
-/// routes/uploads.ts 대역 (Task 9): requireEditor, UPLOAD_BODY_LIMIT
-fn uploads_stand_in(scope: &mut Scope<'_>) {
-    scope
-        .post("/", ok)
-        .guard(Guard::Editor)
-        .body_limit(UPLOAD_BODY_LIMIT);
-}
-
-const STAND_INS: &[(&str, RouteModule)] = &[
-    ("/api", migrations_stand_in),
-    ("/api/diff", diff_stand_in),
-    ("/api/uploads", uploads_stand_in),
-];
+const STAND_INS: &[(&str, RouteModule)] =
+    &[("/api", migrations_stand_in), ("/api/diff", diff_stand_in)];
 
 const MB: usize = 1024 * 1024;
 

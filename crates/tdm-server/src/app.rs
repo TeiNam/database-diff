@@ -10,6 +10,7 @@ mod router;
 mod uri;
 
 use std::error::Error;
+use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -22,6 +23,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 
 pub use rate_limit::RateLimitRule;
+pub(crate) use respond::err_json;
 pub use respond::json_reply;
 
 use crate::auth::plugin::Guard;
@@ -34,6 +36,7 @@ use crate::multipart::{Multipart, MultipartError};
 use crate::repos::users::User;
 use crate::routes::ROUTES;
 use crate::server::{Logger, RequestIds};
+use crate::services::cache::AppCache;
 use crate::static_files::{self, Web};
 use rate_limit::RateLimiter;
 use router::Table;
@@ -43,11 +46,17 @@ pub struct AppContext {
     pub db: Db,
     pub config: Config,
     pub logger: Logger,
+    pub cache: AppCache,
 }
 
 impl AppContext {
     pub fn new(db: Db, config: Config, logger: Logger) -> Self {
-        Self { db, config, logger }
+        Self {
+            db,
+            config,
+            logger,
+            cache: AppCache::default(),
+        }
     }
 
     /// `config.sessionTtlMs`
@@ -70,6 +79,18 @@ pub enum ApiError {
     Body(BodyError),
     /// 처리되지 않은 오류: 500 이고 원인은 로그에만 남는다
     Unhandled(Box<dyn Error + Send + Sync>),
+}
+
+/// 로그에 남기는 문구 (Node 의 `e.message`)
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ApiError::App(err) => err.fmt(f),
+            ApiError::Status(status, _) => status.fmt(f),
+            ApiError::Body(err) => write!(f, "{err:?}"),
+            ApiError::Unhandled(err) => err.fmt(f),
+        }
+    }
 }
 
 impl From<AppError> for ApiError {

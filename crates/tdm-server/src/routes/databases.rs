@@ -1,5 +1,5 @@
 //! Database·Schema 관리와 트리 (routes/databases.ts `catalogRoutes`, 정찰 §1.1 #7–12).
-//! Node 는 삭제 뒤 `ctx.cache.clear()`, Database 수정 뒤 `ctx.cache.diff.clear()` 를 부른다. 캐시는 Task 9 가 옮기며 그 자리에 더한다
+//! 캐시는 연결을 잡은 채 비운다 (routes/versions.rs 의 버전 삭제와 같다)
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -73,7 +73,9 @@ async fn schema(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
 
 async fn remove_schema(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
     let (id, confirm) = (parse_id(&req.params)?, confirm_name(&req)?);
-    delete_schema(&ctx.db.lock(), id, &confirm)?;
+    let conn = ctx.db.lock();
+    delete_schema(&conn, id, &confirm)?;
+    ctx.cache.clear(); // 버전이 연쇄 삭제되므로 diff 캐시를 비운다(rowid 재사용 대비)
     Ok(ok())
 }
 
@@ -88,12 +90,16 @@ async fn update(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
     let id = parse_id(&req.params)?;
     let body = parse(&patch_body(), req.body.as_ref())?;
     let text = |key| body.get(key).and_then(Value::as_str);
-    let database = update_database(&ctx.db.lock(), id, text("name"), text("description"))?;
+    let conn = ctx.db.lock();
+    let database = update_database(&conn, id, text("name"), text("description"))?;
+    ctx.cache.diff.clear(); // diff 응답 메타(base·target)에 Database 이름이 들어 있어 옛 이름이 남지 않게 비운다
     Ok(json_reply(database.to_json()))
 }
 
 async fn remove_database(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
     let (id, confirm) = (parse_id(&req.params)?, confirm_name(&req)?);
-    delete_database(&ctx.db.lock(), id, &confirm)?;
+    let conn = ctx.db.lock();
+    delete_database(&conn, id, &confirm)?;
+    ctx.cache.clear(); // 버전이 연쇄 삭제되므로 diff 캐시를 비운다(rowid 재사용 대비)
     Ok(ok())
 }

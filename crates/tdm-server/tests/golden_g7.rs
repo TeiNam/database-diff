@@ -2,24 +2,16 @@
 //!
 //! Ruling(G7 헤더 계약): 이름은 대소문자를 무시하고 순서는 보지 않는다. Connection·Keep-Alive·Transfer-Encoding·Date·Content-Length 는 빼고,
 //! 나머지 헤더는 값이 같아야 한다. 가린 값(`<TOKEN>`·`<RESET>`·`<REQ_ID>`)은 모양을 보고 바꿔 비교한다.
-//! 재생에 필요한 것: 생성 스크립트(makeWebDist)와 같은 WEB_DIST 파일 6개·mtime, 세션 연장·만료 레코드 앞의 DB 수정(README:186),
-//! 아직 옮기지 않은 라우트의 대역(POST /api/uploads)
+//! 재생에 필요한 것: 생성 스크립트(makeWebDist)와 같은 WEB_DIST 파일 6개·mtime, 세션 연장·만료 레코드 앞의 DB 수정(README:186)
 mod common;
 
 use std::fs::{self, File};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use axum::http::StatusCode;
-use axum::response::Response;
 use common::{TestApp, test_app_with, test_config};
-use serde_json::{Value, json};
-use tdm_server::app::{ApiError, AppContext, Req, RouteModule, Scope, json_reply};
-use tdm_server::auth::plugin::Guard;
+use serde_json::Value;
 use tdm_server::config::Config;
-use tdm_server::errors::AppError;
-use tdm_server::limits::{MultipartLimits, UPLOAD_BODY_LIMIT};
 use tdm_server::time::{iso_from_ms, now_ms};
 
 /// 2026-01-01T00:00:00Z (golden-capture.mjs WEB_MTIME)
@@ -78,29 +70,6 @@ fn make_web_dist(root: &Path) {
     }
 }
 
-/// uploads.ts 의 앞부분: multipart 가 아니면 400, 파트를 끝까지 읽는다(boundary 가 없으면 500)
-async fn upload(_ctx: Arc<AppContext>, mut req: Req) -> Result<Response, ApiError> {
-    if !req.is_multipart() {
-        return Err(AppError::new(
-            StatusCode::BAD_REQUEST,
-            "multipart/form-data 요청이어야 합니다",
-        )
-        .into());
-    }
-    let mut parts = req.multipart(MultipartLimits::DEFAULT)?;
-    while parts.next_part().await?.is_some() {}
-    Ok(json_reply(json!([])))
-}
-
-fn uploads_stand_in(scope: &mut Scope<'_>) {
-    scope
-        .post("/", upload)
-        .guard(Guard::Editor)
-        .body_limit(UPLOAD_BODY_LIMIT);
-}
-
-const STAND_INS: &[(&str, RouteModule)] = &[("/api/uploads", uploads_stand_in)];
-
 /// 빈 DB + admin/golden-admin-1 (seedAdmin)
 fn golden_app(cookie_secure: bool, web_dist: &Path) -> TestApp {
     let config = Config {
@@ -108,7 +77,7 @@ fn golden_app(cookie_secure: bool, web_dist: &Path) -> TestApp {
         web_dist: Some(web_dist.to_path_buf()),
         ..test_config()
     };
-    let t = test_app_with(config, STAND_INS);
+    let t = test_app_with(config, &[]);
     let hash = tdm_server::auth::password::hash_password("golden-admin-1");
     common::insert_user(&t.ctx.db.lock(), "admin", &hash, "admin");
     t

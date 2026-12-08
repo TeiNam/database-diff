@@ -662,6 +662,18 @@ fn js_number(input: Option<&Json>) -> Option<f64> {
     }
 }
 
+/// JS `String(x)`. 던지면 None 이다 (호출할 수 없는 own `toString` 이 있는 객체, 너무 깊은 배열)
+pub(crate) fn js_string(input: &Json) -> Option<String> {
+    match input {
+        Json::Null => Some("null".to_owned()),
+        Json::Bool(b) => Some(b.to_string()),
+        Json::Number(n) => Some(number_to_string(*n)),
+        Json::String(s) => Some(s.clone()),
+        Json::Array(items) => js_join(items),
+        Json::Object(_) => object_to_string(input).map(str::to_owned),
+    }
+}
+
 /// 객체의 ToPrimitive. 부를 수 있는 것은 상속한 `Object.prototype.toString` 뿐이다. JSON 의 own `toString` 은 부를 수 없어 TypeError 다
 fn object_to_string(object: &Json) -> Option<&'static str> {
     object
