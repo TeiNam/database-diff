@@ -6,8 +6,12 @@ pub mod cli;
 pub mod config;
 pub mod db;
 pub mod errors;
+pub mod json_body;
+pub mod schemas;
 pub mod server;
 pub mod services;
+pub mod validate;
+pub mod well_formed;
 
 #[cfg(test)]
 mod test_support;
