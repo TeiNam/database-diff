@@ -4,12 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AppError } from '../src/errors';
 import { afterEach, describe, expect, it } from 'vitest';
-import { decryptBundleFile, encryptBundle, PassphraseSchema } from '../src/services/transfer/crypto';
+import { decryptBundleFile, encryptBundle, ENCRYPTION_OVERHEAD_BYTES, PassphraseSchema } from '../src/services/transfer/crypto';
 
 const PASS = 'Ops-Migrate#2026';
 const WRONG_PASS_MSG = '암호가 틀렸거나 파일이 손상되었습니다';
 const NOT_TDM_MSG = '암호화된 내보내기 파일(.tdm)이 아닙니다';
 const UNKNOWN_FORMAT_MSG = '이 앱이 모르는 파일 암호화 형식입니다';
+
+// v1 KAT: 지금 구현으로 한 번 만든 파일이다 (암호 KAT_PASS, 평문 KAT_PLAIN).
+// 형식을 바꾸면 FORMAT_VERSION 을 올리고 v1 복호화는 남긴다
+const KAT_PASS = 'Kat-Vector#2026';
+const KAT_PLAIN = 'TDM KAT v1\n';
+const KAT_V1_HEX = '54444d4501a317e12038ec948781b5e8d087df11ed0bfecccb4e3d3a1b2f777372012234d61c87fc7b895fba1c8050b3397b8a982348c96a899e4167';
 
 let dirs: string[] = [];
 afterEach(() => {
@@ -44,6 +50,32 @@ describe('transfer crypto', () => {
     expect(enc.includes(Buffer.from('SQLite format 3'))).toBe(false);
     const { dest } = await decryptBuffer(enc, PASS);
     expect(readFileSync(dest).equals(plain)).toBe(true);
+  });
+
+  it('v1 KAT: 고정된 파일을 정해진 암호로 풀면 정해진 평문이 된다', async () => {
+    const { dest } = await decryptBuffer(Buffer.from(KAT_V1_HEX, 'hex'), KAT_PASS);
+    expect(readFileSync(dest, 'utf8')).toBe(KAT_PLAIN);
+  });
+
+  it('암호문은 평문보다 ENCRYPTION_OVERHEAD_BYTES(머리·태그)만큼 길다', async () => {
+    const plain = randomBytes(1001);
+    const enc = await encryptBundle(plain, PASS);
+    expect(enc.length - plain.length).toBe(ENCRYPTION_OVERHEAD_BYTES);
+  });
+
+  it('빈 평문도 왕복한다', async () => {
+    const enc = await encryptBundle(Buffer.alloc(0), PASS);
+    expect(enc.length).toBe(49);
+    const { dest } = await decryptBuffer(enc, PASS);
+    expect(readFileSync(dest).length).toBe(0);
+  });
+
+  it("TDME+1 로 시작하는 조작된 49바이트 파일은 400 '암호가 틀렸거나 파일이 손상되었습니다' 이고 출력 파일이 남지 않는다", async () => {
+    const forged = Buffer.concat([Buffer.from('TDME'), Buffer.from([1]), randomBytes(44)]);
+    expect(forged.length).toBe(49);
+    const dir = tmp();
+    await rejects(decryptBuffer(forged, PASS, dir), WRONG_PASS_MSG);
+    expect(existsSync(join(dir, 'out.tdm'))).toBe(false);
   });
 
   it('같은 입력도 매번 다른 암호문이 된다', async () => {

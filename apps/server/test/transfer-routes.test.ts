@@ -162,6 +162,8 @@ describe('Database 내보내기·가져오기 API', () => {
     expect((await upload(tgt, '/api/databases/import/preview', tgt.admin, body)).statusCode).toBe(200);
     expect(existsSync(evil)).toBe(false);
     expect(written.map((p) => basename(p)).sort()).toEqual(['upload.enc', 'upload.tdm']);
+    // 받은 파일과 풀린 파일이 모두 같은 요청 디렉터리에 있어야 finally 가 평문까지 지운다
+    expect(new Set(written.map((p) => dirname(p))).size).toBe(1);
     expect(dirname(written[0]).startsWith(join(tmpdir(), 'tdm-import-'))).toBe(true);
   });
 
@@ -254,6 +256,21 @@ describe('Database 내보내기·가져오기 API', () => {
       const res = await upload(tgt, '/api/databases/import/preview', tgt.admin, body, fields);
       expect(res.statusCode).toBe(400);
       expect(res.json().error).toBe('파일 암호를 입력하세요');
+    }
+  });
+
+  it('미리보기도 암호 규칙을 복호화 전에 검사해 규칙 문구로 400 을 낸다', async () => {
+    const src = await source();
+    const { body } = await exportBytes(src, String(idOf(src.db, 'C')));
+    const tgt = await loggedInApp();
+    for (const [passphrase, error] of [
+      ['with space1', '암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다'],
+      ['short1!', '암호는 8자 이상이어야 합니다'],
+    ] as const) {
+      const res = await upload(tgt, '/api/databases/import/preview', tgt.admin, body, { passphrase });
+      expect(res.statusCode, passphrase).toBe(400);
+      expect(res.json().error, passphrase).toBe(error);
+      expect(res.body).not.toContain(passphrase);
     }
   });
 

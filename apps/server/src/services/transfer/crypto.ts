@@ -18,6 +18,8 @@ const SALT_OFFSET = FORMAT_OFFSET + 1;
 const IV_OFFSET = SALT_OFFSET + SALT_LEN;
 const HEADER_LEN = IV_OFFSET + IV_LEN; // 33
 const KEY_LEN = 32;
+// 암호화로 늘어나는 고정 바이트 수 (GCM 은 패딩이 없어 머리·태그뿐이다)
+export const ENCRYPTION_OVERHEAD_BYTES = HEADER_LEN + TAG_LEN; // 49
 
 // 비용 값은 코드에 고정한다(파일에서 읽지 않는다)
 const SCRYPT_N = 2 ** 17;
