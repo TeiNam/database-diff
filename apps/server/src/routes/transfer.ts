@@ -8,7 +8,7 @@ import type { AppContext } from '../app';
 import { requireEditor } from '../auth/plugin';
 import { AppError } from '../errors';
 import { attachment } from '../http';
-import { MAX_TRANSFER_BYTES, TRANSFER_BODY_LIMIT } from '../limits';
+import { MAX_TRANSFER_BYTES } from '../limits';
 import { databaseLinks } from '../repos/catalog';
 import { exportDatabases } from '../services/transfer/export';
 import { ImportChoicesSchema, importBundle } from '../services/transfer/import';
@@ -24,7 +24,7 @@ async function receive(req: FastifyRequest, dir: string): Promise<{ path?: strin
   let path: string | undefined;
   let choicesRaw: string | undefined;
   try {
-    for await (const part of req.parts({ limits: { fileSize: MAX_TRANSFER_BYTES, files: 1 } })) {
+    for await (const part of req.parts({ limits: { fileSize: MAX_TRANSFER_BYTES, files: 1, fields: 1 } })) {
       if (part.type === 'file') {
         const target = join(dir, 'upload.tdm');
         await pipeline(part.file, createWriteStream(target));
@@ -35,7 +35,9 @@ async function receive(req: FastifyRequest, dir: string): Promise<{ path?: strin
       }
     }
   } catch (e) {
-    if ((e as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') throw TOO_LARGE;
+    const code = (e as { code?: string }).code;
+    if (code === 'FST_REQ_FILE_TOO_LARGE') throw TOO_LARGE;
+    if (code === 'FST_FILES_LIMIT') throw new AppError(400, '가져올 파일은 하나만 올릴 수 있습니다');
     throw e;
   }
   return { path, choicesRaw };
@@ -62,7 +64,7 @@ export function transferRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/databases/links', { onRequest: requireEditor }, async () => databaseLinks(ctx.db));
 
   for (const [url, dryRun] of [['/databases/import/preview', true], ['/databases/import', false]] as const) {
-    app.post(url, { onRequest: requireEditor, bodyLimit: TRANSFER_BODY_LIMIT }, async (req) => {
+    app.post(url, { onRequest: requireEditor }, async (req) => {
       if (!req.isMultipart()) throw new AppError(400, 'multipart/form-data 요청이어야 합니다');
       const dir = mkdtempSync(join(tmpdir(), 'tdm-import-'));
       try {

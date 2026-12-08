@@ -1,5 +1,6 @@
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { one } from '../src/db/connection';
 import { AppCache } from '../src/services/cache';
@@ -11,6 +12,13 @@ import { CSRF, dmsFixture, loggedInApp, multipart } from './helpers';
 vi.mock('../src/limits', async (orig) => {
   const actual = await orig<typeof import('../src/limits')>();
   return { ...actual, get MAX_TRANSFER_BYTES() { return (globalThis as { __tdmMaxTransfer?: number }).__tdmMaxTransfer ?? actual.MAX_TRANSFER_BYTES; } };
+});
+
+// 업로드가 쓴 파일 경로를 기록한다 (busboy 가 파일명의 경로 부분을 이미 걷어내므로, 파일명을 쓰는 회귀는 경로로 잡는다)
+const written: string[] = [];
+vi.mock('node:fs', async (orig) => {
+  const actual = await orig<typeof import('node:fs')>();
+  return { ...actual, createWriteStream: ((path: string, ...rest: never[]) => { written.push(String(path)); return actual.createWriteStream(path, ...rest); }) as typeof actual.createWriteStream };
 });
 
 const AS_IS = dmsFixture('as-is.sql');
@@ -40,6 +48,15 @@ const upload = (ctx: Ctx, url: string, headers: Record<string, string>, content:
   const mp = multipart(fields, [{ filename: '../evil.tdm', content }]);
   return ctx.app.inject({ method: 'POST', url, headers: { ...headers, ...mp.headers }, payload: mp.payload });
 };
+
+// 파일 part 를 먼저, 필드를 나중에 쓰는 multipart 본문 (헬퍼는 필드를 먼저 쓴다)
+function fileFirst(fields: Record<string, string>, content: Buffer, filenames = ['a.tdm']) {
+  const boundary = `----tdm${Math.random().toString(16).slice(2)}`;
+  const chunks = filenames.flatMap((filename) => [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`), content, Buffer.from('\r\n')]);
+  for (const [name, value] of Object.entries(fields)) chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return { payload: Buffer.concat(chunks), headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } };
+}
 
 describe('Database 내보내기·가져오기 API', () => {
   it('export → import 왕복 (HTTP), 한글·특수문자 이름은 RFC 5987 로 내려간다', async () => {
@@ -94,7 +111,7 @@ describe('Database 내보내기·가져오기 API', () => {
     expect((await upload(ctx, '/api/databases/import', ctx.admin, body)).statusCode).toBe(200);
   });
 
-  it('choices 가 파일 뒤에 와도 동작하고, 파일이 없거나 choices 가 깨지면 400', async () => {
+  it('choices 가 파일 앞·뒤 어느 쪽에 와도 동작하고, 파일이 없거나 choices 가 깨지면 400', async () => {
     const src = await source();
     const { body } = await exportBytes(src, String(idOf(src.db, 'C')));
     const tgt = await loggedInApp();
@@ -105,6 +122,11 @@ describe('Database 내보내기·가져오기 API', () => {
     const res = await upload(tgt, '/api/databases/import/preview', tgt.admin, body, { choices });
     expect(res.json().databases[0]).toMatchObject({ status: 'ok' });
 
+    // 파일 뒤에 온 choices 도 반영된다
+    const after = fileFirst({ choices }, body);
+    const afterRes = await tgt.app.inject({ method: 'POST', url: '/api/databases/import/preview', headers: { ...tgt.admin, ...after.headers }, payload: after.payload });
+    expect(afterRes.json().databases[0].status).toBe('ok');
+
     const none = multipart({ choices: '{}' }, []);
     const noFile = await tgt.app.inject({ method: 'POST', url: '/api/databases/import', headers: { ...tgt.admin, ...none.headers }, payload: none.payload });
     expect(noFile.statusCode).toBe(400);
@@ -113,6 +135,29 @@ describe('Database 내보내기·가져오기 API', () => {
     const bad = await upload(tgt, '/api/databases/import', tgt.admin, body, { choices: '{not json' });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toBe('선택 정보가 올바른 JSON 이 아닙니다');
+  });
+
+  it('파일 part 가 둘이면 400', async () => {
+    const src = await source();
+    const { body } = await exportBytes(src, String(idOf(src.db, 'C')));
+    const tgt = await loggedInApp();
+    const two = fileFirst({}, body, ['a.tdm', 'b.tdm']);
+    const res = await tgt.app.inject({ method: 'POST', url: '/api/databases/import', headers: { ...tgt.admin, ...two.headers }, payload: two.payload });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('가져올 파일은 하나만 올릴 수 있습니다');
+  });
+
+  it('클라이언트 파일명(../evil.tdm)은 경로에 쓰이지 않는다', async () => {
+    const src = await source();
+    const { body } = await exportBytes(src, String(idOf(src.db, 'C')));
+    const tgt = await loggedInApp();
+    // upload() 는 파일명을 '../evil.tdm' 으로 보낸다 — 임시 디렉터리 밖에 아무것도 만들지 않는다
+    const evil = join(tmpdir(), 'evil.tdm');
+    written.length = 0;
+    expect((await upload(tgt, '/api/databases/import/preview', tgt.admin, body)).statusCode).toBe(200);
+    expect(existsSync(evil)).toBe(false);
+    expect(written.map((p) => basename(p))).toEqual(['upload.tdm']);
+    expect(dirname(written[0]).startsWith(join(tmpdir(), 'tdm-import-'))).toBe(true);
   });
 
   it('한도를 넘은 파일은 413 이고 아무것도 가져오지 않는다', async () => {

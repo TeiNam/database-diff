@@ -10,4 +10,3 @@ export const MAX_ALTER_SCRIPT = 1_000_000;
 export const ALTER_BODY_LIMIT = 4 * 1024 * 1024;
 // Database 가져오기(.tdm) 파일: 파일 하나를 임시 파일로 흘려 받는다
 export const MAX_TRANSFER_BYTES = 512 * 1024 * 1024;
-export const TRANSFER_BODY_LIMIT = MAX_TRANSFER_BYTES + 1024 * 1024;
