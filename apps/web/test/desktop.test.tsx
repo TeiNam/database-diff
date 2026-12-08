@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LAN_STATUS_POLL_MS } from '../src/api/hooks';
 import { AppShell } from '../src/layout/AppShell';
 import { UsersPage } from '../src/pages/UsersPage';
 import { json, mockApi, renderWithProviders } from './render';
@@ -98,6 +99,29 @@ describe('데스크톱 상단바와 서버 설정', () => {
     expect(screen.getByRole('button', { name: '서버' })).toBeInTheDocument();
   });
 
+  it('켜기가 실패해도 me 와 서버 상태를 다시 읽는다(LAN 이 열렸으면 상단바와 대화상자가 켜짐을 보인다)', async () => {
+    let lanOn = false;
+    mockApi({
+      '/api/auth/me': () => ({ ...LOCAL_USER, desktop: { lanOn } }),
+      '/api/tree': [],
+      '/api/desktop/server': () => ({ on: lanOn, port: 3000, addresses: lanOn ? [addressOf(3000)] : [] }),
+      // LAN 은 열었지만 그 뒤 단계에서 실패한 응답
+      'PUT /api/desktop/server': () => {
+        lanOn = true;
+        return json({ error: '설정을 저장하지 못했습니다' }, 500);
+      },
+    });
+    renderWithProviders(<AppShell />);
+    const user = userEvent.setup();
+    const dialog = await openServerDialog(user, '서버');
+    const on = within(dialog).getByRole('button', { name: '켜기' });
+    await waitFor(() => expect(on).toBeEnabled());
+    await user.click(on);
+    expect(await within(dialog).findByText('설정을 저장하지 못했습니다')).toHaveAttribute('role', 'alert');
+    expect(await screen.findByRole('button', { name: '서버 켜짐' })).toBeInTheDocument();
+    expect(await within(dialog).findByRole('button', { name: '끄기' })).toBeInTheDocument();
+  });
+
   it('켜져 있으면 GET 의 포트를 보여 주고, 끄기를 누르면 PUT { on: false } 가 나간다', async () => {
     const calls = mockDesktop({ on: true, port: 4000 });
     renderWithProviders(<AppShell />);
@@ -110,6 +134,39 @@ describe('데스크톱 상단바와 서버 설정', () => {
     expect(within(dialog).queryByRole('list', { name: '접속 주소' })).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: '서버' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '계정 관리' })).not.toBeInTheDocument();
+  });
+});
+
+// 트레이(창 밖)는 LAN 을 끌 수만 있다. 켜져 있는 동안만 me 를 다시 읽어 상단바가 실제 상태를 따른다
+describe('LAN 상태 다시 읽기', () => {
+  // 주기 재조회(setInterval)만 가짜 시계로 돌린다. react-query 의 화면 알림과 findBy 는 실제 시간으로 둔다
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }));
+  afterEach(() => vi.useRealTimers());
+  const meCalls = (calls: ReturnType<typeof mockApi>) => calls.filter((c) => c.url === '/api/auth/me').length;
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it('LAN 이 켜져 있으면 주기마다 me 를 다시 읽어, 창 밖에서 끈 것을 상단바가 따른다', async () => {
+    let lanOn = true;
+    mockApi({ '/api/auth/me': () => ({ ...LOCAL_USER, desktop: { lanOn } }), '/api/tree': [] });
+    renderWithProviders(<AppShell />);
+    expect(await screen.findByRole('button', { name: '서버 켜짐' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '계정 관리' })).toBeInTheDocument();
+    lanOn = false; // 트레이의 "서버 끄기"
+    await advance(LAN_STATUS_POLL_MS);
+    expect(await screen.findByRole('button', { name: '서버' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '계정 관리' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['데스크톱에서 LAN 이 꺼져 있으면', { ...LOCAL_USER, desktop: { lanOn: false } }],
+    ['서버판이면', { id: 1, username: 'boss', role: 'admin' }],
+  ])('%s me 를 다시 읽지 않는다', async (_label, me) => {
+    const calls = mockApi({ '/api/auth/me': me, '/api/tree': [] });
+    renderWithProviders(<AppShell />);
+    expect(await screen.findByText(me.username)).toBeInTheDocument();
+    expect(meCalls(calls)).toBe(1);
+    await advance(LAN_STATUS_POLL_MS * 3);
+    expect(meCalls(calls)).toBe(1);
   });
 });
 
