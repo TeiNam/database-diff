@@ -1,15 +1,14 @@
 // Rust 경계 타입(crates/tdm-core 의 serde 타입)이 TS 값을 잃지 않는지 본다. TS 구현이 실제 픽스처로 만든 값을 __roundtrip_for_test 로
 // 그 타입으로 읽고 다시 써서, 그림자 비교 기준(sameShadowValue)으로 같아야 한다. TS 구현은 index 의 래퍼가 아니라 모듈 경로로 부른다
-// (Rust 로 옮긴 공개 함수 suggestTarget 은 '../src' 래퍼로 불러 그림자 비교도 받는다).
+// (Rust 로 옮긴 공개 함수 suggestTarget·diffSchemas 는 '../src' 래퍼로 불러 그림자 비교도 받는다).
 // TS 구현을 지우는 Task 14 에서 이 파일도 지운다
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, suggestTarget, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
+import { diffSchemas, MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, type RenameMapping, suggestTarget, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
 import { applyScript, type ApplyOptions, type ApplyResult } from '../src/apply';
 import { generateDdl } from '../src/ddl';
 import { holdAllStatements } from '../src/ddl-guard';
-import { diffSchemas, type RenameMapping } from '../src/diff';
 import { parseDmsMapping } from '../src/dms-mapping';
 import { buildMigrationFlow, flowRenameMappings } from '../src/migration-flow';
 import { parseSqlDump } from '../src/parse-dump';

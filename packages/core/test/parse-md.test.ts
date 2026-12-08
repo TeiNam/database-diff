@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDdl } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
+import { diffSchemas } from '../src';
 import { parseMdDump } from '../src/parse-md';
 import { parseSqlDump } from '../src/parse-dump';
 import { fixture, sample, sampleV2 } from './helpers';

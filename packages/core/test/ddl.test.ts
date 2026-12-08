@@ -3,7 +3,7 @@ import { isLosslessConversion } from '../src/charset-ddl';
 import { keyLimit, oversizedIndexes } from '../src/convert-keys';
 import { generateDdl, objectStatements, renderDdl } from '../src/ddl';
 import { holdAllStatements } from '../src/ddl-guard';
-import { diffSchemas } from '../src/diff';
+import { diffSchemas } from '../src';
 import { parseSqlDump } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';
 import { fixture, MD_SCENARIOS, mdScenario, sample, scenario, SCENARIOS, tdExport } from './helpers';

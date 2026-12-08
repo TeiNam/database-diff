@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { targetEvidence } from '../src/completeness';
 import { generateDdl, type Statement } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
+import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
 import { parseSqlDump } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';

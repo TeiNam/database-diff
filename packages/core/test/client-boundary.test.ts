@@ -5,9 +5,8 @@
 // 4) 루틴 본문 뒤에 붙은 바깥 문장 (END; DROP …)
 // 5) 같은 객체의 삭제·재생성 중 한쪽만 수동 확인
 import { describe, expect, it } from 'vitest';
-import { commentLine } from '../src';
+import { commentLine, diffSchemas } from '../src';
 import { generateDdl, renderDdl, type Statement } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
 import { parseSqlDump, splitStatements } from '../src/parse-dump';
 import { assertExpression } from '../src/sql-safety';
 import { isSingleStatement, UNSAFE_IDENTIFIER_REASON } from '../src/statement-check';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDdl, renderDdl, type Statement } from '../src/ddl';
-import { diffSchemas, type RenameMapping } from '../src/diff';
+import { diffSchemas, type RenameMapping } from '../src';
 import { parseSqlDump } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';
 import { scenario, tdExport } from './helpers';

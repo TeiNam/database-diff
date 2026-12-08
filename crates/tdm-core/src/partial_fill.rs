@@ -34,7 +34,7 @@ pub fn is_string_type(t: &str) -> bool {
 }
 
 /// TS `x.unknown?.includes(f)`
-fn lists<T: PartialEq>(unknown: &Option<Vec<T>>, f: T) -> bool {
+pub(crate) fn lists<T: PartialEq>(unknown: &Option<Vec<T>>, f: T) -> bool {
     unknown.as_ref().is_some_and(|u| u.contains(&f))
 }
 

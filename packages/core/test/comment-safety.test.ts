@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { escapeCommentText } from '../src/comment-text';
 import { generateDdl, renderDdl, statementText } from '../src/ddl';
-import { diffSchemas, type RenameMapping } from '../src/diff';
+import { diffSchemas, type RenameMapping } from '../src';
 import { quoteIdent as q, tokenize } from '../src/lexer';
 import { parseSqlDump, splitStatements } from '../src/parse-dump';
 import { commentPart } from './helpers';

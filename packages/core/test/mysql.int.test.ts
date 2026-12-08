@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import mysql, { type Connection, type RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateDdl, objectStatements, renderDdl, type Statement } from '../src/ddl';
-import { diffSchemas, type SchemaDiff } from '../src/diff';
+import { diffSchemas, type SchemaDiff } from '../src';
 import type { SchemaModel } from '../src/model';
 import { parseSqlDump, splitStatements } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';

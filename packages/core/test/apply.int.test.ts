@@ -11,7 +11,7 @@ import { applyScript, printSqlDump } from '../src/apply';
 import { RE_EXPORT } from '../src/apply/types';
 import { canonicalJson } from '../src/canonical';
 import { generateDdl } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
+import { diffSchemas } from '../src';
 import type { SchemaModel } from '../src/model';
 import { parseSqlDump, splitStatements } from '../src/parse-dump';
 import { fixture, hasFixture } from './helpers';

@@ -3,7 +3,7 @@
 // (b) 최종 단일 문장 검사 — 출처와 무관하게 실행 문장이 정확히 한 문장이 아니면 수동 확인으로 돌린다
 import { describe, expect, it } from 'vitest';
 import { generateDdl, renderDdl, statementText } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
+import { diffSchemas } from '../src';
 import type { SchemaModel, Table } from '../src/model';
 import { parseSqlDump, splitStatements } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';

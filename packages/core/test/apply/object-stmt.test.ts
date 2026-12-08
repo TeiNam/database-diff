@@ -3,10 +3,9 @@ import { applyScript, printSqlDump, type ApplyResult } from '../../src/apply';
 import { isCreateRoutine } from '../../src/apply/object-stmt';
 import { DEFAULT_SQL_MODE, RE_EXPORT } from '../../src/apply/types';
 import { canonicalJson } from '../../src/canonical';
-import { diffSchemas } from '../../src/diff';
 import { parseSqlDump } from '../../src/parse-dump';
 import { parseRoutine } from '../../src/parse-routine';
-import { printRoutine } from '../../src';
+import { diffSchemas, printRoutine } from '../../src';
 import { fixture } from '../helpers';
 
 const SHOP = parseSqlDump(fixture('td-export-0152/shop.sql')).model; // 함수 tax, 프로시저 mark_paid, 뷰 paid_orders·big_paid
