@@ -23,7 +23,7 @@ export function App() {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
-      {/* askConfirm·askText·notify 의 모달 (라우트가 바뀌어도 남는다) */}
+      {/* askConfirm·askText·notify 의 모달. 주소가 바뀌면 남은 요청은 취소로 닫힌다 */}
       <DialogHost />
     </>
   );

@@ -1,13 +1,19 @@
-import { useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useLocation } from 'react-router';
 import u from '../features/upload/UploadDialog.module.css';
 import { trapTab, useBackdropClose, useDialogFocus } from '../hooks/useDialog';
-import { currentDialog, subscribeDialogs, type DialogRequest } from '../lib/dialogs';
+import { cancelDialogs, currentDialog, subscribeDialogs, type DialogRequest } from '../lib/dialogs';
 import p from '../pages/Page.module.css';
 import s from './DialogHost.module.css';
 
-// askConfirm·askText·notify 의 모달. 앱 루트에 한 번 둔다
+// askConfirm·askText·notify 의 모달. 앱 루트(Router 안, 라우트 밖)에 한 번 둔다
 export function DialogHost() {
   const request = useSyncExternalStore(subscribeDialogs, currentDialog);
+  const { key } = useLocation();
+  // 주소가 바뀌면(뒤로·앞으로 포함) 남은 요청을 취소로 끝낸다. 처리기는 연 때의 대상(v번호·id)을 잡고 있어, 다른 화면에서 확인하면 예전 화면의 대상이 지워진다
+  useEffect(() => {
+    cancelDialogs();
+  }, [key]);
   // 요청마다 새로 마운트해 입력값과 포커스를 처음부터 잡는다
   return request ? <DialogBox key={request.id} request={request} /> : null;
 }

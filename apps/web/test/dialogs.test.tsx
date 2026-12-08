@@ -1,15 +1,22 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MigrationRevisions } from '../src/features/migration/MigrationRevisions';
 import { DialogHost } from '../src/layout/DialogHost';
 import { confirmByName } from '../src/lib/confirm-name';
 import { askConfirm, askText, notify } from '../src/lib/dialogs';
 import { downloadBlob } from '../src/lib/download';
 import { HistoryPage } from '../src/pages/HistoryPage';
 import { UsersPage } from '../src/pages/UsersPage';
-import { answerDialog, mockApi, renderWithProviders } from './render';
+import { answerDialog, GoTo, mockApi, renderWithProviders } from './render';
 
 const ADMIN = { '/api/auth/me': { id: 1, username: 'admin', role: 'admin' } };
+const HISTORY = { route: '/db/1/schema/7/history', path: '/db/:dbId/schema/:schemaId/history' };
+const v2 = (id: number) => ({ id, versionNo: 2, uploadedAt: '2026-10-02T09:00:00Z', uploadedBy: 'admin', note: null, sourceFormat: 'md', sourceFilename: 'shop.md', changedObjects: 1 });
+
+// 호스트는 주소를 보므로 Router 안에 둔다 (앱은 BrowserRouter, 화면 시험은 renderWithProviders)
+const renderHost = () => render(<MemoryRouter><DialogHost /></MemoryRouter>);
 
 // 이벤트 처리기 밖에서 부른 요청을 act 안에서 보내 모달이 뜬 뒤에 돌려준다. 답 Promise 는 객체로 감싸야 여기서 기다리지 않는다
 async function open<T>(request: () => Promise<T>) {
@@ -20,7 +27,7 @@ async function open<T>(request: () => Promise<T>) {
 
 describe('askConfirm·askText·notify', () => {
   it('askConfirm: 확인이면 true, 취소·Escape·바깥 클릭이면 false', async () => {
-    render(<DialogHost />);
+    renderHost();
     const user = userEvent.setup();
     const ok = await open(() => askConfirm('지울까요?'));
     const dialog = screen.getByRole('dialog', { name: '지울까요?' });
@@ -44,7 +51,7 @@ describe('askConfirm·askText·notify', () => {
   });
 
   it('askText: 확인(Enter)이면 입력값, 취소면 null. password 면 입력칸이 type="password"', async () => {
-    render(<DialogHost />);
+    renderHost();
     const user = userEvent.setup();
     const typed = await open(() => askText('이름을 입력하세요'));
     const input = within(screen.getByRole('dialog', { name: '이름을 입력하세요' })).getByRole('textbox');
@@ -59,7 +66,7 @@ describe('askConfirm·askText·notify', () => {
   });
 
   it('한 번에 하나만 띄우고 뒤 요청은 줄을 선다. notify 는 확인 하나다', async () => {
-    render(<DialogHost />);
+    renderHost();
     const user = userEvent.setup();
     const first = await open(() => askConfirm('첫 번째'));
     const second = await open(() => notify('두 번째'));
@@ -78,7 +85,7 @@ describe('askConfirm·askText·notify', () => {
   });
 
   it('DialogHost 가 사라지면 남은 요청은 취소로 끝난다', async () => {
-    const { unmount } = render(<DialogHost />);
+    const { unmount } = renderHost();
     const pending = await open(() => askConfirm('지울까요?'));
     unmount();
     await expect(pending.answer).resolves.toBe(false);
@@ -87,7 +94,7 @@ describe('askConfirm·askText·notify', () => {
 
 describe('confirmByName', () => {
   it('이름이 다르면 notify 로 알리고 false, 취소하면 알림 없이 false', async () => {
-    render(<DialogHost />);
+    renderHost();
     const user = userEvent.setup();
     const wrong = await open(() => confirmByName('Schema', 'shop'));
     expect(screen.getByRole('dialog')).toHaveAccessibleName(/^Schema 'shop'과\(와\) 그 아래 모든 버전·객체 이력을 삭제합니다\. 되돌릴 수 없습니다\.\s확인하려면 이름을 입력하세요\.$/);
@@ -108,10 +115,10 @@ describe('확인창을 거치는 요청', () => {
     const calls = mockApi({
       ...ADMIN,
       '/api/schemas/7': { id: 7, name: 'shop', databaseId: 1, databaseName: 'db' },
-      '/api/schemas/7/versions': [{ id: 12, versionNo: 2, uploadedAt: '2026-10-02T09:00:00Z', uploadedBy: 'admin', note: null, sourceFormat: 'md', sourceFilename: 'shop.md', changedObjects: 1 }],
+      '/api/schemas/7/versions': [v2(12)],
       'DELETE /api/versions/12': { ok: true },
     });
-    renderWithProviders(<HistoryPage />, { route: '/db/1/schema/7/history', path: '/db/:dbId/schema/:schemaId/history' });
+    renderWithProviders(<HistoryPage />, HISTORY);
     const user = userEvent.setup();
     const remove = await screen.findByRole('button', { name: 'v2 삭제' });
     await user.click(remove);
@@ -122,6 +129,40 @@ describe('확인창을 거치는 요청', () => {
     await user.click(remove);
     await answerDialog(user, '확인');
     await waitFor(() => expect(calls.filter((c) => c.init.method === 'DELETE').map((c) => c.url)).toEqual(['/api/versions/12']));
+  });
+
+  // 처리기는 클릭한 때의 id 를 잡고 있다. 확인창이 남으면 지금 화면(스키마 8)이 아니라 예전 화면(스키마 7)의 v2 가 지워진다
+  it('버전 삭제 확인창을 연 채 다른 스키마의 이력으로 옮기면 확인창을 닫고 DELETE 하지 않는다', async () => {
+    const calls = mockApi({
+      ...ADMIN,
+      '/api/schemas/7': { id: 7, name: 'shop', databaseId: 1, databaseName: 'db' },
+      '/api/schemas/8': { id: 8, name: 'other', databaseId: 1, databaseName: 'db' },
+      '/api/schemas/7/versions': [v2(12)],
+      '/api/schemas/8/versions': [v2(22)],
+      'DELETE /api/versions/12': { ok: true },
+      'DELETE /api/versions/22': { ok: true },
+    });
+    renderWithProviders(<><HistoryPage /><GoTo to="/db/1/schema/8/history" /></>, HISTORY);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'v2 삭제' }));
+    expect(await screen.findByRole('dialog', { name: 'v2을(를) 삭제할까요? 다른 버전에는 영향이 없습니다.' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '이동' }));
+    expect(await screen.findByRole('heading', { name: '버전 이력 · db › other' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(calls.some((c) => c.init.method === 'DELETE')).toBe(false);
+  });
+
+  it('리비전 삭제 확인창을 연 채 주소가 바뀌면 확인창을 닫고 DELETE 하지 않는다', async () => {
+    const mapping = { id: 5, fromSchemaId: 1, toSchemaId: 2, revision: 2, filename: 'mapping.json', ruleCount: 19, note: null, uploadedBy: 'admin', uploadedAt: '2026-10-08T00:00:00.000Z' };
+    const calls = mockApi({ '/api/migrations?from=1&to=2': [mapping], 'DELETE /api/migrations/5': { ok: true } });
+    renderWithProviders(<><MigrationRevisions from={1} to={2} canEdit /><GoTo to="/db/1/schema/8" /></>, { route: '/db/1/schema/7', path: '/db/:dbId/schema/:schemaId' });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'r2 삭제' }));
+    expect(await screen.findByRole('dialog', { name: '전환 매핑 r2을(를) 삭제할까요? 최신 리비전을 지우면 바로 이전 리비전이 적용됩니다.' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '이동' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/db/1/schema/8'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(calls.some((c) => c.init.method === 'DELETE')).toBe(false);
   });
 
   it('비밀번호 재설정: 입력칸이 type="password" 이고, 빈 값이면 요청이 없고, 10자 이상이면 그 값으로 바꾼다', async () => {

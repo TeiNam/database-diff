@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import type userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { vi } from 'vitest';
 import { DialogHost } from '../src/layout/DialogHost';
 
@@ -24,6 +24,12 @@ export function mockApi(routes: Record<string, Handler>) {
 
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+// 누르면 to 로 옮긴다. 대화상자·확인창을 연 채 주소가 바뀌는 경우(브라우저 뒤로·앞으로)를 흉내 낸다
+export function GoTo({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(to)}>이동</button>;
+}
 
 export function LocationProbe() {
   const location = useLocation();

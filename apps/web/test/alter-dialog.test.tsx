@@ -1,13 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import type { VersionSummary } from '../src/api/types';
 import { AlterDialog } from '../src/features/alter/AlterDialog';
 import { HistoryPage } from '../src/pages/HistoryPage';
 import { alterBodies, DERIVED, fingerprint, mockAlterApi, NO_SUGGESTION, PREVIEW, previewOf, SAVED, version } from './alter-fixtures';
-import { answerDialog, json, mockApi, renderWithProviders } from './render';
+import { answerDialog, GoTo, json, mockApi, renderWithProviders } from './render';
 
 describe('AlterDialog', () => {
   it('SQL 버전만 기준으로 고르고(기본: 최신), 미리보기 뒤에만 저장한다 — 스키마 기본값은 마지막 ALTER 적용 값', async () => {
@@ -343,11 +342,6 @@ describe('AlterDialog — 저장하는 동안', () => {
 
 describe('AlterDialog — 스키마가 바뀌거나 기준 버전이 사라질 때', () => {
   const route = { route: '/db/1/schema/7/history', path: '/db/:dbId/schema/:schemaId/history' };
-
-  function GoTo({ to }: { to: string }) {
-    const navigate = useNavigate();
-    return <button type="button" onClick={() => navigate(to)}>이동</button>;
-  }
 
   it('대화상자를 연 채 다른 스키마의 이력으로 이동하면 닫는다 — 이전 스키마의 버전에 저장하지 않고, 다시 열면 빈 상태에서 새 스키마로 시작한다', async () => {
     const calls = mockAlterApi({

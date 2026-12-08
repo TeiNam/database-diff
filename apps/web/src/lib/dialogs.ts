@@ -46,13 +46,18 @@ export function notify(message: string): Promise<void> {
   return ask({ message, canCancel: false }).then(() => undefined);
 }
 
+// 남은 요청을 모두 취소로 끝낸다 (지우는 쪽으로 넘어가지 않게)
+export function cancelDialogs(): void {
+  queue.forEach((request) => request.settle(null));
+}
+
 // DialogHost 의 useSyncExternalStore 용
 export function subscribeDialogs(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    // 답할 화면이 없어진 요청은 취소로 끝낸다 (지우는 쪽으로 넘어가지 않게)
-    if (listeners.size === 0) queue.forEach((request) => request.settle(null));
+    // 답할 화면이 없어진 요청
+    if (listeners.size === 0) cancelDialogs();
   };
 }
 
