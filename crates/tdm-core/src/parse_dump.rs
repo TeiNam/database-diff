@@ -450,7 +450,7 @@ pub(crate) fn warning(
 }
 
 /// 문장을 읽을 때의 문자열 규칙 (NO_BACKSLASH_ESCAPES 만)
-fn string_rules(no_backslash_escapes: bool) -> LexMode<'static> {
+pub(crate) fn string_rules(no_backslash_escapes: bool) -> LexMode<'static> {
     LexMode {
         no_backslash_escapes,
         ..LexMode::default()
