@@ -28,4 +28,5 @@ export { commentLine } from './rust/comment-text';
 export { routineNameKey } from './rust/diff';
 export { parseDmsMapping } from './rust/dms-mapping';
 export { buildMigrationFlow, flowRenameMappings } from './rust/migration-flow';
+export { printRoutine, printTable, printView } from './rust/print';
 export { suggestTarget } from './rust/suggest';

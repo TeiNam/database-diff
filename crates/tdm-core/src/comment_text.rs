@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::api::read_arg;
 use crate::error::CoreError;
+use crate::js::regex;
 
 pub fn dispatch(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
     match name {
@@ -37,8 +38,7 @@ pub fn escape_comment_text(text: &str) -> String {
 
 /// 블록 주석 표식 무력화: '*/' → '*\/', '/*' → '/\*' (왼쪽부터 겹치지 않게). 실행 문장 경계 검사(statement-check)가 mysql 클라이언트를
 /// 블록 주석 밖에 두지만, 혹시 클라이언트가 블록 주석 안이라면 '-- ' 줄 속 '*/' 가 그 주석을 닫아 줄의 나머지가 실행문이 된다 (12회차 심층 방어)
-static COMMENT_MARK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\*/|/\*").expect("상수 정규식"));
+static COMMENT_MARK: LazyLock<Regex> = LazyLock::new(|| regex(r"\*/|/\*"));
 
 fn neutralize(text: &str) -> String {
     let mark = |m: &Captures| if &m[0] == "*/" { "*\\/" } else { "/\\*" };

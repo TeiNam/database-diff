@@ -5,9 +5,9 @@ use regex_lite::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::api::read_arg;
+use crate::api::{read_arg, to_json};
 use crate::error::CoreError;
-use crate::js::{DOT_CLASS, SPACE_CLASS, js_trim};
+use crate::js::{DOT_CLASS, SPACE_CLASS, js_trim, regex};
 
 pub fn dispatch(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
     match name {
@@ -18,8 +18,7 @@ pub fn dispatch(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> 
 
 fn suggest_target_call(name: &str, args: &[Value]) -> Result<Value, CoreError> {
     let arg = |i: usize| read_arg::<String>(name, args.get(i).unwrap_or(&Value::Null));
-    serde_json::to_value(suggest_target(&arg(0)?, &arg(1)?))
-        .map_err(|e| CoreError::error(format!("core 결과를 JSON 으로 쓸 수 없습니다: {name}: {e}")))
+    to_json(name, &suggest_target(&arg(0)?, &arg(1)?))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,10 +37,6 @@ pub struct TargetSuggestion {
     pub database_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema_name: Option<String>,
-}
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("상수 정규식")
 }
 
 /// td-export: {schema}({endpoint}).sql|md

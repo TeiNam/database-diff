@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::api::read_arg;
+use crate::api::{read_arg, to_json};
 use crate::diff::{RenameKind, RenameMapping};
 use crate::dms_mapping::{
-    DmsColumnRename, DmsMapping, DmsRemovedColumn, DmsTableRename, compile_selection, to_json,
+    DmsColumnRename, DmsMapping, DmsRemovedColumn, DmsTableRename, compile_selection,
 };
 use crate::error::CoreError;
 use crate::model::{Column, SchemaModel, Table};

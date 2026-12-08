@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyScript, MYSQL_DEFAULTS, resolveDefaults } from '../../src/apply';
 import { ApplyFailure, DEFAULT_SQL_MODE, RE_EXPORT } from '../../src/apply/types';
 import { parseSqlDump } from '../../src/parse-dump';
-import { printTable } from '../../src/print';
+import { printTable } from '../../src';
 import { fixture, tdExport } from '../helpers';
 
 const base = parseSqlDump(tdExport('CREATE TABLE `t` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;\n')).model;

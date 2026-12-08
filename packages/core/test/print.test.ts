@@ -3,7 +3,8 @@ import { normalizeDdl } from '../src/normalize';
 import { parseSqlDump } from '../src/parse-dump';
 import { parseCreateTable } from '../src/parse-table';
 import { parseCreateView } from '../src/parse-view';
-import { printColumn, printTable, printView } from '../src/print';
+import { printTable, printView } from '../src';
+import { printColumn } from '../src/print';
 import { fixture, sample } from './helpers';
 
 describe('normalizeDdl', () => {

@@ -6,7 +6,7 @@ import { normalizeDdl } from '../src/normalize';
 import { parseSqlDump, splitDump, splitStatements } from '../src/parse-dump';
 import { parseMdDump } from '../src/parse-md';
 import { parseRoutine } from '../src/parse-routine';
-import { printRoutine } from '../src/print';
+import { printRoutine } from '../src';
 import { fixture, sample } from './helpers';
 
 const MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';

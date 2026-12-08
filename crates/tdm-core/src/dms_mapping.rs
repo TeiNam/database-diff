@@ -7,7 +7,7 @@ use indexmap::map::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::api::read_arg;
+use crate::api::{read_arg, to_json};
 use crate::error::CoreError;
 use crate::js::{cmp_utf16, number_to_string, to_number, utf16_len, utf16_slice};
 
@@ -117,12 +117,6 @@ fn parse_dms_mapping_call(name: &str, args: &[Value]) -> Result<Value, CoreError
     // 선택 인자: 없거나 null 이면 TS 기본값 {}
     let opts: Option<ParseDmsOptions> = read_arg(name, args.get(1).unwrap_or(&Value::Null))?;
     to_json(name, &parse_dms_mapping(&text, &opts.unwrap_or_default())?)
-}
-
-/// 결과를 경계 JSON 값으로 쓴다 (migration_flow 도 쓴다)
-pub(crate) fn to_json<T: Serialize>(name: &str, value: &T) -> Result<Value, CoreError> {
-    serde_json::to_value(value)
-        .map_err(|e| CoreError::error(format!("core 결과를 JSON 으로 쓸 수 없습니다: {name}: {e}")))
 }
 
 /// 읽은 룰 하나. 문자열은 읽은 JSON 값을 빌린다

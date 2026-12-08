@@ -332,6 +332,19 @@ pub struct Routine {
 /// 이름을 알아낼 수 없는 파싱 실패 문장에 붙이는 객체 이름
 pub const UNIDENTIFIED_NAME: &str = "(unknown)";
 
+/// 이름을 알아낼 수 없는 파싱 실패 객체(테이블·뷰)인가: parseError 가 있고(빈 문자열도) 이름이 UNIDENTIFIED_NAME 이다
+pub fn is_unidentified(name: &str, parse_error: Option<&str>) -> bool {
+    parse_error.is_some() && name == UNIDENTIFIED_NAME
+}
+
+/// 문자열 리터럴 유니온(enum) 값의 TS 표기 — serde 이름이다 (`ColumnField::OnUpdate` → "onUpdate")
+pub fn literal<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(text)) => text,
+        _ => String::new(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaModel {

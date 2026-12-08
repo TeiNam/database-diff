@@ -24,6 +24,10 @@ pub struct DelimiterSearch<'a> {
 impl<'a> DelimiterSearch<'a> {
     /// from: 원문을 훑기 시작할 자리 — 그 앞에서 시작하는 구분자는 찾지 않는다
     pub fn new(text: &'a str, delimiter: &str, from: Pos) -> Self {
+        debug_assert!(
+            text.is_char_boundary(from.byte),
+            "글자 경계가 아닌 시작 자리"
+        );
         let units: Vec<u16> = delimiter.encode_utf16().collect();
         Self {
             delimiter: delimiter.to_owned(),

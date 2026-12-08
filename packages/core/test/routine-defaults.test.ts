@@ -3,7 +3,7 @@ import * as core from '../src';
 import { applyScript } from '../src/apply';
 import { diffSchemas } from '../src/diff';
 import type { Routine, RoutineCharacteristics, SchemaModel } from '../src/model';
-import { printRoutine } from '../src/print';
+import { printRoutine } from '../src';
 import { isDefaultCharacteristic, ROUTINE_DEFAULTS } from '../src/routine-defaults';
 
 const routine = (characteristics: RoutineCharacteristics): Routine => ({ kind: 'procedure', name: 'p', params: '', characteristics, body: 'SELECT 1' });

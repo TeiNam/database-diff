@@ -1,6 +1,7 @@
 //! JS 와 같은 결과를 내기 위한 도구: 숫자 표기·읽기, JSON 문자열 이스케이프, UTF-16 코드 단위 비교·길이·자르기, JS 공백, regex-lite 패턴 조각
 use std::cmp::Ordering;
 
+use regex_lite::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// ECMAScript `Number::toString(10)`: 가장 짧은 왕복 자릿수에 지수 범위 규칙을 적용한다 (`1e21` → `1e+21`, `1e-7` → `1e-7`)
@@ -137,11 +138,29 @@ pub fn js_trim_end(s: &str) -> &str {
     s.trim_end_matches(is_js_space)
 }
 
+/// JS `\s` 25자의 regex-lite 클래스 안쪽 표기. 공백은 `\x20` 으로 쓴다 (`(?x)` 가 날 공백을 지운다)
+macro_rules! space_chars {
+    () => {
+        r"\t\n\x0B\x0C\r\x20\u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}"
+    };
+}
+
+/// regex-lite 패턴 조각: 대괄호 없는 JS `\s` 글자 목록. regex-lite 는 중첩 클래스를 받지 않으므로 `[\s,]` 는 `[{SPACE_CHARS},]` 로 만든다
+pub const SPACE_CHARS: &str = space_chars!();
+
 /// regex-lite 패턴 조각: JS `\s` (`is_js_space` 와 같은 25자). regex-lite 의 `\s` 는 ASCII 공백만 본다
-pub const SPACE_CLASS: &str = r"[\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]";
+pub const SPACE_CLASS: &str = concat!("[", space_chars!(), "]");
+
+/// regex-lite 패턴 조각: JS `\S` (JS 공백 밖의 모든 글자). regex-lite 의 `\S` 는 ASCII 공백만 뺀다
+pub const NOT_SPACE_CLASS: &str = concat!("[^", space_chars!(), "]");
 
 /// regex-lite 패턴 조각: JS `.` (줄 끝 4자 밖의 모든 글자). regex-lite 의 `.` 은 `\n` 만 뺀다
 pub const DOT_CLASS: &str = r"[^\n\r\u{2028}\u{2029}]";
+
+/// 코드에 적은 상수 정규식을 컴파일한다 (`LazyLock` 안에서 한 번). 패턴은 입력에 따라 달라지지 않으므로 실패는 코드 오류다
+pub(crate) fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("상수 정규식")
+}
 
 /// ECMAScript `Number(문자열)` (StringToNumber). JS 공백을 뗀 뒤 빈 문자열은 0, `0x`·`0o`·`0b` 정수(부호 없음),
 /// `Infinity`(부호 가능), 10진 리터럴(숫자 구분자 `_` 없음)을 읽고, 그 밖은 NaN 이다
@@ -405,6 +424,24 @@ mod tests {
             assert!(!is_match(&dot, c), "{c:?}");
         }
         assert!(is_match(&dot, "😀"));
+    }
+
+    /// 판정 11: SPACE_CHARS 는 묶음 클래스(`[{SPACE_CHARS},]`) 안에서, NOT_SPACE_CLASS 는 그대로 JS `\s`·`\S` 와 같다.
+    /// U+0000–U+FFFF 전부(서로게이트 자리는 Rust 글자가 아니다)와 대리 쌍으로 쓰는 글자 몇 개. `(?x)` 에서도 공백을 잃지 않는다
+    #[test]
+    fn space_chars_and_not_space_class_match_js_space() {
+        let bundle = regex_lite::Regex::new(&format!("^[{SPACE_CHARS},]$")).unwrap();
+        let extended = regex_lite::Regex::new(&format!("(?x)^[{SPACE_CHARS}]$")).unwrap();
+        let not_space = regex_lite::Regex::new(&format!("^{NOT_SPACE_CLASS}$")).unwrap();
+        let astral = ['\u{10000}', '\u{1F600}', '\u{E0020}', '\u{10FFFF}'];
+        let mut buf = [0; 4];
+        for c in (0..=0xFFFF).filter_map(char::from_u32).chain(astral) {
+            let text = c.encode_utf8(&mut buf);
+            let hex = format!("U+{:04X}", u32::from(c));
+            assert_eq!(bundle.is_match(text), is_js_space(c) || c == ',', "{hex}");
+            assert_eq!(extended.is_match(text), is_js_space(c), "{hex}");
+            assert_eq!(not_space.is_match(text), !is_js_space(c), "{hex}");
+        }
     }
 
     #[test]

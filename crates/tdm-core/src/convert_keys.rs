@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 
-use crate::js::to_number;
+use crate::js::{regex, to_number};
 use crate::model::{Column, Index, IndexKind, Table};
 
 const TOTAL_LIMIT: f64 = 3072.0;
@@ -54,16 +54,10 @@ pub fn charset_maxlen(charset: &str) -> f64 {
         .map_or(UNKNOWN_MAXLEN, |&(_, maxlen)| maxlen)
 }
 
-fn type_regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("상수 정규식")
-}
-
-static CHAR_TYPE: LazyLock<Regex> = LazyLock::new(|| type_regex(r"(?i)^(?:var)?char\((\d+)\)"));
-static BINARY_TYPE: LazyLock<Regex> = LazyLock::new(|| type_regex(r"(?i)^(?:var)?binary\((\d+)\)"));
-static TEXT_TYPE: LazyLock<Regex> =
-    LazyLock::new(|| type_regex(r"(?i)^(?:tiny|medium|long)?text\b"));
-static BLOB_TYPE: LazyLock<Regex> =
-    LazyLock::new(|| type_regex(r"(?i)^(?:tiny|medium|long)?blob\b"));
+static CHAR_TYPE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^(?:var)?char\((\d+)\)"));
+static BINARY_TYPE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^(?:var)?binary\((\d+)\)"));
+static TEXT_TYPE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^(?:tiny|medium|long)?text\b"));
+static BLOB_TYPE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)^(?:tiny|medium|long)?blob\b"));
 
 /// 키 파트 하나의 바이트. 문자 컬럼은 (prefix 또는 문자 길이) × maxlen, 이진 컬럼은 바이트 그대로.
 /// 식 키 파트·그 밖의 타입(숫자·enum 등)은 문자셋과 무관하거나 알 수 없어 0 으로 센다. column_type 은 컬럼의 `type` (TS 는 `Pick<Column, 'type'>`)

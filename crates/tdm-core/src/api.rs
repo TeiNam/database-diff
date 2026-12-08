@@ -29,6 +29,7 @@ const AREAS: &[Dispatch] = &[
     diff::dispatch,                  // diff.ts
     crate::dms_mapping::dispatch,    // dms-mapping.ts
     crate::migration_flow::dispatch, // migration-flow.ts
+    crate::print::dispatch,          // print.ts
     suggest::dispatch,               // suggest.ts
     test_hooks,                      // 테스트 전용
 ];
@@ -37,6 +38,12 @@ const AREAS: &[Dispatch] = &[
 pub(crate) fn read_arg<T: DeserializeOwned>(name: &str, value: &Value) -> Result<T, CoreError> {
     T::deserialize(value)
         .map_err(|e| CoreError::error(format!("core 인자 JSON 을 읽을 수 없습니다: {name}: {e}")))
+}
+
+/// 결과를 경계 JSON 값으로 쓴다
+pub(crate) fn to_json<T: Serialize>(name: &str, value: &T) -> Result<Value, CoreError> {
+    serde_json::to_value(value)
+        .map_err(|e| CoreError::error(format!("core 결과를 JSON 으로 쓸 수 없습니다: {name}: {e}")))
 }
 
 /// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다, packages/core/test/shadow.test.ts·types-roundtrip.test.ts)
@@ -107,8 +114,7 @@ fn roundtrip<T: DeserializeOwned + Serialize>(
     value: &Value,
 ) -> Result<Value, CoreError> {
     let typed: T = read_arg(name, value)?;
-    serde_json::to_value(typed)
-        .map_err(|e| CoreError::error(format!("core 결과를 JSON 으로 쓸 수 없습니다: {name}: {e}")))
+    to_json(name, &typed)
 }
 
 /// `__constants_for_test()`: 공개 상수 5개 (TS 상수와 같은지 본다)

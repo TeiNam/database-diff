@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseSqlDump } from '../src/parse-dump';
 import { parseCreateTable } from '../src/parse-table';
-import { printTable } from '../src/print';
+import { printTable } from '../src';
 import { fixture } from './helpers';
 
 const table = parseCreateTable(fixture('parse-table.sql'));

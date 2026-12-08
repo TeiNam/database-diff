@@ -71,6 +71,10 @@ pub fn tokenize_with(src: &str, mode: LexMode) -> Result<Vec<Token>, CoreError> 
 /// start: 읽기 시작할 원문 자리 — 그 앞에서 연 주석·따옴표는 없는 것으로 본다 (문장 나누기가 DELIMITER 줄 끝에서 새로 읽는다, 리뷰 14회차 F3).
 /// 오류(LexError)를 낸 뒤에는 토큰이 없다 (TS 제너레이터는 throw 로 끝난다)
 pub fn lex_tokens<'a, 'w>(src: &'a str, mode: LexMode<'w>, start: Pos) -> LexTokens<'a, 'w> {
+    debug_assert!(
+        src.is_char_boundary(start.byte),
+        "글자 경계가 아닌 시작 자리"
+    );
     LexTokens {
         src,
         at: start,

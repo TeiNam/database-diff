@@ -5,11 +5,7 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 
-use crate::js::{SPACE_CLASS, cmp_utf16, is_js_space};
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("상수 정규식")
-}
+use crate::js::{SPACE_CLASS, cmp_utf16, is_js_space, regex};
 
 /// opener 로 시작하는 괄호 안 값 목록 (따옴표 밖 공백 제거, 안쪽 괄호 유지). 읽을 수 없으면 None.
 /// opener 는 `^` 로 맨 앞에 붙는 패턴이다 (TS 는 `m[0].length` 부터 읽는다)

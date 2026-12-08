@@ -34,7 +34,12 @@ pub fn scan_gaps(src: &str, toks: &[Token], mode: &LexMode) -> GapReport {
     let mut pos = 0;
     let bounds = toks.iter().map(|t| (t.bs, t.be));
     for (start, end) in bounds.chain([(src.len(), src.len())]) {
-        let gap = src.get(pos..start).unwrap_or_default();
+        // 바이트 경계가 어긋났거나 뒤집힌 토큰 자리는 gap 을 읽을 수 없다: 안전하다고 보지 않는다 (fail-closed)
+        let Some(gap) = src.get(pos..start) else {
+            report.safe = false;
+            pos = end;
+            continue;
+        };
         versioned = scan_gap(gap, mode.discard_versioned, versioned, &mut report);
         pos = end;
     }
@@ -189,5 +194,19 @@ mod tests {
             be: 1,
         };
         assert_eq!(scan_gaps("a /* x", &[a], &LexMode::default()), UNSAFE);
+    }
+
+    /// 바이트 경계가 어긋난 토큰(lexer 를 거치지 않은 토큰)은 그 앞 gap 을 읽을 수 없다: 안전하다고 보지 않는다 (fail-closed)
+    #[test]
+    fn misaligned_token_gap_is_unsafe() {
+        let inside_e = Token {
+            t: TokenType::Word,
+            v: "a".into(),
+            s: 1,
+            e: 2,
+            bs: 1,
+            be: 3,
+        };
+        assert!(!scan_gaps("éa", &[inside_e], &LexMode::default()).safe);
     }
 }
