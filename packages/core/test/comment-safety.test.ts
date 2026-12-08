@@ -8,7 +8,7 @@ import { splitStatements } from '../src/parse-dump';
 import { parseSqlDump } from '../src';
 import { commentPart } from './helpers';
 import { cols, ID, info, MD_OK, mdDump, OK_INFO, PRECIOUS } from './injection-fixtures';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { isSingleStatement, UNSAFE_IDENTIFIER_REASON } from '../src/statement-check';
 
 // 개행·CR·블록 주석 끝·문장 끝·백틱·DELIMITER·줄 주석·NUL 을 담은 이름들 (제어 문자는 이스케이프로 만든다)

@@ -25,6 +25,7 @@ pub mod migration_flow;
 pub mod model;
 pub mod normalize;
 pub mod parse_dump;
+pub mod parse_md;
 pub mod parse_routine;
 pub mod parse_table;
 pub mod parse_view;

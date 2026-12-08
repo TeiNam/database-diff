@@ -4,7 +4,7 @@ import { keyLimit, oversizedIndexes } from '../src/convert-keys';
 import { generateDdl, objectStatements, renderDdl } from '../src/ddl';
 import { holdAllStatements } from '../src/ddl-guard';
 import { diffSchemas, parseSqlDump } from '../src';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { fixture, MD_SCENARIOS, mdScenario, sample, scenario, SCENARIOS, tdExport } from './helpers';
 
 describe.each(SCENARIOS)('골든: %s', (name) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateDdl } from '../src/ddl';
 import { diffSchemas } from '../src';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { parseSqlDump } from '../src';
 import { fixture, sample, sampleV2 } from './helpers';
 
@@ -41,7 +41,9 @@ describe('parseMdDump: 기본 형식', () => {
     expect(col('id')).toMatchObject({ type: 'bigint unsigned', nullable: false, autoIncrement: true, comment: '주문 ID' });
     expect(col('status').default).toBe("'ready'");
     expect(col('user_id').unknown).toContain('default');
-    expect(col('memo')).toMatchObject({ default: undefined, comment: 'a|b 메모' });
+    // 판정 1: undefined 속성 = 키 없음 (toMatchObject 는 키가 있어야 해 Rust 결과에 쓰지 않는다)
+    expect(col('memo').default).toBeUndefined();
+    expect(col('memo').comment).toBe('a|b 메모');
     expect(col('note').default).toBeUndefined();
     expect(col('note').unknown).toContain('default');
     // legacy(0.1.14 이하)는 빈 문자열 기본값도 빈 칸이라 알 수 없다

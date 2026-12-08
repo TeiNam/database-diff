@@ -7,7 +7,7 @@ import { diffSchemas } from '../src';
 import type { SchemaModel, Table } from '../src/model';
 import { splitStatements } from '../src/parse-dump';
 import { parseSqlDump } from '../src';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { parseCreateTable } from '../src/parse-table';
 import { parseCreateView } from '../src/parse-view';
 import { isSingleStatement, UNSAFE_STATEMENT_REASON } from '../src/statement-check';

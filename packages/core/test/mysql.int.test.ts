@@ -7,7 +7,7 @@ import { diffSchemas, type SchemaDiff } from '../src';
 import type { SchemaModel } from '../src/model';
 import { splitStatements } from '../src/parse-dump';
 import { parseSqlDump } from '../src';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { commentPart, fixture, scenario, scenarioManual, scenarioManualObjects, SCENARIOS, scenarioValues } from './helpers';
 import { BOUNDARY_CASES, MD_INJECTIONS, MD_OK, MD_VIEW_INJECTIONS, mdDump, PRECIOUS, SQL_INJECTION } from './injection-fixtures';
 import { tokenize } from '../src/lexer';

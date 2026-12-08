@@ -1,7 +1,7 @@
 import { renderDdl, statementText, type Statement } from '../src/ddl';
 import type { RenameMapping } from '../src/diff';
 import { parseSqlDump } from '../src';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 

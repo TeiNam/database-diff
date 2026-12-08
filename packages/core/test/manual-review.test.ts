@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateDdl, renderDdl, type Statement } from '../src/ddl';
 import { diffSchemas, parseSqlDump, type RenameMapping } from '../src';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { scenario, tdExport } from './helpers';
 
 const dump = (...sqls: string[]) => parseSqlDump(sqls.join('\n')).model;

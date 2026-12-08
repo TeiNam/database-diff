@@ -29,5 +29,6 @@ export { diffSchemas, routineNameKey } from './rust/diff';
 export { parseDmsMapping } from './rust/dms-mapping';
 export { buildMigrationFlow, flowRenameMappings } from './rust/migration-flow';
 export { parseSqlDump } from './rust/parse-dump';
+export { parseMdDump } from './rust/parse-md';
 export { printRoutine, printTable, printView } from './rust/print';
 export { suggestTarget } from './rust/suggest';

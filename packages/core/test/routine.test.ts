@@ -3,7 +3,7 @@ import { generateDdl, renderDdl } from '../src/ddl';
 import type { Routine, SchemaModel } from '../src/model';
 import { normalizeDdl } from '../src/normalize';
 import { splitDump, splitStatements } from '../src/parse-dump';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump } from '../src';
 import { parseRoutine } from '../src/parse-routine';
 import { diffSchemas, parseSqlDump, printRoutine } from '../src';
 import { fixture, sample } from './helpers';
