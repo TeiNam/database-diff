@@ -44,7 +44,7 @@ describe('가져오기 훅의 캐시 정리', () => {
     client.setQueryData(queryKeys.tree, []);
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     const { result } = renderHook(() => useImportDatabases(), { wrapper });
-    result.current.mutate({ file: new File(['x'], 'shop.tdm'), choices: {} });
+    result.current.mutate({ file: new File(['x'], 'shop.tdm'), choices: {}, passphrase: 'abcd1234!' });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(client.getQueryState(queryKeys.version(12))).toBeUndefined();
     expect(client.getQueryState(queryKeys.tree)?.isInvalidated).toBe(true);

@@ -5,15 +5,8 @@ import { Icon } from '../../components/Icon';
 import { trapTab, useBackdropClose, useDialogFocus } from '../../hooks/useDialog';
 import { downloadBlob } from '../../lib/download';
 import u from '../upload/UploadDialog.module.css';
-import { MAX_PASSPHRASE_LENGTH, MIN_PASSPHRASE_LENGTH, PASSPHRASE_CHARSET_HINT, PASSPHRASE_NOTICE, PASSPHRASE_PATTERN } from './passphrase';
+import { MAX_PASSPHRASE_LENGTH, PASSPHRASE_NOTICE, passphraseHint } from './passphrase';
 import s from './transfer.module.css';
-
-// 암호 입력의 검증 안내. 비어 있으면 아직 건드리지 않은 것이라 안내하지 않는다
-function passphraseHint(passphrase: string): string | null {
-  if (passphrase === '') return null;
-  if (!PASSPHRASE_PATTERN.test(passphrase)) return PASSPHRASE_CHARSET_HINT;
-  return passphrase.length < MIN_PASSPHRASE_LENGTH ? `암호는 ${MIN_PASSPHRASE_LENGTH}자 이상이어야 합니다` : null;
-}
 
 // 선택한 Database 를 .tdm 파일로 내려받는다 (admin·dba 만 연다. 서버도 다시 확인한다)
 export function ExportDialog({ initialIds, onClose }: { initialIds: number[]; onClose: () => void }) {

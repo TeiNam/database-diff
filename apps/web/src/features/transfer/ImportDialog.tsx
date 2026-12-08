@@ -5,6 +5,7 @@ import type { DatabaseImportReport, ImportChoice, ImportReport } from '../../api
 import { Icon } from '../../components/Icon';
 import { trapTab, useBackdropClose, useDialogFocus } from '../../hooks/useDialog';
 import u from '../upload/UploadDialog.module.css';
+import { MAX_PASSPHRASE_LENGTH, MIN_PASSPHRASE_LENGTH, passphraseHint } from './passphrase';
 import s from './transfer.module.css';
 
 type Choices = Record<string, ImportChoice>;
@@ -56,6 +57,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const preview = useImportPreview();
   const apply = useImportDatabases();
   const [file, setFile] = useState<File>();
+  const [passphrase, setPassphrase] = useState(''); // 파일 암호는 이 컴포넌트 상태와 요청 본문에만 둔다
+  const [previewedPassphrase, setPreviewedPassphrase] = useState(''); // 지금 보고서를 만든 미리보기의 암호
   const [choices, setChoices] = useState<Choices>({});
   const [confirms, setConfirms] = useState<Record<string, string>>({}); // 확인용 이름은 적용 요청에만 싣는다
   const [report, setReport] = useState<ImportReport>();
@@ -63,16 +66,21 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<ApiError>();
   const [isFromApply, setIsFromApply] = useState(false); // 적용 409 가 돌려준 보고서인가
   const seq = useRef(0); // 늦게 도착한 옛 미리보기 응답을 버린다
+  const sentPassphrase = useRef<string | undefined>(undefined); // 마지막 미리보기 요청에 실은 암호 (보내지 못했으면 없음)
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, onClose);
   const backdrop = useBackdropClose(onClose);
+  const isPassphraseValid = passphrase !== '' && passphraseHint(passphrase) === null;
 
+  // 규칙에 맞는 암호가 있을 때만 보낸다. 보내지 않을 때도 옛 요청의 늦은 응답은 버린다
   const runPreview = (f: File, next: Choices) => {
     const id = ++seq.current;
     setError(undefined);
     setIsFromApply(false);
-    preview.mutateAsync({ file: f, choices: next }).then(
-      (r) => { if (id === seq.current) setReport(r); },
+    sentPassphrase.current = isPassphraseValid ? passphrase : undefined; // 보내지 못했으면 암호 칸을 벗어날 때 보낸다
+    if (!isPassphraseValid) return;
+    preview.mutateAsync({ file: f, choices: next, passphrase }).then(
+      (r) => { if (id === seq.current) { setReport(r); setPreviewedPassphrase(passphrase); } }, // 보고서와 그 암호를 함께 받는다
       (e: ApiError) => { if (id === seq.current) setError(e); },
     );
   };
@@ -93,6 +101,10 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     setConfirms({ ...confirms, [uid]: value });
     if (isFromApply && file) runPreview(file, choices); // 409 로 거부된 표시를 걷어 낸다
   };
+  // 칸을 벗어날 때 암호가 마지막 미리보기 요청과 다를 때만 다시 보낸다
+  const onPassphraseBlur = () => {
+    if (file && isPassphraseValid && passphrase !== sentPassphrase.current) runPreview(file, choices);
+  };
   const onApply = () => {
     if (!file || !report) return;
     const sent = Object.fromEntries(report.databases.flatMap((d) => {
@@ -101,7 +113,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       return Object.keys(choices).includes(d.uid) || mode === 'overwrite' ? [[d.uid, choice]] : [];
     }));
     setError(undefined);
-    apply.mutateAsync({ file, choices: sent }).then(setResult, (e: ApiError) => {
+    apply.mutateAsync({ file, choices: sent, passphrase: previewedPassphrase }).then(setResult, (e: ApiError) => {
       setError(e);
       const details = e.details as Partial<ImportReport> | undefined;
       if (Array.isArray(details?.databases)) { setReport(details as ImportReport); setIsFromApply(true); }
@@ -112,10 +124,12 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const nameOf = (d: DatabaseImportReport) => choices[d.uid]?.name ?? d.name;
   const dbs = report?.databases ?? [];
   const isBusy = preview.isPending || apply.isPending;
-  // 미리보기가 실패했거나 보고서 mode 가 선택과 다르면(재미리보기 전) 적용하지 않는다
-  const canApply = !!report && !isBusy && !error
+  // 미리보기가 실패했거나, 보고서 mode 가 선택과 다르거나, 미리보기 뒤 암호를 고쳤으면(재미리보기 전) 적용하지 않는다
+  const canApply = !!report && !isBusy && !error && passphrase === previewedPassphrase
     && dbs.every((d) => d.mode === modeOf(d) && d.status !== 'rejected' && d.status !== 'needs-name' && (modeOf(d) !== 'overwrite' || confirms[d.uid] === d.targetName))
     && (dbs.some((d) => d.status === 'ok') || report.addedRefs > 0);
+  // 파일을 골랐는데 암호가 비었으면 입력을 청하고, 그 밖에는 규칙 위반을 안내한다
+  const passHint = file && passphrase === '' ? `파일 암호를 입력하세요 (${MIN_PASSPHRASE_LENGTH}자 이상)` : passphraseHint(passphrase);
 
   const renderDatabase = (d: DatabaseImportReport) => {
     const mode = modeOf(d);
@@ -182,6 +196,12 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             <label className={s.field}>파일 선택
               <input type="file" accept=".tdm" onChange={(e) => onFile(e.target.files?.[0])} />
             </label>
+            <label className={s.field}>파일 암호
+              <input type="password" autoComplete="off" maxLength={MAX_PASSPHRASE_LENGTH} value={passphrase}
+                aria-describedby={passHint ? 'import-pass-hint' : undefined}
+                onChange={(e) => setPassphrase(e.target.value)} onBlur={onPassphraseBlur} />
+            </label>
+            {passHint && <p id="import-pass-hint" className={u.warn}>{passHint}</p>}
             {dbs.map(renderDatabase)}
             {/* 버전이 모두 최신이어도 매핑만 새로 이을 수 있다 — 가져오기 버튼이 켜진 까닭을 보인다 */}
             {report && report.addedRefs > 0 && <p>{`새로 이을 매핑 ${report.addedRefs}개`}</p>}

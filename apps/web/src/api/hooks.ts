@@ -132,11 +132,13 @@ export function useUpload() {
 export interface ImportInput {
   file: File;
   choices: Record<string, ImportChoice>;
+  passphrase: string; // 파일 암호는 요청 본문으로만 보낸다 (URL·쿼리 키에 넣지 않는다)
 }
 
-const postImport = (path: string, { file, choices }: ImportInput) => {
+const postImport = (path: string, { file, choices, passphrase }: ImportInput) => {
   const form = new FormData();
   form.append('choices', JSON.stringify(choices));
+  form.append('passphrase', passphrase);
   form.append('files', file, file.name);
   return api<ImportReport>(path, { method: 'POST', form });
 };

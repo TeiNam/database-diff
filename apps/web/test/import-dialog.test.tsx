@@ -2,16 +2,24 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ImportDialog } from '../src/features/transfer/ImportDialog';
+import { PASSPHRASE_CHARSET_HINT } from '../src/features/transfer/passphrase';
 import { json, mockApi, renderWithProviders } from './render';
 
 const PREVIEW = '/api/databases/import/preview';
 const APPLY = '/api/databases/import';
+const PASS = 'abcd1234!';
 const schema = (schemaName: string, status: string, addedVersions: number[] = []) => ({ schemaName, status, addedVersions });
 const dbReport = (over: object = {}) => ({ uid: 'u1', name: 'shop', targetName: 'shop', mode: 'append', status: 'ok', schemas: [schema('app', 'appended', [3, 4])], ...over });
 const report = (databases: object[], over: object = {}) => ({ databases, dropped: [], warnings: [], addedRefs: 0, applied: false, ...over });
 const choicesOf = (init: RequestInit) => (init.body as FormData).get('choices');
-const pickFile = async (user: ReturnType<typeof userEvent.setup>) =>
-  user.upload(screen.getByLabelText('파일 선택'), new File(['x'], 'shop.tdm'));
+const passphraseOf = (init: RequestInit) => (init.body as FormData).get('passphrase');
+const chooseFile = (user: ReturnType<typeof userEvent.setup>, name = 'shop.tdm') =>
+  user.upload(screen.getByLabelText('파일 선택'), new File(['x'], name));
+// 암호를 먼저 넣고 파일을 고른다 (파일을 고를 때 미리보기가 간다)
+const pickFile = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.type(screen.getByLabelText('파일 암호'), PASS);
+  await chooseFile(user);
+};
 const previewCalls = (calls: { url: string; init: RequestInit }[]) => calls.filter((c) => c.url === PREVIEW);
 
 describe('ImportDialog', () => {
@@ -160,5 +168,73 @@ describe('ImportDialog', () => {
     expect((await screen.findAllByRole('alert')).map((e) => e.textContent).join('|')).toContain('확인용 이름이 일치하지 않습니다');
     expect(screen.getByText('가져올 수 없는 Database 가 있습니다')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('파일과 규칙에 맞는 암호가 있어야 미리보기를 보낸다', async () => {
+    const calls = mockApi({ [PREVIEW]: report([dbReport()]) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    const pass = screen.getByLabelText('파일 암호');
+    expect(pass).toHaveAttribute('type', 'password');
+    expect(pass).not.toHaveAccessibleDescription(); // 파일을 고르기 전에는 암호를 청하지 않는다
+    await chooseFile(user);
+    expect(pass).toHaveAccessibleDescription('파일 암호를 입력하세요 (8자 이상)');
+    await user.type(pass, '한글암호12345678');
+    await user.tab();
+    expect(pass).toHaveAccessibleDescription(PASSPHRASE_CHARSET_HINT);
+    expect(previewCalls(calls)).toHaveLength(0);
+    await user.clear(pass);
+    await user.type(pass, PASS);
+    await user.tab();
+    expect(await screen.findByText('app: v3, v4 추가')).toBeInTheDocument();
+    await user.click(pass);
+    await user.tab(); // 바뀌지 않은 암호로 칸을 벗어나면 다시 보내지 않는다
+    expect(previewCalls(calls).map((c) => passphraseOf(c.init))).toEqual([PASS]);
+  });
+
+  it('암호를 바꾸면 다시 미리보기하고 그 전에는 가져오기가 꺼진다', async () => {
+    const calls = mockApi({ [PREVIEW]: report([dbReport()]), [APPLY]: report([dbReport()], { applied: true }) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: v3, v4 추가');
+    const apply = screen.getByRole('button', { name: '가져오기' });
+    expect(apply).toBeEnabled();
+    await user.type(screen.getByLabelText('파일 암호'), '9');
+    expect(apply).toBeDisabled();
+    expect(screen.getByText('app: v3, v4 추가')).toBeInTheDocument(); // 다시 미리보기할 때까지 옛 보고서를 그대로 보인다
+    await user.tab();
+    await waitFor(() => expect(apply).toBeEnabled());
+    expect(previewCalls(calls).map((c) => passphraseOf(c.init))).toEqual([PASS, `${PASS}9`]);
+    await user.click(apply);
+    await screen.findByText('가져왔습니다');
+    expect(passphraseOf(calls.find((c) => c.url === APPLY)!.init)).toBe(`${PASS}9`);
+  });
+
+  it('틀린 암호는 alert 로 보인다', async () => {
+    mockApi({ [PREVIEW]: json({ error: '암호가 틀렸거나 파일이 손상되었습니다' }, 400) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('암호가 틀렸거나 파일이 손상되었습니다');
+    expect(screen.getByRole('button', { name: '가져오기' })).toBeDisabled();
+  });
+
+  it('암호가 규칙에 맞지 않을 때 고른 파일은 암호를 고친 뒤 칸을 벗어나면 미리보기한다', async () => {
+    const calls = mockApi({ [PREVIEW]: report([dbReport()]) });
+    renderWithProviders(<ImportDialog onClose={() => undefined} />);
+    const user = userEvent.setup();
+    await pickFile(user);
+    await screen.findByText('app: v3, v4 추가');
+    const pass = screen.getByLabelText('파일 암호');
+    await user.type(pass, ' '); // 공백은 쓸 수 없다
+    await chooseFile(user, 'other.tdm');
+    expect(screen.queryByText('app: v3, v4 추가')).not.toBeInTheDocument();
+    await user.type(pass, '{Backspace}'); // 마지막으로 보낸 암호로 되돌린다
+    await user.tab();
+    expect(await screen.findByText('app: v3, v4 추가')).toBeInTheDocument();
+    const previews = previewCalls(calls);
+    expect(previews.map((c) => passphraseOf(c.init))).toEqual([PASS, PASS]);
+    expect((previews[1]!.init.body as FormData).get('files')).toHaveProperty('name', 'other.tdm');
   });
 });
