@@ -866,6 +866,8 @@ dependencies = [
  "hostname",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "rusqlite",
  "scrypt",
  "serde_json",

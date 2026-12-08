@@ -1,5 +1,14 @@
-//! 업로드·본문 크기 제한 (limits.ts). HTTP 셸과 라우트가 함께 쓴다
+//! 업로드·본문 크기 제한 (limits.ts)과 연결 제한 (Node http 서버 기본값). HTTP 셸과 라우트가 함께 쓴다
+use std::time::Duration;
+
 const MIB: usize = 1024 * 1024;
+
+/// 요청 헤더를 다 받기까지와 쉬는 keep-alive 연결의 한도. hyper 는 둘을 한 값으로 잰다: Node keepAliveTimeout 72초(Fastify 값)와 같고, 헤더를 끝내지 않는 연결은 Node 실측 60–90초 안에서 닫힌다
+pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(72);
+/// 요청 줄과 헤더를 합친 바이트 수 (Node `--max-http-header-size` 기본 16 KiB). 넘으면 431 이다
+pub const MAX_HEADER_BYTES: usize = 16 * 1024;
+/// 헤더 줄 수 (Node `maxHeadersCount` 2000). Node 는 넘는 줄을 버리고 hyper 는 431 이다
+pub const MAX_HEADERS: usize = 2000;
 
 /// 업로드 파일 하나의 한도 (multipart fileSize, app.ts:69)
 pub const MAX_UPLOAD_BYTES: u64 = 20 * 1024 * 1024;

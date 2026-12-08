@@ -2,19 +2,29 @@
 //! Fastify 와 같은 요청 ID(H25)
 use std::future::Future;
 use std::io::Write;
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::Router;
+use axum::extract::ConnectInfo;
+use axum::serve::Listener;
+use axum::{Extension, Router};
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
 use serde_json::{Map, Value};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tokio::task::JoinSet;
 
 use crate::app::{AppContext, build_app};
 use crate::auth::password::dummy_hash;
 use crate::config::{Config, db_path};
 use crate::db::connection::{DbError, close_db, open_db};
+use crate::limits::{HEADER_READ_TIMEOUT, MAX_HEADER_BYTES, MAX_HEADERS};
+
+/// 종료 때 DB 를 닫지 못한 경우의 경고 (Node 에는 없는 갈래)
+const DB_STILL_IN_USE: &str = "DB 를 아직 쓰는 곳이 있어 닫지 못했습니다. 통계만 갱신합니다";
 
 /// server.ts: DB 를 열고 앱을 띄운다. SIGINT·SIGTERM 이면 새 연결을 받지 않고 처리 중인 요청을 끝낸 뒤
 /// DB 를 닫는다(PRAGMA optimize). 신호로 멈추면 Ok 다
@@ -29,30 +39,76 @@ pub async fn serve(config: Config) -> Result<(), DbError> {
     .await?;
     let shutdown = shutdown_signal()?;
     let listener = TcpListener::bind((ctx.config.host.as_str(), ctx.config.port)).await?;
-    run(ctx, app, listener, shutdown).await
+    run(ctx, app, listener, shutdown, HEADER_READ_TIMEOUT).await
 }
 
-/// listen 한 소켓으로 `shutdown` 이 끝날 때까지 서빙하고 DB 를 닫는다. 연결의 주소가 `req.ip` 의 바탕이다
+/// listen 한 소켓으로 `shutdown` 이 끝날 때까지 서빙하고 DB 를 닫는다. 연결의 주소가 `req.ip` 의 바탕이다.
+/// `header_timeout` 은 요청 헤더를 다 받기까지와 쉬는 keep-alive 연결의 한도다 (운영 값 [`HEADER_READ_TIMEOUT`])
 pub async fn run(
     ctx: Arc<AppContext>,
     app: Router,
     listener: TcpListener,
-    shutdown: impl Future<Output = ()> + Send + 'static,
+    shutdown: impl Future<Output = ()>,
+    header_timeout: Duration,
 ) -> Result<(), DbError> {
     let address = listener.local_addr()?;
     let listening = format!("Server listening at http://{address}");
     ctx.logger.log(Level::Info, &listening, Value::Null);
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown)
-    .await?;
+    serve_connections(listener, app, shutdown, header_timeout).await;
     match Arc::try_unwrap(ctx) {
         Ok(ctx) => close_db(ctx.db),
-        // 앱이 아직 붙잡고 있으면 닫지 않고 통계만 갱신한다 (프로세스가 곧 끝난다)
-        Err(ctx) => Ok(ctx.db.lock().execute_batch("PRAGMA optimize")?),
+        // 연결은 모두 끝났으니 핸들러가 띄운 작업만 붙잡고 있을 수 있다. 닫지 않고 통계만 갱신한다 (프로세스가 곧 끝난다)
+        Err(ctx) => {
+            ctx.logger.log(Level::Warn, DB_STILL_IN_USE, Value::Null);
+            Ok(ctx.db.lock().execute_batch("PRAGMA optimize")?)
+        }
     }
+}
+
+/// accept 루프 (Node http 서버 + Fastify close). 종료 신호가 오면 새 연결을 받지 않고, 쉬는 연결은 바로,
+/// 요청을 처리 중인 연결은 그 응답 뒤에 닫는다. 헤더를 끝내지 않는 연결은 `header_timeout` 이 끊으므로 기다림에 끝이 있다.
+/// 연결 작업이 모두 끝나 앱 사본을 놓은 뒤에 돌아온다 (그래야 DB 를 닫을 수 있다)
+async fn serve_connections(
+    mut listener: TcpListener,
+    app: Router,
+    shutdown: impl Future<Output = ()>,
+    header_timeout: Duration,
+) {
+    let mut builder = http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(header_timeout)
+        .max_header_size(MAX_HEADER_BYTES)
+        .max_headers(MAX_HEADERS);
+    // 보내는 쪽을 버리면 연결 작업마다 graceful shutdown 을 건다
+    let (stop, stopping) = watch::channel(());
+    let mut connections = JoinSet::new();
+    tokio::pin!(shutdown);
+    loop {
+        // axum 의 accept: 연결 하나의 오류는 넘기고, 파일 수 한도 같은 오류는 1초 쉬고 다시 받는다
+        let (stream, remote) = tokio::select! {
+            accepted = Listener::accept(&mut listener) => accepted,
+            // 끝난 연결 작업은 바로 거둔다 (JoinSet 에 쌓이지 않게)
+            Some(_) = connections.join_next() => continue,
+            () = &mut shutdown => break,
+        };
+        let service = app.clone().layer(Extension(ConnectInfo(remote)));
+        let conn =
+            builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(service));
+        let mut stopping = stopping.clone();
+        connections.spawn(async move {
+            tokio::pin!(conn);
+            tokio::select! {
+                _ = conn.as_mut() => return,
+                _ = stopping.changed() => conn.as_mut().graceful_shutdown(),
+            }
+            // 헤더 시간 초과·끊긴 연결은 Fastify 처럼 기록하지 않는다 (trace 수준)
+            let _ = conn.await;
+        });
+    }
+    drop(listener);
+    drop(stop);
+    while connections.join_next().await.is_some() {}
 }
 
 /// SIGINT·SIGTERM 을 기다린다. 처리기는 listen 전에 걸고, 걸지 못하면 기동하지 않는다

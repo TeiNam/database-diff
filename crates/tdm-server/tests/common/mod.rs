@@ -2,9 +2,10 @@
 // 테스트 파일마다 쓰는 도우미가 달라 안 쓰는 항목 경고를 끈다
 #![allow(dead_code)]
 
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -24,6 +25,28 @@ use tower::ServiceExt;
 // 골든 G6 KAT 도우미는 src 의 단위 테스트와 같은 파일을 쓴다
 #[path = "../../src/test_support.rs"]
 pub mod kat;
+
+/// 로그를 모으는 출력 (`Logger::new(buf.clone())`)
+#[derive(Clone, Default)]
+pub struct Buf(pub Arc<Mutex<Vec<u8>>>);
+
+impl Buf {
+    /// 지금까지 쓴 줄들
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+impl Write for Buf {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// helpers.ts `TEST_CONFIG`: 메모리 DB, 쿠키 Secure 끔. 프록시는 믿지 않고 웹 dist 는 없다(API 만)
 pub fn test_config() -> Config {

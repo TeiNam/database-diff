@@ -2,16 +2,15 @@
 //! 라우트 대역(echo)으로 본다. Task 4 가 함수로 시험한 Content-Type 30 경우·H9 바이트 경우를 연결한 라우터로 다시 본다
 mod common;
 
-use std::io::{self, Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use axum::response::Response;
-use common::{Inject, Res, TestApp, inject, test_app_with, test_config};
+use common::{Buf, Inject, Res, TestApp, inject, test_app_with, test_config};
 use serde_json::{Value, json};
 use tdm_server::app::{ApiError, AppContext, Req, Scope, build_app_with, json_reply};
 use tdm_server::db::connection::open_db;
 use tdm_server::json_body::Json;
-use tdm_server::server::{Logger, run};
+use tdm_server::server::Logger;
 
 /// 받은 것을 그대로 돌려준다: 본문·경로 매개변수·쿼리(Debug 문자열)와 multipart 여부
 async fn echo(_ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
@@ -515,20 +514,6 @@ async fn deeply_nested_body_is_stack_safe() {
 
 // 로그 (§2.12, 판정 S6)
 
-#[derive(Clone, Default)]
-struct Buf(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Buf {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 async fn boom(_ctx: Arc<AppContext>, _req: Req) -> Result<Response, ApiError> {
     Err(ApiError::Unhandled("boom detail".into()))
 }
@@ -592,49 +577,4 @@ async fn request_and_error_log_lines() {
     assert_eq!(completed["res"]["statusCode"], 500);
     assert!(completed["responseTime"].is_number());
     assert_eq!(lines.len(), 5, "{text}");
-}
-
-/// 실제 소켓: 연결의 주소가 remoteAddress 가 되고, 종료 신호면 요청을 마친 뒤 DB 를 닫는다 (server.ts 의 listen·close)
-#[tokio::test]
-async fn run_serves_a_socket_and_closes_the_db_on_shutdown() {
-    let dir = tempfile::tempdir().unwrap();
-    let buf = Buf::default();
-    let db = open_db(dir.path().join("tdm.db")).unwrap();
-    let ctx = Arc::new(AppContext::new(db, test_config(), Logger::new(buf.clone())));
-    let app = build_app_with(Arc::clone(&ctx), &[]).unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(run(ctx, app, listener, async {
-        let _ = stopped.await;
-    }));
-    // 클라이언트는 블로킹 소켓이다. 서버 작업은 이 테스트의 런타임 스레드에서 돈다
-    let (client_port, response) = tokio::task::spawn_blocking(move || {
-        let mut stream = std::net::TcpStream::connect(address).unwrap();
-        stream
-            .write_all(b"GET /api/auth/me HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
-            .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        (stream.local_addr().unwrap().port(), response)
-    })
-    .await
-    .unwrap();
-    assert!(response.starts_with("HTTP/1.1 401 "), "{response}");
-    assert!(dir.path().join("tdm.db-wal").exists());
-    stop.send(()).unwrap();
-    server.await.unwrap().unwrap();
-    let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-    let lines: Vec<Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(
-        lines[0]["msg"],
-        format!("Server listening at http://{address}")
-    );
-    assert_eq!(lines[1]["req"]["remoteAddress"], "127.0.0.1");
-    assert_eq!(lines[1]["req"]["remotePort"], client_port);
-    // 마지막 연결이 닫히면 SQLite 가 WAL 파일을 지운다
-    assert!(!dir.path().join("tdm.db-wal").exists());
 }
