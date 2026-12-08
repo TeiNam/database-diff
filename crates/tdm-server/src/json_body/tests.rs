@@ -31,11 +31,13 @@ fn string(s: &str) -> Json {
     Json::String(s.into())
 }
 
-/// 파서는 미디어 타입만 보고 고른다: 대소문자·매개변수·앞뒤 JS 공백을 무시하고, json·text·multipart 밖은 415 (실측)
+/// 파서는 미디어 타입만 보고 고른다: 대소문자·매개변수·앞뒤 JS 공백을 무시하고, json·text·multipart 밖은 415 (실측).
+/// 형식이 깨진 것(invalid)과 파서만 없는 것(unsupported)은 404 경로에서 다르다 (inject-404 실측)
 #[test]
 fn body_kind_follows_fastify_media_type() {
     use BodyKind::{Json, Multipart, Text};
     let unsupported = Err(BodyError::UnsupportedMediaType);
+    let invalid = Err(BodyError::InvalidMediaType);
     for (content_type, expected) in [
         ("application/json", Ok(Json)),
         ("Application/JSON; charset=latin1", Ok(Json)),
@@ -54,19 +56,19 @@ fn body_kind_follows_fastify_media_type() {
         ("application/xml", unsupported),
         ("application/jsonx", unsupported),
         ("text/html", unsupported),
-        ("foo", unsupported),
-        ("", unsupported),
-        ("undefined", unsupported),
         ("*/*", unsupported),
-        ("/json", unsupported),
-        ("application/", unsupported),
-        ("application /json", unsupported),
-        ("application/ json", unsupported),
-        ("application/json x", unsupported),
-        ("application/json, text/plain", unsupported),
-        ("application/json/x", unsupported),
-        (";application/json", unsupported),
-        ("\u{85}application/json", unsupported),
+        ("foo", invalid),
+        ("", invalid),
+        ("undefined", invalid),
+        ("/json", invalid),
+        ("application/", invalid),
+        ("application /json", invalid),
+        ("application/ json", invalid),
+        ("application/json x", invalid),
+        ("application/json, text/plain", invalid),
+        ("application/json/x", invalid),
+        (";application/json", invalid),
+        ("\u{85}application/json", invalid),
     ] {
         // 헤더 바이트는 latin1 로 읽는다 (Node 와 같다)
         let latin1: Vec<u8> = content_type.chars().map(|c| c as u8).collect();
@@ -92,6 +94,64 @@ fn missing_content_type_is_415_only_with_a_body() {
     assert_eq!(kind_of("application/json"), Ok(BodyKind::Json));
 }
 
+/// 라우트가 없는(404) 요청을 Task 6 이 따를 규칙대로 돌린다: (돌려받은 오류, (상태, connection: close)).
+/// [`BodyError::skips_on_404`] 인 오류는 내지 않고 404 처리기로 간다. 본문이 있으면 content-length 를 붙인다 (inject 와 같다)
+fn on_404(content_type: Option<&str>, body: &[u8]) -> (Option<BodyError>, (u16, bool)) {
+    let length = body.len().to_string();
+    let pairs: Vec<_> = [
+        content_type.map(|ct| (header::CONTENT_TYPE, ct.as_bytes())),
+        (!body.is_empty()).then_some((header::CONTENT_LENGTH, length.as_bytes())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let headers = headers(&pairs);
+    let error = body_kind(&headers)
+        .and_then(|kind| parse_body(kind, &headers, body))
+        .err();
+    let response = match error {
+        Some(e) if !e.skips_on_404() => (e.status().as_u16(), e.closes_connection()),
+        _ => (404, false),
+    };
+    (error, response)
+}
+
+/// 404 경로도 bodywith 메서드(OPTIONS 포함)면 파서를 고르고 읽는다 (Fastify 5.12.5 app.inject 실측, task-4-report.md §8)
+/// - 형식이 깨진 Content-Type 은 404 에서도 415 다 (handle-request.js 의 isValid)
+/// - 형식은 맞는데 파서가 없거나, Content-Type 없이 본문만 있으면 404 처리기로 간다 (content-type-parser.js run 의 is404)
+/// - 파서가 있으면 읽는다: 빈 JSON 은 400 이고 연결을 닫는다
+#[test]
+fn not_found_requests_still_pick_a_parser() {
+    use BodyError::{Invalid, InvalidMediaType, UnsupportedMediaType};
+    // 1. POST /nope + `foo`·`""`·`application /json` → 415
+    for content_type in ["foo", "", "application /json"] {
+        assert_eq!(
+            on_404(Some(content_type), b"{}"),
+            (Some(InvalidMediaType), (415, false)),
+            "{content_type:?}"
+        );
+    }
+    // 2. POST /nope + `application/xml`, Content-Type 없이 본문만 → 404
+    assert_eq!(
+        on_404(Some("application/xml"), b"<a/>"),
+        (Some(UnsupportedMediaType), (404, false))
+    );
+    assert_eq!(
+        on_404(None, b"{}"),
+        (Some(UnsupportedMediaType), (404, false))
+    );
+    // 3. OPTIONS /nope + `application/json` + 본문 없음 → 400 + connection: close
+    assert_eq!(
+        on_404(Some("application/json"), b""),
+        (Some(Invalid), (400, true))
+    );
+    // 4. OPTIONS /nope + `foo` → 415
+    assert_eq!(
+        on_404(Some("foo"), b""),
+        (Some(InvalidMediaType), (415, false))
+    );
+}
+
 /// 파서 단계의 400·413 은 연결을 닫고, 415 는 닫지 않는다 (content-type-parser.js onDone, 실측)
 #[test]
 fn parser_errors_close_the_connection_except_415() {
@@ -99,10 +159,11 @@ fn parser_errors_close_the_connection_except_415() {
         [
             BodyError::Invalid,
             BodyError::TooLarge,
+            BodyError::InvalidMediaType,
             BodyError::UnsupportedMediaType
         ]
         .map(|e| (e.status().as_u16(), e.closes_connection())),
-        [(400, true), (413, true), (415, false)]
+        [(400, true), (413, true), (415, false), (415, false)]
     );
 }
 

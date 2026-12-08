@@ -1,12 +1,15 @@
 //! JSON 본문: Fastify 5.12.5 의 기본 파서와 secure-json-parse (정찰 §2.1·§2.7·H8–H13)
 //!
-//! Task 6 은 권한 검사 뒤에 이 순서로 잇는다 (정찰 §2.1 의 5·6단계):
+//! Task 6 은 onRequest 훅(CSRF·세션, 라우트의 권한 검사) 뒤에 이 순서로 잇는다 (정찰 §2.1 의 5·6단계):
 //! 1. [`body_kind`]: 본문을 읽기 전에 미디어 타입을 고른다. 고를 수 없으면 415 다
 //! 2. 라우트 한도(limits.ts)까지 본문을 읽는다. 넘으면 [`BodyError::TooLarge`] 로 413 이다 (content-length 가 한도를 넘으면 읽기 전에)
 //! 3. [`parse_body`]: 깨진 본문은 400 이다
 //! 4. [`crate::well_formed::assert_well_formed`]: 짝 없는 서로게이트는 400 이다 (preValidation)
 //!
-//! - 1은 본문이 있는 메서드(POST·PUT·PATCH·DELETE)에만 부른다. 404 처리기는 415 를 내지 않는다 (content-type-parser.js run 의 is404)
+//! - 1–4 는 Fastify bodywith 메서드(DELETE·OPTIONS·PATCH·PUT·POST·QUERY, fastify.js)에 부른다. GET·HEAD·TRACE 는 읽지 않는다.
+//!   QUERY 에는 handle-request.js 의 400 규칙(Content-Type 없음·빈 본문)이 더 있다
+//! - 라우트가 없는(404) 요청도 1–4 를 거친다. [`BodyError::skips_on_404`] 인 오류만 내지 않고 본문 없이 404 처리기로 간다
+//!   (content-type-parser.js run 의 is404). 형식이 깨진 Content-Type 은 404 에서도 415 다 (handle-request.js 의 isValid)
 //! - 400·413 은 `connection: close` 를 붙인다([`BodyError::closes_connection`]). 문구는 app.ts clientMessage 를 따른다
 //!
 //! serde_json 은 `1e400`(Infinity)과 짝 없는 서로게이트 이스케이프를 읽지 못하고 JS 객체 키 순서도 모른다.
@@ -429,7 +432,9 @@ pub enum BodyError {
     Invalid,
     /// 413: 라우트 한도를 넘었다 (본문을 읽는 쪽이 낸다)
     TooLarge,
-    /// 415: 이 미디어 타입을 읽는 파서가 없다
+    /// 415: Content-Type 의 형식이 깨졌다 (`foo`, 빈 값, `application /json` 등). 404 경로에서도 낸다
+    InvalidMediaType,
+    /// 415: 형식은 맞는데 읽는 파서가 없거나, Content-Type 없이 본문이 있다. 404 경로에서는 내지 않는다
     UnsupportedMediaType,
 }
 
@@ -438,13 +443,20 @@ impl BodyError {
         match self {
             BodyError::Invalid => StatusCode::BAD_REQUEST,
             BodyError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            BodyError::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            BodyError::InvalidMediaType | BodyError::UnsupportedMediaType => {
+                StatusCode::UNSUPPORTED_MEDIA_TYPE
+            }
         }
     }
 
     /// 파서가 낸 오류(400·413)에는 `connection: close` 를 붙인다. 415 는 파서를 고르기 전이라 붙이지 않는다
     pub fn closes_connection(self) -> bool {
-        self != BodyError::UnsupportedMediaType
+        matches!(self, BodyError::Invalid | BodyError::TooLarge)
+    }
+
+    /// 라우트가 없는(404) 요청이면 이 오류를 내지 않고, 본문을 읽지 않은 채 404 처리기로 간다 (content-type-parser.js run 의 is404)
+    pub fn skips_on_404(self) -> bool {
+        self == BodyError::UnsupportedMediaType
     }
 }
 
@@ -471,12 +483,13 @@ pub fn body_kind(headers: &HeaderMap) -> Result<BodyKind, BodyError> {
         Some("application/json") => Ok(BodyKind::Json),
         Some("text/plain") => Ok(BodyKind::Text),
         Some("multipart/form-data") => Ok(BodyKind::Multipart),
-        _ => Err(BodyError::UnsupportedMediaType),
+        Some(_) => Err(BodyError::UnsupportedMediaType),
+        None => Err(BodyError::InvalidMediaType),
     }
 }
 
 /// Fastify ContentType (lib/content-type.js): `;` 앞을 첫 `/` 로 나눠 type 은 앞의, subtype 은 뒤의 JS 공백을 떼고
-/// 소문자로 바꾼다. 둘 다 토큰이어야 한다. 매개변수(charset 등)는 고르는 데 쓰지 않는다
+/// 소문자로 바꾼다. 둘 다 토큰이어야 하고, 아니면 None(isValid false) 이다. 매개변수(charset 등)는 고르는 데 쓰지 않는다
 fn media_type(value: &str) -> Option<String> {
     let media = value.split(';').next().unwrap_or(value);
     let (main, sub) = media.split_once('/')?;
