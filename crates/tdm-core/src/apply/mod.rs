@@ -1,9 +1,13 @@
 //! apply/index.ts: ALTER 스크립트 적용. 지금은 resolveDefaults 와 printSqlDump(print-dump.ts 를 다시 내보낸다)만 Rust 로 부른다 — applyScript 는 TS 에 남는다
+pub mod auto_index;
+pub mod client_charset;
 pub mod client_comment;
 pub mod comment_length;
+pub mod def_parser;
 pub mod delimiter_command;
 pub mod enum_member;
 pub mod float_default;
+pub mod keys;
 pub mod limits;
 pub mod lists;
 pub mod native_functions;
@@ -11,7 +15,9 @@ pub mod normalize_mysql;
 pub mod object_stmt;
 pub mod options;
 pub mod print_dump;
+pub mod session;
 pub mod state;
+pub mod stored_call;
 pub mod temporal_default;
 pub mod types;
 pub mod unicode_space;

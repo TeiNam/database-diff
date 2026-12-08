@@ -25,6 +25,7 @@ type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
 /// 영역 목록. 영역을 옮기면 그 모듈의 `dispatch` 를 한 줄 더한다
 const AREAS: &[Dispatch] = &[
     crate::apply::dispatch,          // apply/index.ts
+    crate::apply::session::dispatch, // apply/session.ts
     canonical::dispatch,             // canonical.ts
     comment_text::dispatch,          // comment-text.ts
     crate::ddl::dispatch,            // ddl.ts

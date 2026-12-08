@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { applyScript, type ApplyResult } from '../../src/apply';
-import { applySet, resolveSqlMode } from '../../src/apply/session';
+import { applySet } from '../../src/apply/session';
 import { initialState, type State } from '../../src/apply/state';
 import { ApplyFailure, DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT } from '../../src/apply/types';
 import { Cursor } from '../../src/cursor';
 import { tokenize } from '../../src/lexer';
-import { parseSqlDump } from '../../src';
+import { parseSqlDump, resolveSqlMode } from '../../src';
 import { tdExport } from '../helpers';
 
 const empty = { name: 'shop', tables: [], views: [], routines: [] };

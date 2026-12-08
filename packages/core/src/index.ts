@@ -34,4 +34,5 @@ export { parseSqlDump } from './rust/parse-dump';
 export { parseMdDump } from './rust/parse-md';
 export { printRoutine, printTable, printView } from './rust/print';
 export { printSqlDump } from './rust/print-dump';
+export { resolveSqlMode } from './rust/session';
 export { suggestTarget } from './rust/suggest';
