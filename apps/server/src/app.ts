@@ -14,6 +14,7 @@ import { catalogRoutes } from './routes/databases';
 import { diffRoutes } from './routes/diff';
 import { migrationRoutes } from './routes/migrations';
 import { objectRoutes } from './routes/objects';
+import { transferRoutes } from './routes/transfer';
 import { uploadRoutes } from './routes/uploads';
 import { userRoutes } from './routes/users';
 import { versionRoutes } from './routes/versions';
@@ -42,6 +43,7 @@ export const ROUTES: [string, RouteModule][] = [
   ['/api/diff', diffRoutes],
   ['/api/objects', objectRoutes],
   ['/api', migrationRoutes],
+  ['/api', transferRoutes],
 ];
 
 // HTTP 모드(cookieSecure=false)에서는 HSTS와 https 승격을 꺼서 평문 배포가 https로 끌려가지 않게 한다

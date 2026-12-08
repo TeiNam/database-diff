@@ -128,3 +128,17 @@ export function getTree(db: Db): TreeDatabase[] {
   }
   return [...byId.values()];
 }
+
+// rename·DMS 매핑으로 이어진 서로 다른 Database id 쌍 (a < b, 중복 없음, 정렬)
+export function databaseLinks(db: Db): [number, number][] {
+  const versionDb = '(SELECT s.database_id FROM schema_versions v JOIN schemas s ON s.id = v.schema_id WHERE v.id = ';
+  const schemaDb = '(SELECT database_id FROM schemas WHERE id = ';
+  const rows = all<{ a: number; b: number }>(db, `
+    SELECT DISTINCT min(a, b) AS a, max(a, b) AS b FROM (
+      SELECT ${versionDb}base_version_id) AS a, ${versionDb}target_version_id) AS b FROM rename_mappings
+      UNION ALL SELECT ${versionDb}base_version_id), ${versionDb}target_version_id) FROM rename_mapping_sets
+      UNION ALL SELECT ${schemaDb}from_schema_id), ${schemaDb}to_schema_id) FROM migration_mappings
+      UNION ALL SELECT ${schemaDb}from_schema_id), ${schemaDb}to_schema_id) FROM migration_pairs
+    ) WHERE a <> b ORDER BY a, b`);
+  return rows.map((r) => [r.a, r.b]);
+}
