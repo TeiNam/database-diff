@@ -5,6 +5,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use tdm_server::cli::backup;
+use tdm_server::cli::healthcheck;
 use tdm_server::config::Config;
 use tdm_server::server;
 
@@ -35,10 +36,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let _ = writeln!(std::io::stdout(), "{done}");
             Ok(())
         }
+        "healthcheck" => healthcheck::run(),
         "serve" => serve(),
-        name @ ("create-admin" | "healthcheck") => {
-            Err(format!("아직 구현되지 않은 명령입니다: {name}"))
-        }
+        name @ "create-admin" => Err(format!("아직 구현되지 않은 명령입니다: {name}")),
         _ => Err(USAGE.to_owned()),
     }
 }
