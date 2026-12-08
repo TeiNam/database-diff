@@ -13,3 +13,6 @@ samples/
 .playwright-mcp/
 bin/
 .code-review-graph/
+
+# 병렬 작업용 git worktree
+.worktrees/
