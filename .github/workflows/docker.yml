@@ -68,7 +68,7 @@ jobs:
         image: mysql:8.0.46
         env:
           MYSQL_ROOT_PASSWORD: test
-        ports: ['33080:3306']
+        ports: ['127.0.0.1:33080:3306']
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
           --health-interval 2s
@@ -77,7 +77,7 @@ jobs:
         image: mysql:8.4.11
         env:
           MYSQL_ROOT_PASSWORD: test
-        ports: ['33084:3306']
+        ports: ['127.0.0.1:33084:3306']
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
           --health-interval 2s
@@ -140,7 +140,7 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # QEMU 는 쓰지 않는다: Dockerfile 의 RUN 은 모두 빌드 머신 플랫폼에서 돌고, 서버는 amd64·arm64 로 교차 컴파일한다
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
@@ -175,6 +175,27 @@ jobs:
             type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }},enable=${{ steps.tag.outputs.minor_latest == 'true' }}
             type=sha,format=short
+      # 올리기 전에 러너와 같은 amd64 이미지를 띄워 healthy 가 되고 API 가 답하는지 본다 (127.0.0.1 로만 공개).
+      # 같은 빌더라 아래 push 빌드는 이 amd64 결과를 다시 쓴다
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          build-args: APP_VERSION=${{ needs.version.outputs.version }}
+          tags: tdm-smoke
+          cache-from: type=gha
+      - name: 이미지 기동 확인 (healthy, /api/auth/me 401)
+        run: |
+          docker run -d --name tdm-smoke -p 127.0.0.1:3000:3000 --health-interval=1s tdm-smoke
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' tdm-smoke)" = healthy ] && break
+            sleep 1
+          done
+          docker inspect -f '{{.State.Health.Status}}' tdm-smoke | grep -qx healthy || { docker logs tdm-smoke; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/auth/me)" = 401
+          docker rm -f tdm-smoke
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .

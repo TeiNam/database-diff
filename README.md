@@ -83,9 +83,10 @@ Move Databases between two installations of this tool, for example from the oper
 ```bash
 docker compose -f docker/compose.yaml up -d --build      # http://127.0.0.1:3000 (this host only)
 docker compose -f docker/compose.yaml exec -it app \
-  node --import tsx src/cli/create-admin.ts admin         # first admin (password prompt)
+  tdm-server create-admin admin                           # first admin (password prompt)
 ```
 
+- The image contains only the Rust server binary (`tdm-server`) and the built web app. It runs as uid/gid 1000, the same as the earlier Node.js image, so an existing `tdm-data` volume stays writable.
 - Data (SQLite) is stored in `/data` on the `tdm-data` volume.
 - Images are published to GHCR: `docker pull ghcr.io/teinam/database-diff-manager:latest`
 - The compose file publishes the port on `127.0.0.1` only and sets `COOKIE_SECURE=false` for direct HTTP access from this host. To expose it on a LAN, put an HTTPS reverse proxy in front, remove `COOKIE_SECURE` (default `true`), and set `TRUST_PROXY` if needed.
@@ -115,7 +116,7 @@ The data is a single SQLite file in WAL mode. While the server is running, recen
 
 ```bash
 # Docker
-docker compose -f docker/compose.yaml exec app node --import tsx src/cli/backup.ts /data/backup-$(date +%Y%m%d).db
+docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-$(date +%Y%m%d).db
 docker compose -f docker/compose.yaml cp app:/data/backup-$(date +%Y%m%d).db .   # copy it out of the volume
 
 # Local
@@ -164,7 +165,7 @@ npm run test:mysql -w @tdm/core   # applies generated DDL and ALTER-apply script
 
 ## CI
 
-On every push to `main`, GitHub Actions runs typecheck, tests, and the build, then computes the product version, publishes a Docker image (`linux/amd64`, `linux/arm64`) tagged with that version to GHCR, and finally creates the `vX.Y.N` tag and a GitHub Release. Re-running a workflow for the same commit reuses that commit's tag, and `latest` only moves when the commit is still the head of `main`. The `X.Y` image tag only moves when the version is the highest `vX.Y.*` patch on the remote (`X.Y.Z` and the short-SHA tags are always pushed). If the `vX.Y.Z` tag already exists on another commit (another commit shipped that version before a failed job was re-run), the image and release jobs fail before pushing; re-run the whole workflow so the version is recomputed. Manual `workflow_dispatch` runs on other branches only run the tests. Pushes that only change documentation (`*.md`, `docs/`) do not trigger it.
+On every push to `main`, GitHub Actions runs typecheck, tests, and the build, then computes the product version, starts the `linux/amd64` image once to check that it becomes healthy, publishes a Docker image (`linux/amd64`, `linux/arm64`) tagged with that version to GHCR, and finally creates the `vX.Y.N` tag and a GitHub Release. Re-running a workflow for the same commit reuses that commit's tag, and `latest` only moves when the commit is still the head of `main`. The `X.Y` image tag only moves when the version is the highest `vX.Y.*` patch on the remote (`X.Y.Z` and the short-SHA tags are always pushed). If the `vX.Y.Z` tag already exists on another commit (another commit shipped that version before a failed job was re-run), the image and release jobs fail before pushing; re-run the whole workflow so the version is recomputed. Manual `workflow_dispatch` runs on other branches only run the tests. Pushes that only change documentation (`*.md`, `docs/`) do not trigger it.
 
 **Versioning**: `major.minor` comes from `apps/web/package.json`; the patch number is the latest `vX.Y.*` tag + 1 (starting at 0) — see `scripts/next-version.mjs`. To start a new minor/major line, change the version in `apps/web/package.json`. The version shown in the header and footer is the one injected at build time (`APP_VERSION`); local builds derive it from git tags (`scripts/local-version.mjs`): `0.1.2` on a tagged commit, `0.1.2-dev+3.44e9b27` when 3 commits past the tag (`.dirty` if there are uncommitted changes), and `<package.json version>-dev` when git or tags are unavailable (e.g. a local `docker compose` build). Pushing a `v*` tag manually (it must be `vX.Y.Z`) builds an image for that tag without creating a new version, and creates its Release if missing.
 
