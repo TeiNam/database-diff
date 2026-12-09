@@ -23,7 +23,7 @@ use crate::well_formed::assert_well_formed;
 type Files = Vec<(Option<String>, Vec<u8>)>;
 
 /// meta 필드: (`String(part.value)`, JSON 필드 값에 짝 없는 서로게이트가 있었나)
-type MetaText = (String, bool);
+pub(crate) type MetaText = (String, bool);
 
 /// routes/uploads.ts `uploadRoutes` (`/api/uploads`)
 pub fn routes(scope: &mut Scope<'_>) {
@@ -99,7 +99,7 @@ async fn read_parts(req: &mut Req) -> Result<(Files, Option<MetaText>), ApiError
 }
 
 /// `String(part.value)`: JSON 필드(Content-Type application/json)는 읽은 값을 JS 처럼 문자열로 바꾼다. 바꿀 수 없는 값은 Node 처럼 TypeError(500)다
-fn field_text(value: FieldValue) -> Result<MetaText, ApiError> {
+pub(crate) fn field_text(value: FieldValue) -> Result<MetaText, ApiError> {
     match value {
         FieldValue::Text(text) => Ok((text, false)),
         FieldValue::Json(parsed) => js_string(&parsed.value)

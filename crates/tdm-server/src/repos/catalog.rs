@@ -1,4 +1,4 @@
-//! Database·Schema 목록과 트리 (repos/catalog.ts, 정찰 §3.6). `databaseLinks` 는 그것을 쓰는 Task 13 이 옮긴다
+//! Database·Schema 목록과 트리 (repos/catalog.ts, 정찰 §3.6)
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
@@ -243,4 +243,23 @@ pub fn get_tree(conn: &Connection) -> rusqlite::Result<Value> {
         entry
     });
     Ok(tree.collect())
+}
+
+/// `databaseLinks`: rename·DMS 매핑으로 이어진 서로 다른 Database 쌍 `[a, b]` (a < b). 화면이 내보낼 Database 를 고를 때 함께 고르라고 알린다
+pub fn database_links(conn: &Connection) -> rusqlite::Result<Value> {
+    const VERSION_DB: &str = "(SELECT s.database_id FROM schema_versions v JOIN schemas s ON s.id = v.schema_id WHERE v.id = ";
+    const SCHEMA_DB: &str = "(SELECT database_id FROM schemas WHERE id = ";
+    let sql = format!(
+        "SELECT DISTINCT min(a, b) AS a, max(a, b) AS b FROM (
+           SELECT {VERSION_DB}base_version_id) AS a, {VERSION_DB}target_version_id) AS b FROM rename_mappings
+           UNION ALL SELECT {VERSION_DB}base_version_id), {VERSION_DB}target_version_id) FROM rename_mapping_sets
+           UNION ALL SELECT {SCHEMA_DB}from_schema_id), {SCHEMA_DB}to_schema_id) FROM migration_mappings
+           UNION ALL SELECT {SCHEMA_DB}from_schema_id), {SCHEMA_DB}to_schema_id) FROM migration_pairs
+         ) WHERE a <> b ORDER BY a, b"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| {
+        Ok(json!([row.get::<_, i64>(0)?, row.get::<_, i64>(1)?]))
+    })?;
+    rows.collect()
 }

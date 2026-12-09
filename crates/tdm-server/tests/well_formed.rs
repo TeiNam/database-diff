@@ -1,10 +1,11 @@
 //! well-formed.test.ts. Rust 문자열은 짝 없는 서로게이트를 담지 못하므로, 서로게이트는 JSON 텍스트의 `\uXXXX` 이스케이프로만 들어온다.
 //! 그래서 `hasLoneSurrogate(값)` 은 `parse_json(텍스트).has_lone_surrogate` 로 옮겼다.
-//! HTTP 경우(`app.inject`)는 본문·필드를 읽는 함수까지만 옮겼다. 라우트를 거치는 확인은 HTTP 셸(Task 6)·업로드·가져오기 라우트 Task 가 이 파일에 더한다
+//! HTTP 경우(`app.inject`)는 본문·필드를 읽는 함수까지만 옮겼다. 라우트를 거치는 확인은 HTTP 셸(Task 6)·업로드·가져오기 라우트 Task 가 이 파일에 더한다.
+//! 가져오기(Task 13)가 multipart 필드 경우를 라우트로 더했다 ([`multipart_json_fields_choices_and_meta_over_http`])
 mod common;
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use common::dms_fixture;
+use common::{dms_fixture, logged_in_app};
 use serde_json::json;
 use tdm_server::app::ApiError;
 use tdm_server::json_body::{BodyKind, Json, body_kind, parse_body, parse_json};
@@ -165,4 +166,28 @@ fn migration_mapping_rejects_lone_surrogates_from_source_escapes() {
     }
     let parsed = parse_or_reject(&source, "legacy").unwrap();
     assert!(!parsed.mapping.tables.is_empty());
+}
+
+/// multipart 의 JSON 필드: 가져오기 choices 와 업로드 meta (라우트를 거친다). 짝 없는 서로게이트가 든 choices 는 복호화 전에 400 이다
+#[tokio::test]
+async fn multipart_json_fields_choices_and_meta_over_http() {
+    let s = logged_in_app().await;
+    let send = |url: &'static str, fields: Vec<(&'static str, &'static str)>| {
+        s.t.inject("POST", url)
+            .logged_in(&s.admin)
+            .multipart(&fields, &[("a.sql", b"x")])
+            .send()
+    };
+    let rejected = json!({"error": LONE_SURROGATE_MESSAGE});
+    // JSON.stringify 는 짝 없는 서로게이트를 \ud800 이스케이프로 적는다 (본문 바이트는 올바른 UTF-8)
+    let choices = r#"{"x":"\ud800"}"#;
+    let res = send(
+        "/api/databases/import/preview",
+        vec![("passphrase", "Passw0rd!x"), ("choices", choices)],
+    )
+    .await;
+    assert_eq!((res.status, res.json()), (400, rejected.clone()));
+    let meta = r#"[{"filename":"a.sql","databaseName":"d\ud800","schemaName":"s"}]"#;
+    let res = send("/api/uploads", vec![("meta", meta)]).await;
+    assert_eq!((res.status, res.json()), (400, rejected));
 }

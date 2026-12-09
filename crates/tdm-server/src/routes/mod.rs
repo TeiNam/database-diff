@@ -4,6 +4,7 @@ pub mod databases;
 pub mod diff;
 pub mod migrations;
 pub mod objects;
+pub mod transfer;
 pub mod uploads;
 pub mod users;
 pub mod versions;
@@ -20,4 +21,5 @@ pub(crate) const ROUTES: &[(&str, RouteModule)] = &[
     ("/api/diff", diff::routes),
     ("/api/objects", objects::routes),
     ("/api", migrations::routes),
+    ("/api", transfer::routes),
 ];

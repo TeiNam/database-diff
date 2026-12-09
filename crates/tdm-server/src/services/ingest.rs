@@ -444,7 +444,10 @@ fn take_number(conn: &Connection, sql: &str, id: i64) -> Result<i64, ApiError> {
 
 /// `routineObjectIds`: 루틴 객체 id (objectKey → id). 루틴은 이름 대소문자만 바뀌어도 같은 객체다 — SQLite NOCASE 는 ASCII 만 접으므로
 /// core 와 같은 키(routine_name_key)로 맞춘다. 객체 이름은 처음 표기를 유지하고 리비전 모델에 새 표기가 남는다
-fn routine_object_ids(conn: &Connection, schema_id: i64) -> rusqlite::Result<HashMap<String, i64>> {
+pub fn routine_object_ids(
+    conn: &Connection,
+    schema_id: i64,
+) -> rusqlite::Result<HashMap<String, i64>> {
     let mut stmt = conn.prepare(
         "SELECT id, kind, name FROM objects WHERE schema_id = ? AND kind IN ('function', 'procedure') ORDER BY id",
     )?;
