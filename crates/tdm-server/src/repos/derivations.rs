@@ -1,4 +1,4 @@
-//! ALTER 적용으로 만든 버전의 기준·스크립트 (repos/derivations.ts, 마이그레이션 009). 저장(`saveDerivation`)은 ALTER 적용을 옮기는 Task 12 가 더한다
+//! ALTER 적용으로 만든 버전의 기준·스크립트 (repos/derivations.ts, 마이그레이션 009)
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use tdm_core::apply::types::ApplyDefaults;
@@ -25,6 +25,24 @@ impl Derivation {
             "defaults": {"charset": self.defaults.charset, "collation": self.defaults.collation},
         })
     }
+}
+
+/// `saveDerivation`: 트랜잭션은 호출자가 연다 (새 버전과 같은 트랜잭션)
+pub fn save_derivation(conn: &Connection, version_id: i64, d: &Derivation) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO schema_version_derivations (version_id, base_version_id, base_version_no, script, statement_count, default_charset, default_collation)
+           VALUES (?, ?, ?, ?, ?, ?, ?)",
+        rusqlite::params![
+            version_id,
+            d.base_version_id,
+            d.base_version_no,
+            d.script,
+            d.statement_count,
+            d.defaults.charset,
+            d.defaults.collation
+        ],
+    )?;
+    Ok(())
 }
 
 /// `loadDerivation`: ALTER 로 만든 버전이 아니면 None

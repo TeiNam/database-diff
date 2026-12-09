@@ -1,4 +1,4 @@
-//! 버전 목록·상세·원문·삭제 (repos/versions.ts, 정찰 §3.6). 지문(`getVersionFingerprint`)·`latestSqlVersion` 은 ALTER 적용을 옮기는 Task 12 가 더한다
+//! 버전 목록·상세·원문·지문·삭제 (repos/versions.ts, 정찰 §3.6)
 use std::collections::{HashMap, HashSet};
 
 use axum::http::StatusCode;
@@ -149,6 +149,65 @@ impl VersionDetail {
         }
         detail
     }
+}
+
+/// `VersionFingerprint`: ALTER 미리보기가 돌려주고 저장이 되돌려 보내는 기준 버전의 정체. 행 ID 는 재사용될 수 있어 함께 본다
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionFingerprint {
+    pub schema_id: i64,
+    pub version_no: i64,
+    pub model_hash: String,
+    /// 버전을 만든 시각 (ISO 8601, 밀리초까지)
+    pub uploaded_at: String,
+    pub database_name: String,
+    pub schema_name: String,
+}
+
+const FINGERPRINT_SQL: &str = "
+  SELECT v.schema_id, v.version_no, v.model_hash, v.uploaded_at, d.name AS database_name, s.name AS schema_name
+    FROM schema_versions v JOIN schemas s ON s.id = v.schema_id JOIN databases d ON d.id = s.database_id
+   WHERE v.id = ?";
+
+/// `getVersionFingerprint`: 없으면 404. `isSameFingerprint` 는 `==` 다 (여섯 필드)
+pub fn get_version_fingerprint(conn: &Connection, id: i64) -> Result<VersionFingerprint, ApiError> {
+    let found = conn
+        .query_row(FINGERPRINT_SQL, [id], |row| {
+            Ok(VersionFingerprint {
+                schema_id: row.get(0)?,
+                version_no: row.get(1)?,
+                model_hash: row.get(2)?,
+                uploaded_at: row.get(3)?,
+                database_name: row.get(4)?,
+                schema_name: row.get(5)?,
+            })
+        })
+        .optional()?;
+    found.ok_or_else(not_found)
+}
+
+/// `VersionRef`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VersionRef {
+    pub id: i64,
+    pub version_no: i64,
+}
+
+/// `latestSqlVersion`: 스키마의 최신 SQL 버전 (ALTER 적용의 기준이 될 수 있는 버전 중 번호가 가장 큰 것). SQL 버전이 없으면 None
+pub fn latest_sql_version(
+    conn: &Connection,
+    schema_id: i64,
+) -> rusqlite::Result<Option<VersionRef>> {
+    conn.query_row(
+        "SELECT id, version_no FROM schema_versions WHERE schema_id = ? AND source_format = 'sql' ORDER BY version_no DESC LIMIT 1",
+        [schema_id],
+        |row| {
+            Ok(VersionRef {
+                id: row.get(0)?,
+                version_no: row.get(1)?,
+            })
+        },
+    )
+    .optional()
 }
 
 /// `getSource` 의 결과

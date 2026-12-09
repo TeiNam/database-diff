@@ -1,5 +1,5 @@
 //! 업로드한 덤프를 버전으로 저장한다 (services/ingest.ts, 정찰 §5). 직전 버전과 모델·근거가 같으면 duplicate 다.
-//! ALTER 적용이 쓰는 입력(`evidence`·`beforeCreate`·`onCreated`)은 ALTER 를 옮기는 Task 12 가 더한다
+//! ALTER 적용은 `evidence`·`before_create`·`on_created` 로 판정을 물려받고 같은 트랜잭션에서 파생 정보를 쓴다
 use std::collections::{HashMap, HashSet};
 
 use axum::http::StatusCode;
@@ -44,8 +44,13 @@ const FIND_OBJECT: &str = "SELECT id FROM objects WHERE schema_id = ? AND kind =
 const LAST_REVISION: &str = "SELECT id, content_hash FROM object_revisions WHERE object_id = ? ORDER BY revision_no DESC LIMIT 1";
 const INSERT_REVISION: &str = "INSERT INTO object_revisions (object_id, revision_no, content_hash, fidelity, parse_error, model_json) VALUES (?, ?, ?, ?, ?, ?)";
 
+/// 새 버전을 만들기 직전에 부르는 검사 (`beforeCreate`). 오류면 아무것도 만들지 않는다
+pub type BeforeCreate<'a> = &'a dyn Fn() -> Result<(), ApiError>;
+/// 새 버전을 만든 뒤 그 id 로 부르는 쓰기 (`onCreated`)
+pub type OnCreated<'a> = &'a dyn Fn(i64) -> Result<(), ApiError>;
+
 /// `IngestInput`
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct IngestInput<'a> {
     pub database_name: &'a str,
     pub schema_name: &'a str,
@@ -53,6 +58,12 @@ pub struct IngestInput<'a> {
     pub text: &'a str,
     pub note: Option<&'a str>,
     pub user_id: i64,
+    /// 완전성 판정을 원문 대신 이 값으로 (ALTER 적용 버전: 기준 버전의 판정을 물려받는다)
+    pub evidence: Option<&'a SchemaEvidence>,
+    /// 중복이 아니어서 새 버전을 만들기 직전에 같은 트랜잭션 안에서 부른다 (duplicate 면 부르지 않는다)
+    pub before_create: Option<BeforeCreate<'a>>,
+    /// 새 버전을 만든 같은 트랜잭션 안에서 부른다 (duplicate 면 부르지 않는다)
+    pub on_created: Option<OnCreated<'a>>,
 }
 
 /// `IngestResult.status`
@@ -182,7 +193,7 @@ fn format_name(format: SourceFormat) -> &'static str {
 }
 
 /// `/\.(sql|md)$/i` 의 한 갈래: JS 정규식의 i 는 (u 플래그 없이) ASCII 밖 글자를 ASCII 로 접지 않는다
-fn has_extension(filename: &str, ext: &str) -> bool {
+pub(crate) fn has_extension(filename: &str, ext: &str) -> bool {
     let name = filename.as_bytes();
     name.len()
         .checked_sub(ext.len())
@@ -321,7 +332,11 @@ fn check(input: &IngestInput<'_>) -> Result<Checked, ApiError> {
     assert_schema_dump(&parsed.warnings)?;
     assert_identified(&parsed.warnings)?;
     // 완전성 증거를 버전마다 저장해 diff 가 TARGET 일 때 증거가 complete 가 아니면 부재 기반 파괴 문장을 막는다 (15회차)
-    let evidence = parsed.model.evidence.clone().unwrap_or_else(unjudged);
+    let evidence = input
+        .evidence
+        .or(parsed.model.evidence.as_ref())
+        .cloned()
+        .unwrap_or_else(unjudged);
     let warnings = with_empty_schema_warning(format, &parsed)?;
     let warnings = with_unverified_warning(&evidence, &parsed.model.name, warnings);
     let model =
@@ -355,6 +370,9 @@ fn save(conn: &Connection, input: &IngestInput<'_>, up: Checked) -> Result<Inges
             warnings: up.warnings,
         });
     }
+    if let Some(before_create) = input.before_create {
+        before_create()?;
+    }
     let version_no = take_number(conn, NEXT_VERSION_NO, schema_id)?;
     let uploaded_at = iso_from_ms(now_ms());
     let row = (
@@ -378,6 +396,9 @@ fn save(conn: &Connection, input: &IngestInput<'_>, up: Checked) -> Result<Inges
     let mut routine_ids = routine_object_ids(conn, schema_id)?;
     for obj in objects_of(&up.model) {
         link_object(conn, schema_id, version_id, obj, &mut routine_ids)?;
+    }
+    if let Some(on_created) = input.on_created {
+        on_created(version_id)?;
     }
     Ok(IngestResult {
         status: IngestStatus::Ok,

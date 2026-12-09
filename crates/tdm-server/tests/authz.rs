@@ -13,7 +13,7 @@ use tdm_server::services::ingest::{IngestInput, ingest};
 use tdm_server::time::now_ms;
 
 /// 옮긴 라우트의 Task 번호. 라우트를 옮기는 Task 가 여기에 번호를 더한다
-const MOUNTED: &[u8] = &[6, 7, 9, 10, 11];
+const MOUNTED: &[u8] = &[6, 7, 9, 10, 11, 12];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Expect {
