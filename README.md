@@ -5,6 +5,7 @@
 ![WebAssembly](https://img.shields.io/badge/WebAssembly-wasm32-654FF0.svg)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB.svg)
 ![axum](https://img.shields.io/badge/axum-0.8-000000.svg)
+![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
@@ -61,7 +62,7 @@ The design document lists the main rules and rejected statements: [docs/superpow
 
 ## Export and import
 
-Move Databases between two installations of this tool, for example from the operations server to a temporary installation at a project site, and back after the work. An admin or dba exports one or more Databases to a `.tdm` file (a SQLite file encrypted with a passphrase) and imports it on the other side. A desktop version is planned; it does not exist yet.
+Move Databases between two installations of this tool, for example from the operations server to a temporary installation at a project site, and back after the work. An admin or dba exports one or more Databases to a `.tdm` file (a SQLite file encrypted with a passphrase) and imports it on the other side. The [desktop app](#desktop-app) uses the same files.
 
 | Item | Details |
 |---|---|
@@ -110,6 +111,42 @@ Run these from the repository root. The data is stored there in `data/tdm.db` (`
 The root scripts (`npm run build`, `npm test`, `npm run typecheck`, `npm run dev:web`) build the WebAssembly first (`npm run build:wasm`). Run `npm run build:wasm` yourself before a workspace script such as `npm test -w @tdm/core`.
 
 Environment variables (`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`) and the API list are in [crates/tdm-server/README.md](crates/tdm-server/README.md).
+
+## Desktop app
+
+The desktop app runs the same server and web app on one PC, in its own window. It needs no Docker or Node.js, and you do not sign in: the window always opens as the local admin on `127.0.0.1`. The data stays on the PC (see [Data folder](#data-folder)). Colleagues on the same network can use it while you [turn the server on](#turning-the-server-on).
+
+### Download and first launch
+
+Download the installer from the `desktop-vX.Y.Z` release on [GitHub Releases](https://github.com/TeiNam/database-diff-manager/releases). It is built from the same commit as the server release `vX.Y.Z` and is not marked as latest. The installers are not signed, so the OS warns on first launch.
+
+| OS | File | First launch |
+|---|---|---|
+| macOS 13+ (Apple Silicon) | `tdm-desktop-X.Y.Z-macos-arm64.dmg` | Open the dmg and drag **Database Diff** to Applications. macOS does not open it the first time: close the warning, open **System Settings > Privacy & Security** and click **Open Anyway** next to the message about Database Diff (the button stays for about an hour after the attempt). Or run `xattr -dr com.apple.quarantine "/Applications/Database Diff.app"` once |
+| Windows 10/11 (x64) | `tdm-desktop-X.Y.Z-windows-x64-setup.exe` | SmartScreen shows **Windows protected your PC**: click **More info**, then **Run anyway**. On a PC with Smart App Control turned on, the installer is blocked and there is no per-app exception. It installs for the current user and needs no administrator rights |
+
+The Windows app needs the Microsoft Edge WebView2 Runtime. Windows 11 and most up-to-date Windows 10 PCs already have it; otherwise the installer downloads it, which needs internet access. On a PC without internet access, first install the WebView2 **Evergreen Standalone Installer** (x64) from [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
+
+### Turning the server on
+
+Until you turn the server on, only this PC can reach the app. To share it on the network, click **서버** (Server) in the header, set the port (3000 by default) and click **켜기** (Turn on); the dialog then lists an address for each network interface. Others sign in with accounts you create under **계정 관리** (Manage accounts), which appears in the header only while the server is on. An admin account cannot be created there, and admin cannot sign in over the network.
+
+> **Risk**: the server uses plain HTTP. Anyone on the same network can reach the sign-in screen, and passwords, session cookies and DDL travel unencrypted, so others on the network can see them. Turn it on only on a network you trust.
+
+- The app always starts with the server off. Turning it off, or quitting the app, closes the port and signs everyone out.
+- While the server is on, closing the window keeps the app running in the menu bar (macOS) or the notification area (Windows), with **열기** (Open), **서버 끄기** (Turn server off) and **종료** (Quit). With the server off, closing the window quits the app; if no window is open, **서버 끄기** quits it too.
+- Firewall: the first time the server is turned on, Windows Defender Firewall asks whether to allow the app. Allow it on private networks; this needs administrator rights, and a company policy can block it. macOS asks only when its firewall is turned on, and can ask again after an update. While the server is off the app listens on `127.0.0.1` only, so no prompt appears.
+
+### Data folder
+
+| OS | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/io.github.teinam.database-diff-manager/` |
+| Windows | `%LOCALAPPDATA%\io.github.teinam.database-diff-manager\` |
+
+The folder holds the database (`tdm.db`), the settings (`desktop.json`: server port and local port) and the logs (`logs/`). Quit the app before copying `tdm.db`: while it runs, recent changes can still be in `tdm.db-wal` (see [Backup](#backup)).
+
+If the app does not start, see `<data folder>/logs/tdm.<UTC date>.log`. Log file dates are in UTC: a new file starts each day at 00:00 UTC, and the last 7 files are kept.
 
 ## Backup
 
@@ -164,6 +201,7 @@ Deleting a Schema or Database requires typing its name, and removes every versio
 | `crates/` | Rust core (`tdm-core`) and its WebAssembly binding (`tdm-core-wasm`); `npm run build:wasm` embeds it in `packages/core` |
 | `crates/tdm-server` | Rust API server (axum + SQLite): auth, uploads, serves the built web app; calls `tdm-core` directly — [README](crates/tdm-server/README.md) |
 | `apps/web` | React UI (tree, GitHub-style diff, DDL, upload, history, accounts) |
+| `apps/desktop` | Tauri desktop app: runs `tdm-server` and the web app in one window, with the tray and the data folder; its own Cargo workspace (`src-tauri`) — [Desktop app](#desktop-app) |
 | `docker/` | Dockerfile, compose.yaml |
 
 ## Development
@@ -184,6 +222,8 @@ npm run test:mysql -w @tdm/core   # applies generated DDL and ALTER-apply script
 On every push to `main`, GitHub Actions runs typecheck, tests, and the build, then computes the product version, starts the `linux/amd64` image once to check that it becomes healthy, publishes a Docker image (`linux/amd64`, `linux/arm64`) tagged with that version to GHCR, and finally creates the `vX.Y.N` tag and a GitHub Release. Re-running a workflow for the same commit reuses that commit's tag, and `latest` only moves when the commit is still the head of `main`. The `X.Y` image tag only moves when the version is the highest `vX.Y.*` patch on the remote (`X.Y.Z` and the short-SHA tags are always pushed). If the `vX.Y.Z` tag already exists on another commit (another commit shipped that version before a failed job was re-run), the image and release jobs fail before pushing; re-run the whole workflow so the version is recomputed. Manual `workflow_dispatch` runs on other branches only run the tests. Pushes that only change documentation (`*.md`, `docs/`) do not trigger it.
 
 **Versioning**: `major.minor` comes from `apps/web/package.json`; the patch number is the latest `vX.Y.*` tag + 1 (starting at 0) — see `scripts/next-version.mjs`. To start a new minor/major line, change the version in `apps/web/package.json`. The version shown in the header and footer is the one injected at build time (`APP_VERSION`); local builds derive it from git tags (`scripts/local-version.mjs`): `0.1.2` on a tagged commit, `0.1.2-dev+3.44e9b27` when 3 commits past the tag (`.dirty` if there are uncommitted changes), and `<package.json version>-dev` when git or tags are unavailable (e.g. a local `docker compose` build). Pushing a `v*` tag manually (it must be `vX.Y.Z`) builds an image for that tag without creating a new version, and creates its Release if missing.
+
+**Desktop app**: the `desktop` workflow runs only when started by hand (`workflow_dispatch`). It builds the web app once, runs `cargo fmt --check`, clippy and the tests of the desktop crate (the root workspace does not include it), and builds the macOS dmg on `macos-15` and the Windows installer on `windows-latest`. On `main` it takes the version from the `vX.Y.Z` tag on that commit, so run it after the `docker` workflow has tagged the commit (otherwise it fails). It uploads both files to the `desktop-vX.Y.Z` Release, which is not marked as latest; a re-run replaces the files. On other branches it builds version `0.0.0` and keeps the files as workflow artifacts only.
 
 ---
 
