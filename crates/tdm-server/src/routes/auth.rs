@@ -61,13 +61,10 @@ async fn login(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
             .unwrap_or_default()
             .to_owned()
     };
-    let (user, token) = login_user(
-        &ctx,
-        &text("username"),
-        &text("password"),
-        verify_password_limited,
-    )
-    .await?;
+    let (username, password) = (text("username"), text("password"));
+    // 비밀번호 칸을 기다리는 동안(대기열 한도 없음) 파싱한 본문을 쥐고 있지 않게 필요한 두 값만 남기고 버린다
+    drop((body, req));
+    let (user, token) = login_user(&ctx, &username, &password, verify_password_limited).await?;
     let cookie = session_cookie(&token, ctx.config.cookie_secure)?;
     let mut response = json_reply(user.public());
     response.headers_mut().append(header::SET_COOKIE, cookie);

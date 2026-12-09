@@ -22,6 +22,7 @@ use crate::limits::{MAX_TRANSFER_BYTES, MultipartLimits};
 use crate::multipart::{Multipart, MultipartError, Part};
 use crate::repos::catalog::database_links;
 use crate::routes::uploads::{MetaText, field_text};
+use crate::server::Level;
 use crate::services::transfer::crypto::{
     CryptoError, decrypt_bundle, encrypt_bundle, passphrase_issues,
 };
@@ -151,12 +152,25 @@ async fn links(ctx: Arc<AppContext>, _req: Req) -> Result<Response, ApiError> {
     Ok(json_reply(database_links(&ctx.db.lock())?))
 }
 
-/// multipart 로 받은 것
-#[derive(Debug, Default)]
+/// multipart 로 받은 것. 암호가 들어 있어 Debug 는 암호를 가려 찍는다(로그·panic 메시지로 새지 않게)
+#[derive(Default)]
 struct Received {
     path: Option<PathBuf>,
     choices: Option<MetaText>,
     passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for Received {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Received")
+            .field("path", &self.path)
+            .field("choices", &self.choices)
+            .field(
+                "passphrase",
+                &self.passphrase.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 /// 업로드 본문을 dir 의 upload.enc 로 흘려 받는다. 한도를 넘은 파일은 413, 파일이 둘이면 400 이다
@@ -214,6 +228,12 @@ fn parse_choices(raw: Option<MetaText>) -> Result<HashMap<String, ImportChoice>,
     )?))
 }
 
+/// 임시 폴더를 명시적으로 지운다. 지우지 못하면 그 경로를 돌려준다(drop 은 오류를 삼켜 복호된 평문이 소리 없이 남는다)
+fn close_import_dir(dir: TempDir) -> Option<PathBuf> {
+    let path = dir.path().to_path_buf();
+    dir.close().err().map(|_| path)
+}
+
 /// 미리보기(dry_run)와 가져오기
 async fn import(ctx: Arc<AppContext>, mut req: Req, dry_run: bool) -> Result<Response, ApiError> {
     if !req.is_multipart() {
@@ -254,7 +274,15 @@ async fn import(ctx: Arc<AppContext>, mut req: Req, dry_run: bool) -> Result<Res
             ctx.cache.clear();
         }
         drop(conn);
-        drop(dir);
+        if let Some(path) = close_import_dir(dir) {
+            // 경로만 남긴다. 복호된 평문이 남았을 수 있으니 운영자가 지울 수 있게 한다
+            let fields = json!({"path": path.to_string_lossy()});
+            ctx.logger.log(
+                Level::Warn,
+                "가져오기 임시 폴더를 지우지 못했습니다",
+                fields,
+            );
+        }
         Ok(report)
     })
     .await?;
@@ -379,6 +407,31 @@ mod tests {
     }
 
     /// ExportBody: 이슈는 ids 뒤에 passphrase 규칙 이슈 (암호 값은 싣지 않는다)
+    /// 폴더가 이미 없어 지우기가 실패하면 경로를 돌려주고, 지워지면 None 이다
+    #[test]
+    fn received_debug_redacts_the_passphrase() {
+        let received = Received {
+            passphrase: Some("s3cret-phrase".to_owned()),
+            ..Received::default()
+        };
+        let shown = format!("{received:?}");
+        assert!(!shown.contains("s3cret"));
+        assert!(shown.contains("<redacted>"));
+    }
+
+    #[test]
+    fn close_import_dir_reports_only_the_path_on_failure() {
+        let dir = TempDir::with_prefix(IMPORT_DIR_PREFIX).unwrap();
+        let path = dir.path().to_path_buf();
+        assert_eq!(close_import_dir(dir), None);
+        assert!(!path.exists());
+
+        let dir = TempDir::with_prefix(IMPORT_DIR_PREFIX).unwrap();
+        let path = dir.path().to_path_buf();
+        std::fs::remove_dir(&path).unwrap();
+        assert_eq!(close_import_dir(dir), Some(path));
+    }
+
     #[test]
     fn export_body_lists_ids_issues_before_passphrase_rule_issues() {
         let body = parse_json(r#"{"ids": [], "passphrase": "a b"}"#)
