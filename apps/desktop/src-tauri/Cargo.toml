@@ -3,6 +3,7 @@ name = "tdm-desktop"
 version = "0.0.0"
 edition = "2024"
 publish = false
+license = "PolyForm-Noncommercial-1.0.0"
 
 # 루트 workspace 와 따로 둔다 (3단계 계획 판정 D12): 루트에 넣으면 Linux CI·Docker 가 WebKitGTK 없이 빌드하다 깨진다
 [workspace]
