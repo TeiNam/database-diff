@@ -1,10 +1,9 @@
-//! 서버 메모리 캐시 (services/cache.ts). diff 의 값 타입은 diff 를 옮기는 Task 10 이 정한다.
-//! 값은 `Arc` 로 둔다: 꺼낼 때 복제하는 것은 포인터뿐이다
+//! 서버 메모리 캐시 (services/cache.ts). 값은 `Arc` 로 둔다: 꺼낼 때 복제하는 것은 포인터뿐이다
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use serde_json::Value;
 use tdm_core::migration_flow::MigrationFlow;
 
+use crate::services::diff_service::DiffResponse;
 use crate::services::migration_service::ParsedMigration;
 
 /// 캐시에 보관하는 최대 항목 수
@@ -57,7 +56,7 @@ impl<V: Clone> LruCache<V> {
 /// 서버 메모리 캐시 묶음. 버전·매핑·Schema·DB 를 지우거나 매핑을 올리면 clear() 로 한꺼번에 비운다(SQLite rowid 재사용 대비)
 pub struct AppCache {
     /// 키: base·target 버전, 전환 매핑 방향·id, 수동 rename 매핑
-    pub diff: LruCache<Value>,
+    pub diff: LruCache<Arc<DiffResponse>>,
     /// 키: 전환 매핑 id. 원문 파싱 결과(mapping + warnings)
     pub parsed: LruCache<Arc<ParsedMigration>>,
     /// 키: 전환 매핑 id + As-Is 버전 + To-Be 버전

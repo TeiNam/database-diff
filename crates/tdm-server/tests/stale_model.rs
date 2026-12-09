@@ -1,6 +1,5 @@
 //! stale-model.test.ts: 예전 파서로 저장된 모델의 재판정 (16회차 2). 기동 시 원문을 지금 파서로 다시 파싱한 모델과 저장 모델이 다르면 그 버전을
-//! stale-model 로 표시하고, 그 버전이 BASE·TARGET 인 diff 의 실행 문장을 모두 수동 확인으로 돌린다.
-//! `computeDiff` 를 부르는 단계(실행 문장 0·staleHold·staleModels)는 diff 서비스를 옮기는 Task 10 이 이 파일에 더한다
+//! stale-model 로 표시하고, 그 버전이 BASE·TARGET 인 diff 의 실행 문장을 모두 수동 확인으로 돌린다
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -9,6 +8,8 @@ use rusqlite::Connection;
 use tdm_server::db::connection::{migrate, open_db};
 use tdm_server::repos::evidence::JUDGE_REV;
 use tdm_server::repos::versions::load_version;
+use tdm_server::services::cache::AppCache;
+use tdm_server::services::diff_service::compute_diff;
 use tdm_server::services::evidence_backfill::{NO_SOURCE_STALE_REASON, backfill_evidence};
 use tdm_server::services::ingest::{IngestInput, IngestStatus, ingest};
 
@@ -103,6 +104,16 @@ fn stale_reason(conn: &Connection, id: i64) -> Option<String> {
     load_version(conn, id).unwrap().stale_reason
 }
 
+/// `runnable(db, base, target)`: 새 캐시로 계산한 diff 의 실행 문장 SQL
+fn runnable(conn: &Connection, base: i64, target: i64) -> Vec<String> {
+    let res = compute_diff(conn, &AppCache::default(), base, target, None).unwrap();
+    res.statements
+        .iter()
+        .filter(|st| !st.body.comment)
+        .map(|st| st.body.sql.clone())
+        .collect()
+}
+
 // describe('예전 파서로 저장된 모델 (stale-model)')
 
 /// v6 → 최신 업그레이드: 원문을 다시 파싱한 모델과 다르면 stale 로 표시하고, 같은 원문 재업로드와의 diff 는 실행 문장 0
@@ -134,6 +145,20 @@ fn v6_upgrade_marks_models_differing_from_reparsed_source_as_stale() {
     let again = ingest(&conn, &input).unwrap();
     assert_eq!(again.status, IngestStatus::Ok);
     assert_eq!(stale_reason(&conn, again.version_id), None);
+    // 판정을 고치기 전: 역방향(새 → stale) 비교에서 CREATE `order items`·DROP `Order Items` 가 실행 문장이었다
+    for (base, target) in [(again.version_id, old), (old, again.version_id)] {
+        let res = compute_diff(&conn, &AppCache::default(), base, target, None).unwrap();
+        assert!(!res.statements.is_empty(), "{base}→{target}");
+        assert_eq!(
+            runnable(&conn, base, target),
+            Vec::<String>::new(),
+            "{base}→{target}"
+        );
+        assert!(res.statements.iter().all(|st| st.stale_hold == Some(true)));
+        let stale: Vec<i64> = res.stale_models.iter().map(|m| m.version_id).collect();
+        assert_eq!(stale, [old]);
+        assert!(res.ddl.contains("예전 파서"));
+    }
 }
 
 /// 이미 v7 로 올린 DB(15회차 재판정이 stale 모델을 complete 로 올린 DB)도 다시 판정한다 — 다시 열면 할 일이 없다
@@ -185,6 +210,25 @@ fn source_less_version_is_rejudged_stale_despite_low_rev_complete() {
     let detail = load_version(&conn, b).unwrap();
     assert_eq!(detail.stale_reason.as_deref(), Some(NO_SOURCE_STALE_REASON));
     assert_eq!(detail.model["evidence"]["level"], "unknown");
+    for (base, target) in [(a, b), (b, a)] {
+        let res = compute_diff(&conn, &AppCache::default(), base, target, None).unwrap();
+        assert!(!res.statements.is_empty());
+        let stale: Vec<(i64, &str)> = res
+            .stale_models
+            .iter()
+            .map(|m| (m.version_id, m.reason.as_str()))
+            .collect();
+        assert_eq!(stale, [(b, NO_SOURCE_STALE_REASON)]);
+        assert_eq!(runnable(&conn, base, target), Vec::<String>::new());
+    }
+    // 역방향(b → a)의 CREATE VIEW 는 부재 기반이 아니어도 stale 이라 보류한다
+    let reverse = compute_diff(&conn, &AppCache::default(), b, a, None).unwrap();
+    let held: Vec<(bool, Option<bool>)> = reverse
+        .statements
+        .iter()
+        .map(|st| (st.body.comment, st.stale_hold))
+        .collect();
+    assert_eq!(held, [(true, Some(true))]);
     assert_eq!(backfill_evidence(&conn, &mut |_| {}).unwrap(), 0);
 }
 
@@ -251,6 +295,9 @@ fn versions_uploaded_by_this_app_are_not_stale_or_rejudged() {
     let conn = db.lock();
     assert_eq!(backfill_evidence(&conn, &mut |_| {}).unwrap(), 0);
     assert_eq!(stale_rows(&conn), [(a, 0), (b, 0)]);
+    let res = compute_diff(&conn, &AppCache::default(), a, b, None).unwrap();
+    assert!(res.stale_models.is_empty());
+    assert_eq!(runnable(&conn, a, b), ["DROP VIEW `big_paid`"]);
     assert_eq!(
         int(
             &conn,

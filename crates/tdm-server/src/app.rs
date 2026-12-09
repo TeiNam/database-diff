@@ -118,6 +118,13 @@ impl From<serde_json::Error> for ApiError {
     }
 }
 
+/// 사용자 오류가 아닌 core 예외: 500 이고 원인은 로그에만 남는다
+impl From<tdm_core::error::CoreError> for ApiError {
+    fn from(err: tdm_core::error::CoreError) -> Self {
+        ApiError::Unhandled(err.message.into())
+    }
+}
+
 impl From<Box<dyn Error + Send + Sync>> for ApiError {
     fn from(err: Box<dyn Error + Send + Sync>) -> Self {
         ApiError::Unhandled(err)

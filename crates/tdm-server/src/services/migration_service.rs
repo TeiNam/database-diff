@@ -53,11 +53,6 @@ fn is_dms_parse_error(e: &CoreError) -> bool {
     e.kind == "DmsParseError"
 }
 
-/// 사용자 오류가 아닌 core 예외: 500 이고 원인은 로그에만 남는다
-fn unhandled(e: CoreError) -> ApiError {
-    ApiError::Unhandled(e.message.into())
-}
-
 fn options(from_schema: Option<&str>) -> ParseDmsOptions {
     ParseDmsOptions {
         from_schema: from_schema.map(str::to_owned),
@@ -71,7 +66,7 @@ pub fn parse_or_reject(source: &str, from_schema: &str) -> Result<ParsedDmsMappi
         if is_dms_parse_error(&e) {
             AppError::new(StatusCode::BAD_REQUEST, e.message).into()
         } else {
-            unhandled(e)
+            e.into()
         }
     })
 }
@@ -157,9 +152,9 @@ pub fn migration_ref_for(
 fn parse_stored(source: &str, from_schema: &str) -> Result<ParsedDmsMapping, ApiError> {
     match parse_dms_mapping(source, &options(Some(from_schema))) {
         Err(e) if is_dms_parse_error(&e) => {
-            parse_dms_mapping(source, &options(None)).map_err(unhandled)
+            parse_dms_mapping(source, &options(None)).map_err(ApiError::from)
         }
-        parsed => parsed.map_err(unhandled),
+        parsed => parsed.map_err(ApiError::from),
     }
 }
 

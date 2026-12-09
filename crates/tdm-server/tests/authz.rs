@@ -5,20 +5,15 @@
 //! TS 의 beforeAll 처럼 [`seed_sample`] 이 sample-app 을 ingest 한다
 mod common;
 
-use std::sync::Arc;
-
-use axum::response::Response;
 use common::{SAMPLE_SQL, TestApp, logged_in_app, logged_in_app_with, sample_text};
 use serde_json::json;
-use tdm_server::app::{ApiError, AppContext, Req, RouteModule, Scope, json_reply};
-use tdm_server::auth::plugin::Guard;
 use tdm_server::auth::session::create_session;
 use tdm_server::repos::users::{UserPatch, create_user, update_user};
 use tdm_server::services::ingest::{IngestInput, ingest};
 use tdm_server::time::now_ms;
 
 /// 옮긴 라우트의 Task 번호. 라우트를 옮기는 Task 가 여기에 번호를 더한다
-const MOUNTED: &[u8] = &[6, 7, 9, 11];
+const MOUNTED: &[u8] = &[6, 7, 9, 10, 11];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Expect {
@@ -421,20 +416,7 @@ async fn expired_session_and_disabled_user_are_anonymous() {
     assert_eq!(s.t.count("SELECT COUNT(*) FROM sessions"), 3);
 }
 
-// 순서 시험: 셸이 본문을 읽기 전에 권한을 보는지. 라우트가 아직 없으므로 같은 권한·본문 한도를 단 대역을 붙인다.
-// 그 라우트를 옮기는 Task 가 대역을 지우고 실제 라우트로 돌린다(같은 경로라 둘 다 두면 기동이 실패한다)
-
-async fn ok(_ctx: Arc<AppContext>, _req: Req) -> Result<Response, ApiError> {
-    Ok(json_reply(json!({})))
-}
-
-/// routes/diff.ts 대역 (Task 10): 범위 전체 requireLogin, `PUT /renames` 는 requireEditor
-fn diff_stand_in(scope: &mut Scope<'_>) {
-    scope.require(Guard::Login);
-    scope.put("/renames", ok).guard(Guard::Editor);
-}
-
-const STAND_INS: &[(&str, RouteModule)] = &[("/api/diff", diff_stand_in)];
+// 순서 시험: 셸이 본문을 읽기 전에 권한을 보는지
 
 const MB: usize = 1024 * 1024;
 
@@ -491,7 +473,7 @@ async fn admin_over_40mb_body_is_413() {
 /// 익명이 깨진 JSON 본문을 보내도 400 이 아니라 401 (본문 파싱 전에 거절)
 #[tokio::test]
 async fn anonymous_broken_json_renames_is_401() {
-    let s = logged_in_app_with(STAND_INS).await;
+    let s = logged_in_app().await;
     let res =
         s.t.inject("PUT", "/api/diff/renames")
             .csrf()
@@ -505,7 +487,7 @@ async fn anonymous_broken_json_renames_is_401() {
 /// viewer 가 깨진 JSON 본문을 보내도 400 이 아니라 403 (본문 파싱 전에 거절)
 #[tokio::test]
 async fn viewer_broken_json_renames_is_403() {
-    let s = logged_in_app_with(STAND_INS).await;
+    let s = logged_in_app().await;
     let res =
         s.t.inject("PUT", "/api/diff/renames")
             .logged_in(&s.viewer)
@@ -521,7 +503,7 @@ async fn viewer_broken_json_renames_is_403() {
 /// 익명이 큰 본문(깨진 JSON 2MB)을 보내도 400·413 이 아니라 401 (본문 파싱 전에 거절)
 #[tokio::test]
 async fn anonymous_large_broken_upload_body_is_401() {
-    let s = logged_in_app_with(STAND_INS).await;
+    let s = logged_in_app().await;
     let res =
         s.t.inject("POST", "/api/uploads")
             .csrf()

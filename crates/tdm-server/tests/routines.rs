@@ -1,5 +1,4 @@
-//! routines.test.ts. '업로드·diff API: 루틴' 의 `/api/diff` 단계와 'MD 버전과 비교하면 루틴은 routinesUnknown 으로 비교하지 않는다' 는
-//! diff 라우트를 옮기는 Task 10 이 이 파일에 더한다
+//! routines.test.ts
 mod common;
 
 use rusqlite::Connection;
@@ -312,11 +311,68 @@ async fn upload(s: &LoggedIn, filename: &str, content: &str) -> Value {
     res.json()["results"][0].clone()
 }
 
-/// td-export 0.1.52 샘플을 업로드하면 경고 없이 저장되고, diff·DDL 응답에 루틴이 들어간다 (diff·DDL 단계는 Task 10)
+/// viewer 가 본 diff 응답
+async fn diff(s: &LoggedIn, base: &Value, target: &Value) -> Value {
+    let url = format!(
+        "/api/diff?base={}&target={}",
+        base["versionId"], target["versionId"]
+    );
+    let res = s.t.inject("GET", &url).logged_in(&s.viewer).send().await;
+    assert_eq!(res.status, 200, "{}", res.text());
+    res.json()
+}
+
+/// td-export 0.1.52 샘플을 업로드하면 경고 없이 저장되고, diff·DDL 응답에 루틴이 들어간다
 #[tokio::test]
-async fn td_export_0152_sample_uploads_without_warnings() {
+async fn td_export_0152_sample_uploads_without_warnings_and_diff_ddl_include_routines() {
     let s = logged_in_app().await;
     let v1 = upload(&s, "shop(127.0.0.1_33099).sql", &shop("sql")).await;
     assert_eq!(v1["warnings"], json!([]));
-    upload(&s, "shop(127.0.0.1_33099).sql", &shop_v2()).await;
+    let v2 = upload(&s, "shop(127.0.0.1_33099).sql", &shop_v2()).await;
+    let body = diff(&s, &v1, &v2).await;
+    assert_eq!(body["targetModel"]["routines"].as_array().unwrap().len(), 2);
+    assert_eq!(body["diff"]["routinesUnknown"], false);
+    let routines: Vec<Value> = body["diff"]["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| json!([r["op"], r["kind"], r["name"], r["fields"]]))
+        .collect();
+    assert_eq!(routines, [json!(["modify", "function", "tax", ["body"]])]);
+    let statements: Vec<String> = body["statements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|st| {
+            format!(
+                "{}:{}",
+                st["kind"].as_str().unwrap(),
+                st["object"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(statements, ["function:tax", "function:tax"]);
+    let ddl = body["ddl"].as_str().unwrap();
+    assert!(
+        ddl.contains("DELIMITER ;;\nCREATE FUNCTION `tax`(a decimal(10,2)) RETURNS decimal(10,2)")
+    );
+    assert!(!ddl.contains("DELIMITER ;;;"));
+}
+
+/// MD 버전과 비교하면 루틴은 routinesUnknown 으로 비교하지 않는다
+#[tokio::test]
+async fn md_version_comparison_leaves_routines_unknown() {
+    let s = logged_in_app().await;
+    let sql = upload(&s, "shop.sql", &shop("sql")).await;
+    let md = upload(&s, "shop.md", &shop("md")).await;
+    let body = diff(&s, &sql, &md).await;
+    assert_eq!(body["diff"]["routinesUnknown"], true);
+    assert_eq!(body["diff"]["routines"], json!([]));
+    assert_eq!(body["targetModel"]["routinesUnknown"], true);
+    let has_routine = body["statements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|st| st["kind"] == "function" || st["kind"] == "procedure");
+    assert!(!has_routine);
 }

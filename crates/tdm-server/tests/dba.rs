@@ -1,7 +1,4 @@
-//! dba.test.ts: dba 는 계정 관리를 뺀 모든 데이터 변경을 실제로 할 수 있다.
-//! 아직 없는 라우트의 단계는 그 라우트를 옮기는 Task 가 이 파일에 더한다:
-//! - 첫 시험의 rename 저장(Task 10)
-//! - '같은 버전끼리는 rename 매핑을 저장할 수 없다 (400)' 는 ingest·PUT /api/diff/renames 를 쓴다(Task 10)
+//! dba.test.ts: dba 는 계정 관리를 뺀 모든 데이터 변경을 실제로 할 수 있다
 mod common;
 
 use common::{dms_fixture, logged_in_app};
@@ -27,6 +24,13 @@ async fn uploads_database_crud_version_and_schema_delete_renames_and_mappings() 
     assert_eq!((&v1["status"], &v1["versionNo"]), (&json!("ok"), &json!(1)));
     let v2 = upload("CREATE TABLE `member` (\n  `id` int NOT NULL\n);", "app").await["versionId"]
         .clone();
+
+    let renames = json!([{"kind": "table", "from": "members", "to": "member"}]);
+    let saved = as_dba("PUT", "/api/diff/renames")
+        .json(json!({"base": v1["versionId"], "target": v2, "renames": renames}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
 
     let as_is = s.t.put("legacy", "as-is.sql", &dms_fixture("as-is.sql"));
     let to_be = s.t.put("newapp", "to-be.sql", &dms_fixture("to-be.sql"));
@@ -95,4 +99,19 @@ async fn cannot_manage_accounts() {
         s.t.count("SELECT COUNT(*) FROM users WHERE username = 'x.user'"),
         0
     );
+}
+
+/// 같은 버전끼리는 rename 매핑을 저장할 수 없다 (400)
+#[tokio::test]
+async fn cannot_save_renames_between_the_same_version() {
+    let s = logged_in_app().await;
+    let v = s.t.put("app", "a.sql", "CREATE TABLE `t` (\n  `x` int\n);");
+    let body = json!({"base": v.version_id, "target": v.version_id, "renames": [{"kind": "table", "from": "a", "to": "b"}]});
+    let res =
+        s.t.inject("PUT", "/api/diff/renames")
+            .logged_in(&s.dba)
+            .json(body)
+            .send()
+            .await;
+    assert_eq!(res.status, 400);
 }
