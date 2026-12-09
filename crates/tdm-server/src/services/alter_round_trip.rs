@@ -101,7 +101,11 @@ fn entries_of(model: &SchemaModel) -> Result<Vec<Entry>, ApiError> {
 /// 경고가 가리키는 객체 열쇠 (루틴 경고는 함수·프로시저를 가르지 않는다, 스키마 경고는 객체가 없다). 줄 번호는 출력 위치에 따라 바뀌어 비교하지 않는다
 fn warning_keys(w: &ParseWarning) -> Vec<String> {
     match w.kind {
-        ParseWarningKind::Table | ParseWarningKind::View => {
+        ParseWarningKind::Table
+        | ParseWarningKind::View
+        | ParseWarningKind::Sequence
+        | ParseWarningKind::Type
+        | ParseWarningKind::Extension => {
             vec![format!("{} {}", literal(&w.kind), w.object)]
         }
         ParseWarningKind::Routine => {
