@@ -682,3 +682,72 @@ fn unrepresentable_statements_surface_as_round_trip() {
         )]
     );
 }
+
+/// 모델에 자리가 있는데 읽지 못한 딸린 문장은 RoundTrip 으로 숨기지 않는다. 숨기면 parseError 만 보는 하류가 그 정의를
+/// 없는 것으로 보고 Complete 아래 DROP 을 낸다. 그 객체를 읽지 못한 것으로 두고 그 줄에 ParseError 를 낸다
+#[test]
+fn unreadable_attached_statements_fail_their_object() {
+    let table = "CREATE TABLE \"s\".\"t\" (\n    \"a\" integer\n) PARTITION BY LIST (a);";
+    let view = "CREATE VIEW \"s\".\"v\" AS\n SELECT 1;";
+    let cases = [
+        // FOREIGN 과 KEY 사이 빈칸 둘 — 제약 모양이 아니다
+        (
+            table,
+            "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_a_fkey\" FOREIGN  KEY (a) REFERENCES s.u(a);",
+        ),
+        // 경계가 없는 하위 파티션
+        (table, "CREATE TABLE \"s\".\"t1\" PARTITION OF \"s\".\"t\";"),
+        // 없는 컬럼의 코멘트
+        (table, "COMMENT ON COLUMN \"s\".\"t\".\"zz\" IS 'x';"),
+        // 문자열이 아닌 코멘트
+        (view, "COMMENT ON VIEW \"s\".\"v\" IS x;"),
+    ];
+    for (create, statement) in cases {
+        let (kind, list, name) = match create == view {
+            true => (ParseWarningKind::View, "views", "v"),
+            false => (ParseWarningKind::Table, "tables", "t"),
+        };
+        let body =
+            block(name, &[create]) + &format!("/* Foreign Keys */\n{statement}\n\n{TRAILER}\n");
+        let text = dump(&body);
+        let parsed = parse_pg_dump(&text);
+        let line = text[..text.find(statement).unwrap()].lines().count() + 1;
+        let warned = (ParseWarningCode::ParseError, kind, name.into(), line as f64);
+        assert_eq!(codes(&parsed), [warned], "{statement}");
+        let object = &to_json(&parsed.model)[list][0];
+        assert!(object["parseError"].is_string(), "{statement}");
+        assert_eq!(
+            object["rawDdl"],
+            format!("{create}\n{statement}"),
+            "{statement}"
+        );
+    }
+    // 잘린 ALTER DOMAIN(끝 `;` 없음)도 그 도메인을 읽지 못한 것으로 둔다
+    let domain = "CREATE DOMAIN \"s\".\"n\" AS integer;";
+    let cut = "ALTER DOMAIN \"s\".\"n\" ADD CONSTRAINT \"x\" CHECK ((VALUE > 0))";
+    let preamble = format!("/* Extensions, Types, Sequences & Functions */\n{domain}\n{cut}");
+    let parsed = parse_pg_dump(&dump(&preamble));
+    assert_eq!(
+        codes(&parsed),
+        [
+            (
+                ParseWarningCode::ParseError,
+                ParseWarningKind::Type,
+                "n".into(),
+                10.0
+            ),
+            (
+                ParseWarningCode::Incomplete,
+                ParseWarningKind::Schema,
+                "s".into(),
+                10.0
+            )
+        ]
+    );
+    let n = &parsed.model.types[0];
+    assert!(n.parse_error.is_some());
+    assert_eq!(
+        n.raw_ddl.as_deref(),
+        Some(format!("{domain}\n{cut}").as_str())
+    );
+}

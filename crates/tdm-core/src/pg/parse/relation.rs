@@ -1,9 +1,11 @@
 //! 테이블·하위 파티션과 거기 딸린 문장: CREATE TABLE 의 컬럼·제약·꼬리, 그리고 블록과 Foreign Keys 섹션의
 //! ALTER·CREATE INDEX·COMMENT 를 대상 릴레이션과 동작으로 읽어 모델에 넣는다
 use super::{
-    Read, Rel, Section, SubHead, Walk, clause_start, find_top_word, in_schema, matching_paren,
+    Read, Rel, Section, SubHead, Walk, clause_start, fail_part, find_top_word, in_schema,
+    matching_paren,
 };
 use crate::model::Fidelity;
+use crate::parse_dump::ParseWarningKind;
 use crate::pg::lexer::{ScanItem, read_ident, read_qualified, split_top_level, unquote_literal};
 use crate::pg::model::*;
 
@@ -83,8 +85,8 @@ fn column_name(s: &str) -> Option<(String, &str)> {
 }
 
 impl Walk {
-    /// 딸린 문장: 대상 릴레이션 객체의 원문에 더하고 모델에 넣는다. 넣지 못한 문장(모양이 다르거나 모델에 자리가 없음)은
-    /// 원문에만 남아 그 객체가 RoundTrip 이 된다. 대상을 모르면 비스키마 문장이다
+    /// 딸린 문장: 대상 릴레이션 객체의 원문에 더하고 모델에 넣는다. 모델에 자리가 없는 문장은 원문에만 남아 그 객체가
+    /// RoundTrip 이 되고, 자리가 있는데 넣지 못하면 그 객체를 읽지 못한 것으로 둔다. 대상을 모르면 비스키마 문장이다
     pub(super) fn attach(&mut self, item: &ScanItem, target: &str, action: Action) -> Read {
         let Some(&rel) = self.relations.get(target) else {
             return Read::NonSchema;
@@ -95,46 +97,56 @@ impl Walk {
                 if let Action::Partition(child, _) = &action {
                     self.relations.entry(child.clone()).or_insert(rel);
                 }
-                let entry = &mut self.tables[i];
-                entry.source.push(item.text.clone());
-                let name = entry.item.name.clone();
-                if entry.item.parse_error.is_none() {
-                    match action {
+                self.tables[i].source.push(item.text.clone());
+                if self.tables[i].item.parse_error.is_none() {
+                    let applied = match action {
                         Action::OwnedBy(sequence, column) => self.own(i, target, sequence, column),
                         action => apply_table(&mut self.tables[i].item, target, action, deferred),
+                    };
+                    if applied.is_none() {
+                        let kind = ParseWarningKind::Table;
+                        fail_part(
+                            &mut self.tables[i].item,
+                            kind,
+                            item.line,
+                            &mut self.warnings,
+                        );
                     }
                 }
-                Read::Object(name)
+                Read::Object(self.tables[i].item.name.clone())
             }
             Rel::View(i) => {
                 let entry = &mut self.views[i];
                 entry.source.push(item.text.clone());
-                if entry.item.parse_error.is_none() {
-                    apply_view(&mut entry.item, action);
+                if entry.item.parse_error.is_none() && apply_view(&mut entry.item, action).is_none()
+                {
+                    let kind = ParseWarningKind::View;
+                    fail_part(&mut entry.item, kind, item.line, &mut self.warnings);
                 }
                 Read::Object(entry.item.name.clone())
             }
         }
     }
 
-    /// `ALTER SEQUENCE q OWNED BY t.c`: q 가 이 파일의 시퀀스이고 아직 주인이 없으며 c 가 t 자신의 컬럼일 때만 넣는다
-    fn own(&mut self, table: usize, target: &str, sequence: Option<String>, column: String) {
+    /// `ALTER SEQUENCE q OWNED BY t.c`: q 가 이 파일의 시퀀스이고 아직 주인이 없으며 c 가 t 자신의 컬럼일 때만 넣는다.
+    /// 시퀀스 주인은 모델에 자리가 있어, 넣지 못하면 None
+    fn own(
+        &mut self,
+        table: usize,
+        target: &str,
+        sequence: Option<String>,
+        column: String,
+    ) -> Option<()> {
         let t = &self.tables[table].item;
-        let (Some(sequence), true) = (sequence, t.name == target) else {
-            return;
-        };
-        if !t.columns.iter().any(|c| c.name == column) {
-            return;
+        if t.name != target || !t.columns.iter().any(|c| c.name == column) {
+            return None;
         }
-        let owner = PgOwnedBy {
-            table: t.name.clone(),
-            column,
-        };
-        if let Some(s) = (self.sequences.iter_mut())
-            .find(|s| s.item.name == sequence && s.item.owned_by.is_none())
-        {
-            s.item.owned_by = Some(owner);
-        }
+        let sequence = sequence?;
+        let s = (self.sequences.iter_mut())
+            .find(|s| s.item.name == sequence && s.item.owned_by.is_none())?;
+        let table = t.name.clone();
+        s.item.owned_by = Some(PgOwnedBy { table, column });
+        Some(())
     }
 }
 
@@ -160,100 +172,85 @@ fn column_mut<'t>(t: &'t mut PgTable, name: &str) -> Option<&'t mut PgColumn> {
     t.columns.iter_mut().find(|c| c.name == name)
 }
 
-/// 테이블(또는 하위 파티션 `name`)에 딸린 문장을 넣는다. 읽지 못하거나 모델에 자리가 없으면 넣지 않는다
-fn apply_table(t: &mut PgTable, name: &str, action: Action, deferred: bool) {
+/// 테이블(또는 하위 파티션 `name`)에 딸린 문장을 넣는다. 모델에 자리가 없는 문장은 넣지 않고 Some 이다 (원문에만 남아
+/// RoundTrip). 자리가 있는데 읽지 못하거나 넣을 곳(읽은 하위 파티션·컬럼)이 없으면 None
+fn apply_table(t: &mut PgTable, name: &str, action: Action, deferred: bool) -> Option<()> {
     match action {
         Action::Constraint(body) => {
-            let Some(c) = body.strip_suffix(';').and_then(|b| constraint(b, deferred)) else {
-                return;
-            };
+            let c = constraint(body.strip_suffix(';')?, deferred)?;
             match target(t, name) {
                 Target::Itself(t) => t.constraints.push(c),
                 Target::Partition(p) => p.constraints.push(c),
-                Target::Missing => {}
+                Target::Missing => return None,
             }
         }
         Action::Default(column, expr) => {
-            // 하위 파티션의 기본값은 모델에 자리가 없다
-            let (Target::Itself(t), Some(expr)) = (target(t, name), expr.strip_suffix(';')) else {
-                return;
-            };
-            if let Some(c) = column_mut(t, &column) {
-                c.default = Some(expr.to_owned());
-                c.default_deferred = deferred;
+            let expr = expr.strip_suffix(';')?;
+            match target(t, name) {
+                Target::Itself(t) => {
+                    let c = column_mut(t, &column)?;
+                    c.default = Some(expr.to_owned());
+                    c.default_deferred = deferred;
+                }
+                // 하위 파티션의 기본값은 모델에 자리가 없다
+                Target::Partition(_) => {}
+                Target::Missing => return None,
             }
         }
         Action::ColumnOptions(column, rest) => {
-            let Some(options) = rest.strip_suffix(';').and_then(paren_content) else {
-                return;
-            };
+            let options = paren_content(rest.strip_suffix(';')?)?;
             match target(t, name) {
-                Target::Itself(t) => {
-                    if let Some(c) = column_mut(t, &column) {
-                        c.fdw_options = Some(options);
-                    }
-                }
+                Target::Itself(t) => column_mut(t, &column)?.fdw_options = Some(options),
                 Target::Partition(p) => p.column_options.push(PgColumnOptions { column, options }),
-                Target::Missing => {}
+                Target::Missing => return None,
             }
         }
         Action::Index(index, text) => {
-            if let Some(def) = text.strip_suffix(';') {
-                let (name, table, def) = (index, name.to_owned(), def.to_owned());
-                t.indexes.push(PgIndex { name, table, def });
-            }
+            let def = text.strip_suffix(';')?.to_owned();
+            let (name, table) = (index, name.to_owned());
+            t.indexes.push(PgIndex { name, table, def });
         }
         Action::Comment(literal) => {
-            let Some(comment) = comment_text(literal) else {
-                return;
-            };
+            let comment = comment_text(literal)?;
             match target(t, name) {
                 Target::Itself(t) => t.comment = Some(comment),
                 Target::Partition(p) => p.comment = Some(comment),
-                Target::Missing => {}
+                Target::Missing => return None,
             }
         }
         Action::ColumnComment(column, literal) => {
-            // 하위 파티션의 컬럼 코멘트는 모델에 자리가 없다
-            let (Target::Itself(t), Some(comment)) = (target(t, name), comment_text(literal))
-            else {
-                return;
-            };
-            if let Some(c) = column_mut(t, &column) {
-                c.comment = Some(comment);
+            let comment = comment_text(literal)?;
+            match target(t, name) {
+                Target::Itself(t) => column_mut(t, &column)?.comment = Some(comment),
+                // 하위 파티션의 컬럼 코멘트는 모델에 자리가 없다
+                Target::Partition(_) => {}
+                Target::Missing => return None,
             }
         }
         Action::Partition(child, tail) => {
-            // 같은 이름의 하위 파티션은 먼저 나온 것만 둔다
-            if !t.partitions.iter().any(|p| p.name == child)
-                && let Some(p) = partition(child, name, tail)
-            {
-                t.partitions.push(p);
+            // 같은 이름의 하위 파티션은 둘 수 없다 (먼저 나온 것도 믿을 수 없다)
+            if t.partitions.iter().any(|p| p.name == child) {
+                return None;
             }
+            t.partitions.push(partition(child, name, tail)?);
         }
         // Walk::own 이 다룬다
         Action::OwnedBy(..) => {}
     }
+    Some(())
 }
 
-/// MV 의 인덱스, 뷰·MV 의 코멘트와 컬럼 코멘트
-fn apply_view(v: &mut PgView, action: Action) {
+/// MV 의 인덱스, 뷰·MV 의 코멘트와 컬럼 코멘트. 뷰에 자리가 없는 문장은 넣지 않고 Some, 읽지 못하면 None
+fn apply_view(v: &mut PgView, action: Action) -> Option<()> {
     match action {
         Action::Index(name, text) => {
-            if let Some(def) = text.strip_suffix(';') {
-                let (table, def) = (v.name.clone(), def.to_owned());
-                v.indexes.push(PgIndex { name, table, def });
-            }
+            let (table, def) = (v.name.clone(), text.strip_suffix(';')?.to_owned());
+            v.indexes.push(PgIndex { name, table, def });
         }
-        Action::Comment(literal) => {
-            if let Some(comment) = comment_text(literal) {
-                v.comment = Some(comment);
-            }
-        }
+        Action::Comment(literal) => v.comment = Some(comment_text(literal)?),
         Action::ColumnComment(column, literal) => {
-            if let Some(comment) = comment_text(literal) {
-                v.column_comments.push(PgColumnComment { column, comment });
-            }
+            let comment = comment_text(literal)?;
+            v.column_comments.push(PgColumnComment { column, comment });
         }
         // 뷰에는 제약·기본값·외부 옵션·시퀀스 주인·하위 파티션 자리가 없다
         Action::Constraint(_)
@@ -262,6 +259,7 @@ fn apply_view(v: &mut PgView, action: Action) {
         | Action::OwnedBy(..)
         | Action::Partition(..) => {}
     }
+    Some(())
 }
 
 /// `'…';` → 코멘트 글

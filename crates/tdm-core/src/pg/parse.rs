@@ -52,6 +52,8 @@ const NON_SCHEMA: &str =
 const UNREADABLE: &str = "td-export 출력 모양으로 읽지 못했습니다. 원문 보기로 확인하세요";
 const OTHER_SCHEMA: &str = "파일 스키마가 아닌 스키마의 정의입니다. 원문 보기로 확인하세요";
 const DUPLICATE: &str = "종류와 이름이 같은 객체가 앞에 있어 이 정의는 받지 않았습니다";
+const UNREADABLE_PART: &str =
+    "이 객체에 붙는 문장을 td-export 출력 모양으로 읽지 못했습니다. 원문 보기로 확인하세요";
 
 /// 지금 읽는 섹션 (라벨 주석이 바꾼다)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +180,7 @@ trait Raw {
     fn name(&self) -> &str;
     fn is_parsed(&self) -> bool;
     fn keep_raw(&mut self, raw: String);
+    fn fail(&mut self, reason: &str);
 
     /// 이름을 아는가 (식별 불가 파싱 실패가 아니다)
     fn is_identified(&self) -> bool {
@@ -197,10 +200,26 @@ macro_rules! impl_raw {
             fn keep_raw(&mut self, raw: String) {
                 self.raw_ddl = Some(raw);
             }
+            fn fail(&mut self, reason: &str) {
+                self.parse_error = Some(reason.to_owned());
+            }
         }
     )*};
 }
 impl_raw!(PgTable, PgView, PgRoutine, PgSequence, PgType);
+
+/// 모델에 자리가 있는데 넣지 못한 딸린 문장. RoundTrip 으로 숨기면 하류가 그 정의를 없는 것으로 보므로, 객체를 읽지 못한
+/// 것으로 두고 그 줄에 ParseError 를 낸다 (원문은 끝에서 rawDdl 로)
+fn fail_part(
+    object: &mut impl Raw,
+    kind: ParseWarningKind,
+    line: usize,
+    warnings: &mut Vec<ParseWarning>,
+) {
+    object.fail(UNREADABLE_PART);
+    let code = ParseWarningCode::ParseError;
+    warnings.push(warning(code, kind, object.name(), line, UNREADABLE_PART));
+}
 
 /// 실패하지 않는다 — 문제는 경고·parseError·증거로 낸다
 pub fn parse_pg_dump(text: &str) -> PgParsedDump {
@@ -576,10 +595,14 @@ impl Walk {
             return Read::NonSchema;
         };
         entry.source.push(item.text.clone());
-        if entry.item.parse_error.is_none()
-            && let Some(statement) = item.text.strip_suffix(';')
-        {
-            entry.item.extra.push(statement.to_owned());
+        if entry.item.parse_error.is_none() {
+            match item.text.strip_suffix(';') {
+                Some(statement) => entry.item.extra.push(statement.to_owned()),
+                None => {
+                    let kind = ParseWarningKind::Type;
+                    fail_part(&mut entry.item, kind, item.line, &mut self.warnings);
+                }
+            }
         }
         Read::Object(name)
     }
