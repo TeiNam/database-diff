@@ -154,7 +154,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 
 - `Statement` 는 MySQL 과 같은 모양을 쓴다(`object`, `kind`, `op`, `sql`, `comment`, `notes`, `depends`, …). 그래야 공용 `render_ddl`, `statementHeader`, `objectStatements`, `holdAllStatements` 와 DDL 탭을 그대로 쓴다. `kind` 에 PG 종류 4개를 더한다.
 - 식별자는 늘 `"…"` 로 인용하고 스키마로 한정한다(`"sales"."orders"`).
-- 함수를 만들거나 바꾸는 문장이 있으면 스크립트 첫 문장을 `SET check_function_bodies = false;` 로 둔다(td-export 파일과 같다).
+- 함수·프로시저를 만들거나 바꾸는 문장마다 앞에 `SET check_function_bodies = false;` 를 붙인다(문장 하나만 복사해 돌려도 본문 검사로 멈추지 않게, td-export 파일과 같은 설정).
 
 ### 8.1 순서
 
@@ -179,7 +179,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 | 컬럼 타입 | `ALTER COLUMN "c" TYPE type` (USING 없음 — 명시 캐스트는 `varchar(n)` 을 좁힐 때 값을 조용히 자르지만, 대입 캐스트는 오류로 멈춘다). 기본 타입이 바뀌면(typmod·배열 표시를 뺀 이름이 다름) "자동 형변환이 없으면 USING 식을 붙여야 합니다" 알림. 기본값이 있으면 앞에 `DROP DEFAULT`, 뒤에 `SET DEFAULT` |
 | 기본값 / NOT NULL | `SET DEFAULT`·`DROP DEFAULT` / `SET NOT NULL`·`DROP NOT NULL` |
 | identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등 |
-| 생성 컬럼 식 | 컬럼을 지우고 다시 더한다(계산 값이라 잃는 데이터가 없다) |
+| 생성 컬럼 식 | BASE 도 생성 컬럼이면 컬럼을 지우고 다시 더한다(계산 값이라 잃는 데이터가 없다). STORED → 일반은 `DROP EXPRESSION`. 일반 → 생성은 수동(§8.4) |
 | 제약·인덱스 정의 변경 | 지우고 다시 만든다 |
 | PG18 NOT NULL 이름 | 양쪽에 이름이 있고 실효 이름이 다르면 `RENAME CONSTRAINT` |
 | 코멘트 | `COMMENT ON … IS '…'` / `IS NULL` |
@@ -191,7 +191,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 
 ### 8.3 안전 검사
 
-- 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(함수 문장의 `SET check_function_bodies = false;` 머리만 허용), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다. 어기면 수동 확인이다. 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 명령을 끼워 넣는 것을 막는다.
+- 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(함수 문장의 `SET check_function_bodies = false;` 머리만 허용), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다, 탭·줄바꿈 말고 제어 문자(`\r`, NUL 등)가 없다(서버·psql 이 lexer 와 다르게 줄을 끊거나 글을 자르는 틈을 막는다). lexer 는 PG 처럼 `--` 주석을 `\r`·`\n` 에서 끝낸다. 어기면 수동 확인이다. 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 명령을 끼워 넣는 것을 막는다.
 - 지우고 다시 만드는 묶음(뷰·MV 재생성, 제약·인덱스 교체, 함수 DROP+CREATE, 생성 컬럼 재생성)은 한 문장이 수동이면 묶음 전체가 수동이다.
 - 파싱하지 못한 객체(`parseError`)의 문장은 모두 수동이다.
 
@@ -202,6 +202,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 - serial ↔ identity 전환, 파티션 키 변경, 일반 테이블 ↔ 파티션 테이블 ↔ 외부 테이블 전환, 외부 테이블 서버·옵션 변경.
 - 확장의 스키마 변경, 확장 지우기(확장은 database 전체에 걸치고 다른 스키마의 객체가 쓸 수 있다).
 - PG18 `NOT NULL … NO INHERIT` 의 변경.
+- 일반 컬럼을 생성 컬럼으로 바꾸기(컬럼을 지우고 다시 만들어야 해 지금 값이 사라진다).
 - 없어진 객체의 DROP 인데 TARGET 이 `complete` 가 아닐 때(§5).
 - 이름 바꾸기 매핑이 충돌하거나 무시될 때(MySQL 과 같은 규칙).
 
