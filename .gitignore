@@ -20,3 +20,6 @@ bin/
 # Rust 빌드 산출물 (packages/core/wasm 은 npm run build:wasm 이 만든다)
 target/
 packages/core/wasm/
+
+# Tauri 가 빌드할 때 만드는 스키마 (apps/desktop/src-tauri/target 은 위 target/ 이 덮는다)
+apps/desktop/src-tauri/gen/

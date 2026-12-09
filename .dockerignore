@@ -22,3 +22,5 @@ data
 mysql.txt
 **/.DS_Store
 .code-review-graph
+# 데스크톱 앱(Tauri)은 이미지에 넣지 않는다
+apps/desktop

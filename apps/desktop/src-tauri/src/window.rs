@@ -1,0 +1,158 @@
+//! 창 (설계 §6.4, 3단계 계획 Task 4): 로컬 리스너 주소만 창 안에서 열고, 바깥 주소는 기본 브라우저로 넘긴다
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tdm_server::server::Level;
+
+use crate::{Shell, in_background, log_failure};
+
+/// 창은 하나다
+pub(crate) const MAIN: &str = "main";
+/// 처음 창 크기 (논리 픽셀). Tauri 기본 800×600 은 사이드바와 비교 화면에 좁다
+const WIDTH: f64 = 1280.0;
+const HEIGHT: f64 = 800.0;
+const OPEN_FAILED: &str = "창을 열지 못했습니다";
+
+/// 이벤트 처리기(트레이·single-instance·Reopen)에서 창을 연다. Windows 는 처리기 안에서 창을 만들면 교착하므로
+/// 따로 스레드에서 만든다 (정찰 R6, `WebviewWindowBuilder::new` 문서)
+pub(crate) fn open_in_background(app: &AppHandle) {
+    in_background(app, OPEN_FAILED, open);
+}
+
+/// 창이 있으면 앞으로 가져오고, 없으면 실행 토큰이 든 주소로 만든다 (판정 D1·D3). 앱 상태가 없으면(시작 전·끝나는 중) 하지 않는다
+pub(crate) fn open(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        return bring_to_front(&window).map_err(|e| e.to_string());
+    }
+    let Some(shell) = app.try_state::<Shell>() else {
+        return Ok(());
+    };
+    let port = shell.state.local_port;
+    // 실행 토큰이 든 주소라 오류 문구에 싣지 않는다 (url::ParseError 의 문구에는 입력이 없다)
+    let url = Url::parse(&shell.state.launch_url())
+        .map_err(|e| format!("창 주소가 올바르지 않습니다: {e}"))?;
+    let navigating = app.clone();
+    let opening = app.clone();
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
+        .title(&app.package_info().name)
+        .inner_size(WIDTH, HEIGHT)
+        // 업로드 상자의 HTML5 끌어 놓기를 웹뷰에 남긴다 (정찰 B5)
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| {
+            let stays = is_local_url(url, port);
+            if !stays {
+                open_outside(&navigating, url);
+            }
+            stays
+        })
+        // target=_blank 는 on_navigation 으로 오지 않는다 (정찰 B4)
+        .on_new_window(move |url, _features| {
+            open_outside(&opening, &url);
+            NewWindowResponse::Deny
+        });
+    // macOS 는 처리기가 없으면 내려받기를 취소한다. 목적지는 기본값인 다운로드 폴더다 (판정 D9)
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_download(|_, _| true);
+    builder.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
+    window.unminimize()?;
+    window.show()?;
+    window.set_focus()
+}
+
+/// 바깥 주소를 기본 브라우저(메일 앱)로 연다. 로컬 리스너 밖의 주소라 실행 토큰이 없다
+fn open_outside(app: &AppHandle, url: &Url) {
+    if !is_outside_link(url) {
+        return;
+    }
+    if let Err(e) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>) {
+        log_failure(app, Level::Warn, "바깥 링크를 열지 못했습니다", &e);
+    }
+}
+
+/// 창 안에서 열어도 되는 주소: 로컬 리스너(`http://127.0.0.1:<로컬 포트>`)·`about:`·`blob:`
+pub(crate) fn is_local_url(url: &Url, port: u16) -> bool {
+    match url.scheme() {
+        "about" | "blob" => true,
+        "http" => url.host_str() == Some("127.0.0.1") && url.port_or_known_default() == Some(port),
+        _ => false,
+    }
+}
+
+/// 기본 브라우저(메일 앱)로 넘겨도 되는 주소: http·https·mailto.
+/// 그 밖의 스킴은 OS 가 아무 앱이나 띄울 수 있어 넘기지 않는다 (정찰 B4 의 제안)
+fn is_outside_link(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PORT: u16 = 51_234;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
+    }
+
+    #[test]
+    fn only_the_local_listener_about_and_blob_stay_in_the_window() {
+        for text in [
+            "http://127.0.0.1:51234/",
+            "http://127.0.0.1:51234/api/desktop/launch?token=00ff",
+            "http://127.0.0.1:51234/versions/3?tab=ddl#top",
+            "about:blank",
+            "about:srcdoc",
+            "blob:http://127.0.0.1:51234/0b6c2a52-6a0b-4b8e-9f1e-0d8f1c2b3a4d",
+        ] {
+            assert!(is_local_url(&url(text), PORT), "{text}");
+        }
+        for text in [
+            "http://127.0.0.1:51235/",
+            "https://127.0.0.1:51234/",
+            "ws://127.0.0.1:51234/",
+            // 창은 127.0.0.1 로만 연다
+            "http://localhost:51234/",
+            "http://127.0.0.2:51234/",
+            "http://192.168.0.10:51234/",
+            "http://127.0.0.1.example.com:51234/",
+            // 포트를 적지 않으면 80 이다
+            "http://127.0.0.1/",
+            "https://github.com/TeiNam",
+            "mailto:dba@example.com",
+            "file:///etc/hosts",
+            "data:text/html,hi",
+        ] {
+            assert!(!is_local_url(&url(text), PORT), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_local_listener_on_port_80_matches_urls_without_a_port() {
+        assert!(is_local_url(&url("http://127.0.0.1/"), 80));
+        assert!(is_local_url(&url("http://127.0.0.1:80/x"), 80));
+    }
+
+    /// 그 밖의 스킴은 OS 가 아무 앱이나 띄울 수 있다 (`open file:///…app` 은 앱을 실행한다)
+    #[test]
+    fn only_web_and_mail_links_go_to_the_os() {
+        for text in [
+            "https://github.com/TeiNam",
+            "http://192.168.0.10:3000/",
+            "mailto:dba@example.com",
+        ] {
+            assert!(is_outside_link(&url(text)), "{text}");
+        }
+        for text in [
+            "file:///System/Applications/Calculator.app",
+            "data:text/html,hi",
+            "javascript:alert(1)",
+            "vscode://file/etc/hosts",
+            "ftp://example.com/",
+            "blob:https://example.com/0b6c2a52",
+        ] {
+            assert!(!is_outside_link(&url(text)), "{text}");
+        }
+    }
+}

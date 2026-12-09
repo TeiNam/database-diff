@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 창이 http://127.0.0.1 을 연다. macOS 14+ ATS 는 IP 주소 평문 http 를 기본으로 막는다 (판정 D10, 정찰 R2) -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>내보낸 파일과 내려받은 DDL 을 다운로드 폴더에 저장합니다.</string>
+</dict>
+</plist>
