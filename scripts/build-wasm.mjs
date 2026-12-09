@@ -11,6 +11,9 @@ import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const outDir = join(root, 'packages/core/wasm');
+// cargo 와 wasm-bindgen 이 같은 target 폴더를 보게 한다 (CARGO_TARGET_DIR·build.target-dir 와 상관없이)
+const targetDir = join(root, 'target');
+const wasmInput = join(targetDir, 'wasm32-unknown-unknown/release/tdm_core_wasm.wasm');
 const cargoHome = process.env.CARGO_HOME || join(homedir(), '.cargo');
 
 function fail(...lines) {
@@ -40,7 +43,7 @@ if (found !== `wasm-bindgen ${wasmBindgenVersion}`) {
 }
 
 // --locked: Cargo.lock 과 다르게 의존성을 풀지 않는다 (로컬·CI·Docker 가 같은 판으로 빌드한다)
-execFileSync('cargo', ['build', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'tdm-core-wasm'], {
+execFileSync('cargo', ['build', '--locked', '--release', '--target-dir', targetDir, '--target', 'wasm32-unknown-unknown', '-p', 'tdm-core-wasm'], {
   cwd: root,
   stdio: 'inherit',
   // RUSTFLAGS 와 같지만 경로에 공백이 있어도 안전하다 (0x1f 로 구분)
@@ -48,7 +51,7 @@ execFileSync('cargo', ['build', '--locked', '--release', '--target', 'wasm32-unk
 });
 execFileSync(
   'wasm-bindgen',
-  ['--target', 'web', '--omit-default-module-path', '--experimental-reset-state-function', '--out-dir', outDir, join(root, 'target/wasm32-unknown-unknown/release/tdm_core_wasm.wasm')],
+  ['--target', 'web', '--omit-default-module-path', '--experimental-reset-state-function', '--out-dir', outDir, wasmInput],
   { stdio: 'inherit' },
 );
 
