@@ -53,15 +53,6 @@ pub fn variant(n: u32) -> String {
     as_is().replacen("COMMENT='고객'", &format!("COMMENT='고객 {n}'"), 1)
 }
 
-/// ALTER(`ADD COLUMN memo`)를 적용한 To-Be — derive_version 이 그 결과로 저장한다
-pub fn to_be_with_memo() -> String {
-    to_be().replacen(
-        "  `email` varchar(100) DEFAULT NULL,\n",
-        "  `email` varchar(100) DEFAULT NULL,\n  `memo` text,\n",
-        1,
-    )
-}
-
 /// Database 마다 Schema 가 하나다 (A: legacy, C: newapp)
 pub fn schema_of(db_name: &str) -> &'static str {
     if db_name == "C" { "newapp" } else { "legacy" }

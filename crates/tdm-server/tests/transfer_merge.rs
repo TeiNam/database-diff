@@ -45,11 +45,6 @@ fn shop_fn(rate: &str, function: &str) -> String {
         .replacen("FUNCTION `tax`", &format!("FUNCTION `{function}`"), 1)
 }
 
-/// ALTER(`ADD COLUMN memo`)를 적용한 덤프 — derive_version 이 그 결과로 저장한다
-fn with_memo(text: &str) -> String {
-    text.replacen("  `note` text,\n", "  `note` text,\n  `memo` text,\n", 1)
-}
-
 /// 받은 파일(임시 파일)과 그것을 연 bundle. 연결을 먼저 닫고 폴더를 지운다 (필드 순서)
 struct Received {
     bundle: Bundle,
@@ -607,17 +602,12 @@ fn derivation_json(conn: &Connection, version_id: i64) -> Value {
 fn derived_version_relinks_its_base_version() {
     let ctx = setup();
     let v1 = ctx.put(&shop("0.1"));
-    let v2 = derive_version(
-        &ctx.src.lock(),
-        v1.version_id,
-        &with_memo(&shop("0.1")),
-        ALTER,
-    );
+    let v2 = derive_version(&ctx.src.lock(), v1.version_id, ALTER);
     ctx.merge(&ctx.exported());
     let (s, t) = (ctx.src.lock(), ctx.tgt.lock());
     let target = version_id_of(&t, 1);
     assert_ne!(target, v1.version_id); // 대상 id 가 원본과 다를 때만 재매핑을 확인할 수 있다
-    let mut expected = derivation_json(&s, v2.version_id);
+    let mut expected = derivation_json(&s, v2);
     expected["baseVersionId"] = target.into();
     assert_eq!(derivation_json(&t, version_id_of(&t, 2)), expected);
     assert_eq!(history(&t, "shop"), history(&s, "shop"));
@@ -628,16 +618,11 @@ fn derived_version_relinks_its_base_version() {
 fn base_version_missing_from_the_file_becomes_null() {
     let ctx = setup();
     let v1 = ctx.put(&shop("0.1"));
-    let v2 = derive_version(
-        &ctx.src.lock(),
-        v1.version_id,
-        &with_memo(&shop("0.1")),
-        ALTER,
-    );
+    let v2 = derive_version(&ctx.src.lock(), v1.version_id, ALTER);
     delete_version(&ctx.src.lock(), v1.version_id).unwrap();
     ctx.merge(&ctx.exported());
     let (s, t) = (ctx.src.lock(), ctx.tgt.lock());
-    let mut expected = derivation_json(&s, v2.version_id);
+    let mut expected = derivation_json(&s, v2);
     expected["baseVersionId"] = Value::Null;
     assert_eq!(derivation_json(&t, version_id_of(&t, 2)), expected);
 }

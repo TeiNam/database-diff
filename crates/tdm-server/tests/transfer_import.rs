@@ -31,7 +31,7 @@ fn round_trip_into_an_empty_target_keeps_everything() {
         let s = ctx.src.lock();
         update_database(&s, db_id_of(&s, "A"), None, Some("레거시")).unwrap();
         put(&s, "A", &to_be()); // A v2
-        derive_version(&s, version_id_of(&s, "C", 1), &to_be_with_memo(), ALTER); // C v2 (파생)
+        derive_version(&s, version_id_of(&s, "C", 1), ALTER); // C v2 (파생)
         let saved = renames(json!([{"kind": "table", "from": "tb_cust", "to": "customer"}]));
         replace_renames(
             &s,

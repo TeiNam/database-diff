@@ -21,10 +21,10 @@ use tdm_server::auth::password::hash_password;
 use tdm_server::auth::session::create_session;
 use tdm_server::config::{Config, TrustProxy};
 use tdm_server::db::connection::open_db;
-use tdm_server::repos::renames::write_renames;
 use tdm_server::repos::users::{UserPatch, create_user, update_user};
 use tdm_server::repos::versions::get_version_meta;
 use tdm_server::server::Logger;
+use tdm_server::services::alter::{AlterInput, AlterResult, apply_alter};
 use tdm_server::services::ingest::{IngestInput, IngestResult, IngestStatus, ingest};
 use tdm_server::time::now_ms;
 use tower::ServiceExt;
@@ -327,33 +327,33 @@ pub fn ingest_legacy(conn: &Connection, input: &IngestInput<'_>) -> IngestResult
     result.expect("ingest")
 }
 
-/// helpers.ts `deriveVersion` 자리. ALTER 적용(Task 12)을 아직 옮기지 않아 그 저장이 남기는 행을 흉내 낸다:
-/// ALTER 를 적용한 덤프 `text` 를 기준 버전과 같은 Schema 에 `alter.sql` 로 ingest 하고, 파생 기록(스크립트 `script`)과
-/// ALTER 저장이 쓰는 빈 rename set 을 쓴다
-pub fn derive_version(conn: &Connection, base_id: i64, text: &str, script: &str) -> IngestResult {
-    let base = get_version_meta(conn, base_id).expect("기준 버전");
-    let input = IngestInput {
-        database_name: &base.database_name,
-        schema_name: &base.schema_name,
-        filename: "alter.sql",
-        text,
+/// helpers.ts `deriveVersion`: ALTER 를 미리보기해 받은 base 로 저장한다 (실제 ALTER 저장). 저장한 새 버전의 id
+pub fn derive_version(conn: &Connection, base_id: i64, script: &str) -> i64 {
+    let preview = AlterInput {
+        base_id,
+        script,
+        dry_run: true,
         user_id: 1,
-        ..IngestInput::default()
+        ..AlterInput::default()
     };
-    let saved = ingest(conn, &input).expect("ingest");
-    assert_eq!(
-        saved.status,
-        IngestStatus::Ok,
-        "새 버전을 만들지 않았습니다"
-    );
-    conn.execute(
-        "INSERT INTO schema_version_derivations (version_id, base_version_id, base_version_no, script, statement_count, default_charset, default_collation)
-         VALUES (?, ?, ?, ?, 1, 'utf8mb4', 'utf8mb4_0900_ai_ci')",
-        (saved.version_id, base_id, base.version_no, script),
-    )
-    .unwrap();
-    write_renames(conn, base_id, saved.version_id, &[], 1).unwrap();
-    saved
+    let Ok(AlterResult::Preview { base, .. }) = apply_alter(conn, &preview) else {
+        panic!("미리보기가 아닙니다");
+    };
+    let save = AlterInput {
+        base_id,
+        script,
+        expected_base: Some(base),
+        user_id: 1,
+        ..AlterInput::default()
+    };
+    match apply_alter(conn, &save) {
+        Ok(AlterResult::Saved {
+            status: IngestStatus::Ok,
+            version_id,
+            ..
+        }) => version_id,
+        _ => panic!("새 버전을 만들지 않았습니다"),
+    }
 }
 
 /// app.inject 요청. light-my-request 처럼 본문이 있으면 content-length 를 붙이고 host 는 `localhost:80` 이다
