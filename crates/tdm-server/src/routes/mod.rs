@@ -1,6 +1,7 @@
 //! API 라우트 (apps/server/src/routes). 모듈마다 접두사와 등록 함수를 app.ts `ROUTES` 순서로 둔다
 pub mod auth;
 pub mod databases;
+pub mod migrations;
 pub mod objects;
 pub mod uploads;
 pub mod users;
@@ -16,4 +17,5 @@ pub(crate) const ROUTES: &[(&str, RouteModule)] = &[
     ("/api/uploads", uploads::routes),
     ("/api", versions::routes),
     ("/api/objects", objects::routes),
+    ("/api", migrations::routes),
 ];

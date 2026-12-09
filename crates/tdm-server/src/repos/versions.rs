@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Map, Value, json};
+use tdm_core::model::SchemaModel;
 
 use crate::app::ApiError;
 use crate::db::connection::with_tx;
@@ -127,6 +128,11 @@ pub struct VersionDetail {
 }
 
 impl VersionDetail {
+    /// core 가 읽는 모델. TS 는 core 를 부를 때 이 JSON 을 넘긴다 (읽지 못하면 core 호출이 실패하는 것과 같은 500)
+    pub fn schema_model(&self) -> Result<SchemaModel, ApiError> {
+        Ok(serde_json::from_value(self.model.clone())?)
+    }
+
     /// `{version, model, objects, staleReason?}`
     pub fn to_json(&self) -> Value {
         let objects: Vec<Value> = self

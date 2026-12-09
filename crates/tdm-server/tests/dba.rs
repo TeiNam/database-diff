@@ -1,10 +1,10 @@
 //! dba.test.ts: dba 는 계정 관리를 뺀 모든 데이터 변경을 실제로 할 수 있다.
 //! 아직 없는 라우트의 단계는 그 라우트를 옮기는 Task 가 이 파일에 더한다:
-//! - 첫 시험의 rename 저장(Task 10), 전환 매핑 올리기·삭제(Task 11)
+//! - 첫 시험의 rename 저장(Task 10)
 //! - '같은 버전끼리는 rename 매핑을 저장할 수 없다 (400)' 는 ingest·PUT /api/diff/renames 를 쓴다(Task 10)
 mod common;
 
-use common::logged_in_app;
+use common::{dms_fixture, logged_in_app};
 use serde_json::json;
 use tdm_server::repos::versions::get_version_meta;
 
@@ -27,6 +27,22 @@ async fn uploads_database_crud_version_and_schema_delete_renames_and_mappings() 
     assert_eq!((&v1["status"], &v1["versionNo"]), (&json!("ok"), &json!(1)));
     let v2 = upload("CREATE TABLE `member` (\n  `id` int NOT NULL\n);", "app").await["versionId"]
         .clone();
+
+    let as_is = s.t.put("legacy", "as-is.sql", &dms_fixture("as-is.sql"));
+    let to_be = s.t.put("newapp", "to-be.sql", &dms_fixture("to-be.sql"));
+    let pair = json!({
+        "fromSchemaId": as_is.schema_id,
+        "toSchemaId": to_be.schema_id,
+        "filename": "mapping.json",
+        "source": dms_fixture("mapping.json"),
+    });
+    let mapping = as_dba("POST", "/api/migrations").json(pair).send().await;
+    assert_eq!(mapping.status, 201, "{}", mapping.text());
+    let body = mapping.json();
+    let migration = &body["migration"];
+    assert_eq!(migration["uploadedBy"], "dba");
+    let url = format!("/api/migrations/{}", migration["id"]);
+    assert_eq!(as_dba("DELETE", &url).send().await.status, 200);
 
     let removed = as_dba("DELETE", &format!("/api/versions/{v2}"))
         .send()

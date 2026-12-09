@@ -111,6 +111,13 @@ impl From<rusqlite::Error> for ApiError {
     }
 }
 
+/// 저장 모델·core 값을 JSON 으로 바꾸지 못함 (손상된 DB 에서만 생긴다)
+impl From<serde_json::Error> for ApiError {
+    fn from(err: serde_json::Error) -> Self {
+        ApiError::Unhandled(Box::new(err))
+    }
+}
+
 impl From<Box<dyn Error + Send + Sync>> for ApiError {
     fn from(err: Box<dyn Error + Send + Sync>) -> Self {
         ApiError::Unhandled(err)

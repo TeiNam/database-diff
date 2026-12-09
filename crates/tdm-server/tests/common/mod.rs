@@ -18,11 +18,14 @@ use rusqlite::{Connection, Params};
 use serde_json::{Map, Value, json};
 use tdm_server::app::{AppContext, RouteModule, build_app_with};
 use tdm_server::auth::password::hash_password;
+use tdm_server::auth::session::create_session;
 use tdm_server::config::{Config, TrustProxy};
 use tdm_server::db::connection::open_db;
-use tdm_server::repos::users::create_user;
+use tdm_server::repos::users::{UserPatch, create_user, update_user};
+use tdm_server::repos::versions::get_version_meta;
 use tdm_server::server::Logger;
 use tdm_server::services::ingest::{IngestInput, IngestResult, ingest};
+use tdm_server::time::now_ms;
 use tower::ServiceExt;
 
 // 골든 G6 KAT 도우미는 src 의 단위 테스트와 같은 파일을 쓴다
@@ -161,6 +164,67 @@ impl TestApp {
     pub fn count(&self, sql: &str) -> i64 {
         int(&self.ctx.db.lock(), sql)
     }
+
+    /// 시험 파일마다 둔 `put(schemaName, file)`: Database 'db' 에 admin(id 1) 으로 ingest 한 버전과 그 Schema
+    pub fn put(&self, schema_name: &str, filename: &str, text: &str) -> Put {
+        let conn = self.ctx.db.lock();
+        let input = IngestInput {
+            database_name: "db",
+            schema_name,
+            filename,
+            text,
+            user_id: 1,
+            ..IngestInput::default()
+        };
+        let version_id = ingest(&conn, &input).expect("ingest").version_id;
+        let schema_id = get_version_meta(&conn, version_id).unwrap().schema_id;
+        Put {
+            version_id,
+            schema_id,
+        }
+    }
+}
+
+/// [`TestApp::put`] 의 결과 `{ versionId, schemaId }`
+#[derive(Debug, Clone, Copy)]
+pub struct Put {
+    pub version_id: i64,
+    pub schema_id: i64,
+}
+
+/// 거부되는 세션 (ARCC 음성 시험, 판정 S11): (이름, 쿠키, 쓰기 요청의 상태).
+/// 세션 없음·viewer·admin(id 1) 의 만료된 세션·비활성 admin 의 아직 유효한 세션이다. 읽기 요청은 viewer 만 통과한다
+pub fn denied_sessions(s: &LoggedIn) -> Vec<(&'static str, String, u16)> {
+    let ttl = s.t.ctx.session_ttl_ms();
+    let conn = s.t.ctx.db.lock();
+    let off = create_user(&conn, "off", "h", "admin").unwrap();
+    let patch = UserPatch {
+        disabled: Some(true),
+        ..UserPatch::default()
+    };
+    update_user(&conn, off.id, &patch).unwrap();
+    let expired = create_session(&conn, 1, ttl, now_ms() - 2 * ttl).unwrap();
+    let disabled = create_session(&conn, off.id, ttl, now_ms()).unwrap();
+    vec![
+        ("세션 없음", String::new(), 401),
+        ("viewer", s.viewer.clone(), 403),
+        ("만료", format!("tdm_session={expired}"), 401),
+        ("비활성", format!("tdm_session={disabled}"), 401),
+    ]
+}
+
+/// vitest `toMatchObject`: expected 의 객체 키만 본다(재귀). 배열은 길이와 항목이 맞아야 한다. 수는 JS 처럼 값으로 비교한다 (3 과 3.0)
+pub fn matches(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(a), Value::Object(e)) => e
+            .iter()
+            .all(|(key, value)| a.get(key).is_some_and(|got| matches(got, value))),
+        (Value::Array(a), Value::Array(e)) => {
+            a.len() == e.len() && a.iter().zip(e).all(|(got, value)| matches(got, value))
+        }
+        (Value::Number(a), Value::Number(e)) => a.as_f64() == e.as_f64(),
+        _ => actual == expected,
+    }
 }
 
 /// helpers.ts `loggedInApp` 의 결과: 앱과 admin·viewer·dba 의 쿠키 문자열 (`as()` 는 [`Inject::logged_in`])
@@ -210,6 +274,11 @@ pub fn fixture(rel: &str) -> String {
 pub fn sample_text(name: &str) -> String {
     let kind = if name.ends_with(".md") { "md" } else { "sql" };
     fixture(&format!("td-export-0115/sample-app.{kind}"))
+}
+
+/// helpers.ts `dmsFixture`: DMS 전환 매핑 픽스처 (core 테스트와 공유) mapping.json, as-is.sql, to-be.sql
+pub fn dms_fixture(name: &str) -> String {
+    fixture(&format!("dms/{name}"))
 }
 
 /// helpers.ts `multipart`: (content-type 값, 본문). 파일은 `name="files"`·application/octet-stream 이다

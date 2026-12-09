@@ -1,10 +1,14 @@
 //! well-formed.test.ts. Rust 문자열은 짝 없는 서로게이트를 담지 못하므로, 서로게이트는 JSON 텍스트의 `\uXXXX` 이스케이프로만 들어온다.
 //! 그래서 `hasLoneSurrogate(값)` 은 `parse_json(텍스트).has_lone_surrogate` 로 옮겼다.
-//! HTTP 경우(`app.inject`)는 본문·필드를 읽는 함수까지만 옮겼다. 라우트를 거치는 확인은 HTTP 셸(Task 6)·업로드·가져오기 라우트 Task 가 이 파일에 더한다.
-//! `전환 매핑: …` 경우는 DMS 매핑 업로드(migration-service)를 옮기는 Task 가 더한다
+//! HTTP 경우(`app.inject`)는 본문·필드를 읽는 함수까지만 옮겼다. 라우트를 거치는 확인은 HTTP 셸(Task 6)·업로드·가져오기 라우트 Task 가 이 파일에 더한다
+mod common;
+
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use common::dms_fixture;
 use serde_json::json;
+use tdm_server::app::ApiError;
 use tdm_server::json_body::{BodyKind, Json, body_kind, parse_body, parse_json};
+use tdm_server::services::migration_service::parse_or_reject;
 use tdm_server::validate::{array, object, record, safe_parse, string};
 use tdm_server::well_formed::{LONE_SURROGATE_MESSAGE, assert_well_formed};
 
@@ -139,4 +143,26 @@ fn multipart_json_fields_choices_and_meta() {
         safe_parse(&choices_schema, Some(&choices)),
         Ok(json!({"x": {"mode": "create"}}))
     );
+}
+
+/// 전환 매핑: 원문 JSON 의 이스케이프로 생기는 것도 업로드에서 거부한다
+#[test]
+fn migration_mapping_rejects_lone_surrogates_from_source_escapes() {
+    let source = dms_fixture("mapping.json");
+    let lone = source.replacen(
+        r#""value": "promotion""#,
+        r#""value": "promotion\ud800""#,
+        1,
+    );
+    assert_ne!(lone, source);
+    // core 의 JSON 파서가 짝 없는 서로게이트 이스케이프를 받지 않는다 (DmsParseError → 400)
+    match parse_or_reject(&lone, "legacy") {
+        Err(ApiError::App(err)) => assert_eq!(
+            (err.status, err.message.as_str()),
+            (StatusCode::BAD_REQUEST, "JSON 형식이 아닙니다")
+        ),
+        other => panic!("400 이어야 한다: {other:?}"),
+    }
+    let parsed = parse_or_reject(&source, "legacy").unwrap();
+    assert!(!parsed.mapping.tables.is_empty());
 }

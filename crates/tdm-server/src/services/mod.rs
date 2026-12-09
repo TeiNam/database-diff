@@ -2,4 +2,5 @@
 pub mod cache;
 pub mod evidence_backfill;
 pub mod ingest;
+pub mod migration_service;
 pub mod transfer;

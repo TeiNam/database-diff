@@ -1,5 +1,4 @@
-//! schema-v3.test.ts. 아직 Rust 에 없는 저장소 함수(migrations)가 필요한 경우는 그 함수를 옮기는 Task 가 이 파일에 더한다
-//! - Task 11: '번호 재사용 방지 › 최신 매핑 리비전을 지우고 다시 올려도 리비전 번호를 재사용하지 않는다'
+//! schema-v3.test.ts
 mod common;
 
 use std::collections::BTreeMap;
@@ -12,6 +11,10 @@ use serde_json::json;
 use tdm_core::js::{js_trim_end, js_trim_start};
 use tdm_server::db::connection::{Db, apply_migration, migrate, open_db};
 use tdm_server::repos::catalog::get_tree;
+use tdm_server::repos::migrations::{
+    MigrationInput, MigrationSource, add_migration, delete_migration, get_migration_source,
+    list_migrations,
+};
 use tdm_server::repos::objects::object_history;
 use tdm_server::repos::users::find_login_candidate;
 use tdm_server::repos::versions::{delete_version, get_source, list_versions, load_version};
@@ -246,6 +249,46 @@ fn reuploading_after_deleting_latest_version_keeps_counting_numbers() {
         .map(|r| r["revisionNo"].as_i64().unwrap())
         .collect();
     assert_eq!(numbers, [1, 3]);
+}
+
+/// 최신 매핑 리비전을 지우고 다시 올려도 리비전 번호를 재사용하지 않는다
+#[test]
+fn reuploading_after_deleting_latest_mapping_revision_keeps_counting_revisions() {
+    let f = fresh_db();
+    let (legacy, newapp) = (f.up(&t("int"), "legacy"), f.up(&t("int"), "newapp"));
+    let conn = f.db.lock();
+    let from = version_schema(&conn, legacy.version_id);
+    let to = version_schema(&conn, newapp.version_id);
+    let input = MigrationInput {
+        from_schema_id: from,
+        to_schema_id: to,
+        filename: "m.json",
+        source: r#"{"rules":[]}"#,
+        rule_count: 1,
+        note: None,
+        user_id: f.user_id,
+    };
+    let add = || add_migration(&conn, &input).unwrap();
+    assert_eq!(add().revision, 1);
+    let r2 = add();
+    assert_eq!(r2.revision, 2);
+    delete_migration(&conn, r2.id).unwrap();
+    let r3 = add();
+    assert_eq!(r3.revision, 3);
+    let revisions: Vec<i64> = list_migrations(&conn, from, to)
+        .unwrap()
+        .iter()
+        .map(|m| m.revision)
+        .collect();
+    assert_eq!(revisions, [3, 1]);
+    assert_eq!(
+        get_migration_source(&conn, r3.id).unwrap(),
+        MigrationSource {
+            filename: "m.json".into(),
+            text: r#"{"rules":[]}"#.into()
+        }
+    );
+    assert_eq!(count(&conn, "migration_mapping_sources"), 2);
 }
 
 /// 버전 삭제는 그 버전의 고아 리비전·객체만 정리하고 다른 Schema 는 건드리지 않는다

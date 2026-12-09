@@ -8,18 +8,17 @@ mod common;
 use std::sync::Arc;
 
 use axum::response::Response;
-use common::{SAMPLE_SQL, TestApp, logged_in_app_with, sample_text};
+use common::{SAMPLE_SQL, TestApp, logged_in_app, logged_in_app_with, sample_text};
 use serde_json::json;
 use tdm_server::app::{ApiError, AppContext, Req, RouteModule, Scope, json_reply};
 use tdm_server::auth::plugin::Guard;
 use tdm_server::auth::session::create_session;
-use tdm_server::limits::MIGRATION_BODY_LIMIT;
 use tdm_server::repos::users::{UserPatch, create_user, update_user};
 use tdm_server::services::ingest::{IngestInput, ingest};
 use tdm_server::time::now_ms;
 
 /// 옮긴 라우트의 Task 번호. 라우트를 옮기는 Task 가 여기에 번호를 더한다
-const MOUNTED: &[u8] = &[6, 7, 9];
+const MOUNTED: &[u8] = &[6, 7, 9, 11];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Expect {
@@ -429,22 +428,13 @@ async fn ok(_ctx: Arc<AppContext>, _req: Req) -> Result<Response, ApiError> {
     Ok(json_reply(json!({})))
 }
 
-/// routes/migrations.ts `POST /api/migrations` 대역 (Task 11): requireEditor, MIGRATION_BODY_LIMIT
-fn migrations_stand_in(scope: &mut Scope<'_>) {
-    scope
-        .post("/migrations", ok)
-        .guard(Guard::Editor)
-        .body_limit(MIGRATION_BODY_LIMIT);
-}
-
 /// routes/diff.ts 대역 (Task 10): 범위 전체 requireLogin, `PUT /renames` 는 requireEditor
 fn diff_stand_in(scope: &mut Scope<'_>) {
     scope.require(Guard::Login);
     scope.put("/renames", ok).guard(Guard::Editor);
 }
 
-const STAND_INS: &[(&str, RouteModule)] =
-    &[("/api", migrations_stand_in), ("/api/diff", diff_stand_in)];
+const STAND_INS: &[(&str, RouteModule)] = &[("/api/diff", diff_stand_in)];
 
 const MB: usize = 1024 * 1024;
 
@@ -453,7 +443,7 @@ const MB: usize = 1024 * 1024;
 /// 익명이 40MB 넘는 본문을 보내도 413 이 아니라 401
 #[tokio::test]
 async fn anonymous_over_40mb_body_is_401_not_413() {
-    let s = logged_in_app_with(STAND_INS).await;
+    let s = logged_in_app().await;
     let res =
         s.t.inject("POST", "/api/migrations")
             .csrf()
@@ -464,17 +454,32 @@ async fn anonymous_over_40mb_body_is_401_not_413() {
     assert_eq!(res.status, 401);
 }
 
-// 'admin 이 20MB 넘는 source 를 보내면 400' 은 전환 매핑 스키마(source 최대 20MB)가 필요해 Task 11 이 옮긴다
+/// `uploadBody(source)`
+fn upload_body(source: String) -> serde_json::Value {
+    json!({"fromSchemaId": 1, "toSchemaId": 2, "filename": "m.json", "source": source})
+}
+
+/// admin 이 20MB 넘는 source 를 보내면 400
+#[tokio::test]
+async fn admin_over_20mb_source_is_400() {
+    let s = logged_in_app().await;
+    let res =
+        s.t.inject("POST", "/api/migrations")
+            .logged_in(&s.admin)
+            .json(upload_body("a".repeat(20 * MB + 1)))
+            .send()
+            .await;
+    assert_eq!(res.status, 400);
+}
 
 /// admin 이 40MB 넘는 본문을 보내면 413
 #[tokio::test]
 async fn admin_over_40mb_body_is_413() {
-    let s = logged_in_app_with(STAND_INS).await;
-    let body = json!({"fromSchemaId": 1, "toSchemaId": 2, "filename": "m.json", "source": "a".repeat(41 * MB)});
+    let s = logged_in_app().await;
     let res =
         s.t.inject("POST", "/api/migrations")
             .logged_in(&s.admin)
-            .json(body)
+            .json(upload_body("a".repeat(41 * MB)))
             .send()
             .await;
     assert_eq!(res.status, 413);

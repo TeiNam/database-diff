@@ -2,6 +2,7 @@
 pub mod catalog;
 pub mod derivations;
 pub mod evidence;
+pub mod migrations;
 pub mod objects;
 pub mod users;
 pub mod versions;
