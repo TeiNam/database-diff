@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApplyFailure, canonicalJson, DigitLeadingNameError, DmsParseError, LexError, MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, objectStatements, ParseError, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX, type Statement } from '../src';
 import { UnsafeValueError } from '../src/errors';
-import { callRust } from '../src/rust/runtime';
+import { callRust, wasmMemoryBytes } from '../src/rust/runtime';
 
 // 던진 값을 돌려준다 (클래스까지 확인하려고)
 function thrownBy(run: () => unknown): unknown {
@@ -74,6 +74,31 @@ describe('Rust 호출 경계', () => {
     const { statements } = objectStatements(stmts, 'table', 'u');
     expect(statements).toHaveLength(1);
     expect(statements[0]).toBe(stmts[1]);
+  });
+});
+
+// 최종 리뷰 I-2: WASM 메모리는 늘기만 한다. 호출이 끝난 뒤 메모리가 문턱(운영 256 MiB, 여기서는 시험용으로 낮춘다)을 넘으면 인스턴스를 새로 만든다
+describe('큰 호출 뒤 WASM 메모리', () => {
+  const MIB = 1024 * 1024;
+  const LIMIT = 32 * MIB;
+  const text = 'x'.repeat(16 * MIB);
+  const expected = `{"text":"${text}"}`;
+
+  it('문턱을 넘긴 호출 뒤에는 새 인스턴스로 바꿔 메모리가 줄고, 결과·다음 호출·오류 복원은 그대로다', () => {
+    // 기본 문턱이면 커진 메모리가 그대로 남는다 — 이 호출은 시험 문턱을 넘는다
+    expect(callRust('canonicalJson', [{ text }]) === expected).toBe(true);
+    const grown = wasmMemoryBytes();
+    expect(grown).toBeGreaterThan(LIMIT);
+    // 같은 호출을 시험 문턱으로: 결과는 같고, 호출 뒤 새 인스턴스라 메모리가 처음 크기로 돌아간다
+    expect(callRust('canonicalJson', [{ text }], LIMIT) === expected).toBe(true);
+    const fresh = wasmMemoryBytes();
+    expect(fresh).toBeLessThan(LIMIT);
+    expect(fresh).toBeLessThan(grown);
+    // 새 인스턴스에서 다음 호출과 오류 복원(종류·트랩)이 그대로 동작한다
+    expect(canonicalJson({ b: 1, a: 2 })).toBe('{"a":2,"b":1}');
+    expect(thrownBy(() => callRust('__error_for_test', ['ParseError', 'm']))).toBeInstanceOf(ParseError);
+    expect(() => callRust('__panic_for_test', [])).toThrow('core 내부 오류: __panic_for_test');
+    expect(canonicalJson([1])).toBe('[1]');
   });
 });
 

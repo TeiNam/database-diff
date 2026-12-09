@@ -4,12 +4,14 @@
 // 범위 밖 값은 경계 오류('core 인자 JSON 을 읽을 수 없습니다: …')가 나거나 JSON.stringify 가 바꾼 값(Date 는 문자열, 함수는 빠짐 등)으로 계산된다.
 // 서버는 신뢰 경계에서 짝 없는 서로게이트를 거른다
 import { WASM_BASE64 } from '../../wasm/bytes.js';
-import init, { __wbg_reset_state, call } from '../../wasm/tdm_core_wasm.js';
+import init, { __wbg_reset_state, call, initSync } from '../../wasm/tdm_core_wasm.js';
 import { ApplyFailure, DigitLeadingNameError, DmsParseError, LexError, ParseError, UnsafeValueError } from '../errors';
 
 // src 타입 검사(tsconfig.src.json)는 DOM·node 타입 없이 ES2023 lib 만 쓰므로 전역 atob 이 선언되어 있지 않다.
 // 실행 환경(Node 16+·브라우저)은 전역으로 제공하므로 선언만 둔다
 declare function atob(data: string): string;
+// WebAssembly 전역도 같은 까닭으로 선언되어 있지 않다. 쓰는 것만 선언한다
+declare const WebAssembly: { compile(bytes: Uint8Array): Promise<object> };
 
 // base64 → WASM 바이트. Uint8Array.from(문자열, 콜백)은 약 200만 자를 반복자·콜백으로 돌아 80 ms 넘게 걸려 인덱스로 채운다 (3 ms 안팎, 최종 리뷰 M-2)
 function wasmBytes(): Uint8Array {
@@ -19,7 +21,17 @@ function wasmBytes(): Uint8Array {
   return bytes;
 }
 
-await init({ module_or_path: wasmBytes() });
+// 모듈은 한 번만 컴파일한다. 인스턴스를 새로 만들 때(트랩 뒤·메모리가 클 때) __wbg_reset_state 는 이 모듈로 인스턴스만 만든다 — base64 를 다시 풀지 않는다
+const wasmModule = await WebAssembly.compile(wasmBytes());
+await init({ module_or_path: wasmModule });
+
+// WASM 메모리는 늘기만 하고 줄지 않는다. 호출이 끝났을 때 이보다 크면 인스턴스를 새로 만들어, 큰 호출 한 번의 최고점이 프로세스·탭에 남지 않게 한다 (최종 리뷰 I-2).
+// shortcut: 버린 인스턴스의 메모리는 GC 가 거둘 때까지 남고 문턱을 넘는 호출은 메모리를 처음부터 다시 늘린다 — 큰 호출이 잇따르면 GC 전까지 RSS 가 더 높고
+// 호출이 느리다(final-fix-report I-2). 그것이 문제가 되면 호출이 없는 동안에만 새로 만들게 바꾼다
+const WASM_MEMORY_RESET_BYTES = 256 * 1024 * 1024;
+
+// 지금 인스턴스의 메모리 바이트 수. 인스턴스를 새로 만들면 exports 가 바뀌므로 init 결과를 들고 있지 않고 initSync 로 받는다 (인스턴스가 있으면 만들지 않고 그것을 돌려준다)
+export const wasmMemoryBytes = (): number => initSync({ module: wasmModule }).memory.buffer.byteLength;
 
 type MakeError = (message: string, extra: Record<string, unknown>) => Error;
 type Envelope = { ok: unknown } | { err: { kind: string; message: string; [field: string]: unknown } };
@@ -41,8 +53,8 @@ export function registerErrorClass(kind: string, make: MakeError): void {
   errorClasses.set(kind, make);
 }
 
-// 인자는 JSON 으로 넘긴다 (undefined 속성은 빠지고 배열 항목은 null 이 된다)
-export function callRust(name: string, args: unknown[]): unknown {
+// 인자는 JSON 으로 넘긴다 (undefined 속성은 빠지고 배열 항목은 null 이 된다). memoryResetBytes 는 시험이 낮춘다
+export function callRust(name: string, args: unknown[], memoryResetBytes = WASM_MEMORY_RESET_BYTES): unknown {
   const argsJson = JSON.stringify(args);
   let out: string;
   try {
@@ -50,6 +62,7 @@ export function callRust(name: string, args: unknown[]): unknown {
   } catch (trap) {
     throw trapped(name, trap);
   }
+  if (wasmMemoryBytes() > memoryResetBytes) releaseMemory();
   const envelope = JSON.parse(out) as Envelope;
   if ('ok' in envelope) return envelope.ok;
   const { kind, message, ...extra } = envelope.err;
@@ -64,6 +77,16 @@ export function routed<A extends unknown[], R>(name: string, revive?: (value: un
     const value = callRust(name, args);
     return revive ? revive(value, ...args) : (value as R);
   };
+}
+
+// 큰 호출 뒤 메모리를 돌려준다: 트랩 복구와 같은 길(__wbg_reset_state)로 인스턴스를 새로 만든다. 결과(out)는 이미 JS 문자열이라 그대로다.
+// 다시 만들지 못해도 옛 인스턴스는 멀쩡하므로(메모리만 크다) 이 호출의 결과를 버리지 않는다 — 다음 호출이 다시 해 본다
+function releaseMemory(): void {
+  try {
+    __wbg_reset_state();
+  } catch {
+    // 위의 까닭으로 오류를 올리지 않는다: 올리면 메모리를 돌려주지 못한 뒤의 호출이 모두 실패한다
+  }
 }
 
 // panic 은 트랩으로 끝나 인스턴스(메모리·스택)를 더 믿을 수 없다. 새로 만들어 다음 호출에 쓴다
