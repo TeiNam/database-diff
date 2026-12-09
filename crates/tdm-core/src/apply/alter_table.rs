@@ -135,9 +135,9 @@ fn apply_clauses(
     let known = st.origins.provenance.get(&before.name);
     let flagged = without_names(&classify_fk_indexes(&before, known)?, &touched);
     let (columns, shares) = take_columns(&mut before, columns, clauses);
-    let before = &before;
     // 5) 키 삭제 → 컬럼 변화 반영 (지우는 컬럼만 쓰는 CHECK 도 함께) → 인덱스 이름 변경·가시성
-    let t = keep_keys(before, columns, clauses, &dropped, &renamed)?;
+    let t = keep_keys(&mut before, columns, clauses, &dropped, &renamed)?;
+    let before = &before;
     let t = rename_indexes(st, drop_sole_column_checks(t, &dropped), &renames)?;
     let (t, targets) = set_visibility(t, clauses)?;
     let (t, existing) = add_constraints(st, before, t, clauses, &flagged, &renames)?; // 6)
@@ -197,7 +197,7 @@ fn set_visibility(t: Table, clauses: &[Clause]) -> Result<(Table, Vec<&str>), Co
 /// 단계 5) 키 삭제 → 남은 키에 컬럼 삭제·이름 변경 반영 → 바꾼 컬럼의 키 파트 길이·타입 맞춤. 같은 문장에서 지우고 같은 이름으로 다시 더한 컬럼의 키 파트는
 /// 새 컬럼에 남는다 (컬럼 이름이 같아졌을 뿐인 CHANGE·RENAME COLUMN 대상에는 안 남는다 — MySQL 8.0.46·8.4.11 실측)
 fn keep_keys(
-    before: &Table,
+    before: &mut Table,
     columns: Vec<Column>,
     clauses: &[Clause],
     dropped: &IndexSet<String>,
@@ -231,28 +231,29 @@ fn keep_keys(
     refit_key_parts(t, &changed)
 }
 
-/// TS `{ ...before, columns }`: 컬럼만 바꾼 사본 (컬럼은 다시 복사하지 않는다)
-fn with_columns(before: &Table, columns: Vec<Column>) -> Table {
+/// TS `{ ...before, columns }`: 컬럼만 바꾼 테이블. 뒤 단계가 문장 앞 테이블에서 읽는 것(이름·컬럼·키·FK)만 복사하고 나머지(CHECK·옵션·파티션 …)는
+/// 옮긴다 — TS 는 나눠 써서 문장마다 CHECK 식·파티션 정의를 복사하지 않는다 (Task 14: 파티션 8,192개 × 작은 ALTER 많이가 14.5 초였다)
+fn with_columns(before: &mut Table, columns: Vec<Column>) -> Table {
     Table {
         kind: before.kind,
         name: before.name.clone(),
         columns,
         indexes: before.indexes.clone(),
         foreign_keys: before.foreign_keys.clone(),
-        checks: before.checks.clone(),
-        options: before.options.clone(),
-        partition: before.partition.clone(),
+        checks: std::mem::take(&mut before.checks),
+        options: std::mem::take(&mut before.options),
+        partition: before.partition.take(),
         fidelity: before.fidelity,
-        unknown: before.unknown.clone(),
-        comparable_options: before.comparable_options.clone(),
-        parse_error: before.parse_error.clone(),
-        raw_ddl: before.raw_ddl.clone(),
+        unknown: before.unknown.take(),
+        comparable_options: before.comparable_options.take(),
+        parse_error: before.parse_error.take(),
+        raw_ddl: before.raw_ddl.take(),
     }
 }
 
 /// 단계 6) 키 추가와 FK 자동 인덱스. 버려지지 않는 키만 세어도 64개를 넘으면 1069 — 이 문장의 키(더한 키·DROP COLUMN 으로 줄어든 키)가 FK 자동 인덱스를 대신하는지 본 뒤 붙인다.
 /// 이름 없는 FK 번호는 이 문장 앞의 FK 이름(지우는 것 포함) 기준이고, FK 를 더했으면 SHOW CREATE 순서(이름 순)로 다시 놓는다.
-/// 둘째 값: 문장 앞부터 있던 키의 수 (새 키 목록의 앞쪽 — sort_indexes)
+/// 둘째 값: 문장 앞부터 있던 키의 수 (새 키 목록의 앞쪽 — index_order)
 fn add_constraints(
     st: &mut State,
     before: &Table,

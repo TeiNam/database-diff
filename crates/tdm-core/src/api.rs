@@ -22,10 +22,10 @@ use crate::suggest::TargetSuggestion;
 /// 영역(모듈) 하나의 공개 함수 분기: 아는 이름이면 `Some(결과)`, 모르면 `None`
 type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
 
-/// 영역 목록. 영역을 옮기면 그 모듈의 `dispatch` 를 한 줄 더한다
+/// 영역 목록. 공개 함수를 더하면 그 모듈의 `dispatch` 를 한 줄 더하고, TS 래퍼는 packages/core/src/rust/<주석의 이름> 에 둔다
 const AREAS: &[Dispatch] = &[
-    crate::apply::dispatch,          // apply/index.ts
-    crate::apply::session::dispatch, // apply/session.ts
+    crate::apply::dispatch,          // apply.ts
+    crate::apply::session::dispatch, // session.ts
     canonical::dispatch,             // canonical.ts
     comment_text::dispatch,          // comment-text.ts
     crate::ddl::dispatch,            // ddl.ts
@@ -52,14 +52,62 @@ pub(crate) fn to_json<T: Serialize>(name: &str, value: &T) -> Result<Value, Core
         .map_err(|e| CoreError::error(format!("core 결과를 JSON 으로 쓸 수 없습니다: {name}: {e}")))
 }
 
-/// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다, packages/core/test/shadow.test.ts·types-roundtrip.test.ts)
+/// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다, packages/core/test/runtime.test.ts·test/oracle.ts)
 fn test_hooks(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
     match name {
         "__error_for_test" => Some(Err(error_for_test(args))),
         "__roundtrip_for_test" => Some(roundtrip_for_test(name, args)),
         "__constants_for_test" => Some(Ok(constants_for_test())),
+        "__split_statements_for_test" => Some(split_statements_for_test(name, args)),
+        "__tokenize_for_test" => Some(tokenize_for_test(name, args)),
+        "__is_single_statement_for_test" => Some(is_single_statement_for_test(name, args)),
         _ => None,
     }
+}
+
+// 아래 셋은 TS 시험의 판정 도구다 (TS 구현을 지운 뒤, Task 14): 생성 DDL 을 문장으로 나눠 실 MySQL 에 보내고, 주석 부분에 토큰이 없는지·실행 문장이 한 문장인지 본다
+
+/// `__split_statements_for_test(text)`: TS `splitStatements` 와 같은 `{ddl, line}[]`
+fn split_statements_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
+    let text: String = read_arg(name, args.first().unwrap_or(&Value::Null))?;
+    let statements = crate::parse_dump::split_statements(&text)?;
+    Ok(Value::Array(
+        statements
+            .into_iter()
+            .map(|s| json!({ "ddl": s.ddl, "line": s.line }))
+            .collect(),
+    ))
+}
+
+/// `__tokenize_for_test(text)`: 토큰의 종류와 값 `{t, v}[]` (TS `Token` 의 `t`·`v`)
+fn tokenize_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
+    let text: String = read_arg(name, args.first().unwrap_or(&Value::Null))?;
+    let tokens = crate::lexer::tokenize(&text)?;
+    Ok(Value::Array(
+        tokens
+            .into_iter()
+            .map(|token| json!({ "t": token_type_name(token.t), "v": token.v }))
+            .collect(),
+    ))
+}
+
+/// TS `TokenType`
+fn token_type_name(t: crate::lexer::TokenType) -> &'static str {
+    use crate::lexer::TokenType;
+    match t {
+        TokenType::Ident => "ident",
+        TokenType::String => "string",
+        TokenType::Number => "number",
+        TokenType::Word => "word",
+        TokenType::Op => "op",
+    }
+}
+
+/// `__is_single_statement_for_test(body)`: 문장 본문(StatementBody)이 모든 읽기 모드에서 한 문장인지
+fn is_single_statement_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
+    let body: crate::ddl_alter::StatementBody =
+        read_arg(name, args.first().unwrap_or(&Value::Null))?;
+    crate::statement_check::is_single_statement(&body).map(Value::Bool)
 }
 
 /// `__error_for_test(kind, message, extra?)`: 그 종류의 오류. 모르는 종류는 `Error`
@@ -245,6 +293,51 @@ mod tests {
                 r#"["DmsWarning",{"ruleId":"1","code":"weird","message":"m"}]"#
             ),
             r#"{"err":{"kind":"Error","message":"core 인자 JSON 을 읽을 수 없습니다: __roundtrip_for_test: unknown variant `weird`, expected one of `unsupported`, `duplicate`, `invalid`, `conflict`"}}"#
+        );
+    }
+
+    #[test]
+    fn split_statements_for_test_returns_ddl_and_line() {
+        // 문자열 안의 ';' 는 문장 끝이 아니다. 줄은 1부터
+        assert_eq!(
+            call(
+                "__split_statements_for_test",
+                r#"["CREATE TABLE `a` (`x` int COMMENT 'a;b');\n\nDROP TABLE `b`;\n"]"#
+            ),
+            r#"{"ok":[{"ddl":"CREATE TABLE `a` (`x` int COMMENT 'a;b')","line":1},{"ddl":"DROP TABLE `b`","line":3}]}"#
+        );
+    }
+
+    #[test]
+    fn tokenize_for_test_returns_type_and_value() {
+        // 주석은 토큰이 아니고, 값은 따옴표·이스케이프를 푼 것이다
+        assert_eq!(
+            call(
+                "__tokenize_for_test",
+                r#"["-- x\nSELECT `a``b`, 'c' /* y */ 1"]"#
+            ),
+            r#"{"ok":[{"t":"word","v":"SELECT"},{"t":"ident","v":"a`b"},{"t":"op","v":","},{"t":"string","v":"c"},{"t":"number","v":"1"}]}"#
+        );
+        assert!(
+            call("__tokenize_for_test", r#"["'a"]"#).starts_with(r#"{"err":{"kind":"LexError","#)
+        );
+    }
+
+    #[test]
+    fn is_single_statement_for_test_judges_statement_body() {
+        let judge = |body: &str| call("__is_single_statement_for_test", &format!("[{body}]"));
+        assert_eq!(
+            judge(r#"{"sql":"DROP TABLE `a`","comment":false}"#),
+            r#"{"ok":true}"#
+        );
+        assert_eq!(
+            judge(r#"{"sql":"DROP TABLE `a`; DROP TABLE `b`","comment":false}"#),
+            r#"{"ok":false}"#
+        );
+        // 주석 문장은 실행하지 않으므로 늘 한 문장이다
+        assert_eq!(
+            judge(r#"{"sql":"-- a; b","comment":true}"#),
+            r#"{"ok":true}"#
         );
     }
 

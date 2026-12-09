@@ -2,7 +2,7 @@
 
 English | [한국어](README.ko.md)
 
-A TypeScript package that reads td-export dumps (`.sql`, `.md`) into a schema model, compares two versions, and generates the MySQL 8.0/8.4 DDL that turns BASE into TARGET. Functions moved to Rust run as WebAssembly embedded in the package (`crates/`, built by `npm run build:wasm`). It has no runtime dependencies and does not use `node:` modules, so it runs on both the server and in the browser. The app only displays the generated DDL and lets you copy it; it never executes it.
+A package that reads td-export dumps (`.sql`, `.md`) into a schema model, compares two versions, and generates the MySQL 8.0/8.4 DDL that turns BASE into TARGET. The implementation is the Rust core (`crates/tdm-core`), built to WebAssembly by `npm run build:wasm` and embedded in the package. The TypeScript side holds the types, constants, error classes, and wrappers that pass the arguments to it as JSON. It has no runtime dependencies and does not use `node:` modules, so it runs on both the server and in the browser; a browser that blocks WebAssembly (a Content-Security-Policy without `'wasm-unsafe-eval'`, or WebAssembly turned off) cannot load it. The app only displays the generated DDL and lets you copy it; it never executes it.
 
 ## Public API
 

@@ -1,11 +1,6 @@
 // ALTER TABLE — FK 가 만드는 인덱스의 이름 충돌과 지운 FK 이름 (MySQL 8.0.46·8.4.11 실측)
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src';
-// 판정 2 시험만 TS 구현과 Rust 를 따로 부른다 (아래 '손으로 고친 덤프')
-import { applyScript as tsApplyScript } from '../../src/apply';
-import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src';
-import { callRust } from '../../src/rust/runtime';
+import { applyScript, parseSqlDump, type SchemaModel, type Table } from '../../src';
 import { tdExport } from '../helpers';
 
 const tbl = (r: { model: SchemaModel }, name: string): Table => r.model.tables.find((t) => t.name === name)!;
@@ -82,8 +77,8 @@ describe('ALTER TABLE — FK 자동 인덱스 이름 충돌', () => {
   });
 });
 
-// 손으로 고친 덤프 (Task 11 리뷰 판정): 컬럼 없는 FK·없는 컬럼의 SET NULL FK 가 있는 테이블의 ALTER 는 TS 에서 TypeError 고, Rust 는 문장 거부(ApplyFailure)가 아닌
-// 경계 오류(Error)다 (판정 2). routed 를 거치면 그림자 모드가 불일치로 바꾸므로 TS 구현과 callRust 를 따로 부른다. 그 키를 읽지 않는 RENAME TABLE 은 둘 다 받는다
+// 손으로 고친 덤프 (Task 11 리뷰 판정): 컬럼 없는 FK·없는 컬럼의 SET NULL FK 가 있는 테이블의 ALTER 는 문장 거부({ ok: false })가 아니라
+// 경계 오류(Error)를 던진다 (판정 2, 옛 TS 구현은 TypeError). 그 키를 읽지 않는 RENAME TABLE 은 받는다
 describe('ALTER TABLE — 손으로 고친 덤프의 FK 컬럼', () => {
   const MEMBER = 'CREATE TABLE `member` (\n  `id` int unsigned NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;';
   const orders = (fk: string) => parseSqlDump(tdExport(`${MEMBER}\n\nCREATE TABLE \`orders\` (\n  \`id\` int NOT NULL AUTO_INCREMENT,\n  \`member_id\` int unsigned DEFAULT NULL,\n  PRIMARY KEY (\`id\`),\n  KEY \`member_id\` (\`member_id\`),\n  ${fk}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;`)).model;
@@ -100,11 +95,10 @@ describe('ALTER TABLE — 손으로 고친 덤프의 FK 컬럼', () => {
   it.each([
     'CONSTRAINT `orders_ibfk_1` FOREIGN KEY () REFERENCES `member` (`id`)',
     'CONSTRAINT `orders_ibfk_1` FOREIGN KEY (`nope`) REFERENCES `member` (`id`) ON DELETE SET NULL',
-  ])('ALTER 는 TS 에서 TypeError, Rust 에서 ApplyFailure 가 아닌 Error 다: %s', (fk) => {
+  ])('ALTER 는 ApplyFailure 가 아닌 Error 를 던진다: %s', (fk) => {
     const model = orders(fk);
     for (const script of ['ALTER TABLE orders ADD x INT;', "ALTER TABLE orders COMMENT = 'c';"]) {
-      expect(thrown(() => tsApplyScript(model, script, OPTS)), script).toBeInstanceOf(TypeError);
-      expect((thrown(() => callRust('applyScript', [model, script, OPTS])) as Error).constructor, script).toBe(Error);
+      expect((thrown(() => applyScript(model, script, OPTS)) as Error).constructor, script).toBe(Error);
     }
     expect(applyScript(model, 'RENAME TABLE orders TO o2;', OPTS).ok).toBe(true);
   });

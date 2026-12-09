@@ -15,7 +15,9 @@ pub use fk::{
     FkIndexRequest, add_foreign_key, add_keys, check_now_not_null, check_set_null_fks,
     ensure_fk_indexes,
 };
-pub use order::{KeyOrderContext, index_order, reorder_indexes, sort_indexes};
+#[cfg(test)]
+pub use order::sort_indexes;
+pub use order::{KeyOrderContext, index_order, reorder_indexes};
 
 use crate::apply::def_parser::is_digits;
 use crate::apply::normalize_mysql::{
@@ -153,13 +155,15 @@ pub fn is_sole_column_check(k: &Check, dropped: &IndexSet<String>) -> bool {
     columns.len() == 1 && columns.first().is_some_and(|c| dropped.contains(c))
 }
 
-/// 지우는 컬럼만 쓰는 CHECK 를 뺀 테이블
+/// 지우는 컬럼만 쓰는 CHECK 를 뺀 테이블. 지우는 컬럼이 없으면 식을 읽지 않고 그대로 돌려준다 (문장마다 모든 CHECK 식을 토큰으로 나누지 않는다)
 pub fn drop_sole_column_checks(t: Table, dropped: &IndexSet<String>) -> Table {
+    if dropped.is_empty() {
+        return t;
+    }
     let checks = t
         .checks
-        .iter()
+        .into_iter()
         .filter(|k| !is_sole_column_check(k, dropped))
-        .cloned()
         .collect();
     Table { checks, ..t }
 }

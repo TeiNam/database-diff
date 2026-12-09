@@ -1,6 +1,6 @@
 //! 테스트 하네스: apply/mod.rs 의 apply_script 차례로 문장을 나누고 문장마다 실제 검사(apply::check_statement — TS applyStatement 의 앞부분)를 부른다.
 //! 처리기(ALTER·SET·CREATE TABLE …)는 다른 모듈의 것이라 빼고 루틴·뷰 문장만 적용하며 (apply_objects), 세션 값은 상태(st.sql_mode …)에 바로 둔다.
-//! 실제 apply_script 와 견주는 것은 TS 테스트('../src' 의 그림자 모드)와 apply/tests.rs 의 TS 값 표다
+//! 실제 apply_script 를 지나는 것은 TS 테스트('../src' 래퍼)와 apply/tests.rs 의 TS 값 표다
 use crate::apply::client_comment::hint_command_after_last;
 use crate::apply::object_stmt::{create_routine, drop_routine, drop_view, is_create_routine};
 use crate::apply::state::test_support::empty_state;

@@ -34,7 +34,8 @@ pub struct KeyOrderContext<'a> {
 const UNKNOWN_NULL: i8 = -1;
 type KeyRank = [i8; 5];
 
-/// 키를 MySQL 이 저장하는 순서로 (입력 테이블은 그대로다)
+/// 키를 MySQL 이 저장하는 순서로 (입력 테이블은 그대로다). 제품 경로는 index_order + reorder_indexes 이고 이 함수는 시험에서만 쓴다
+#[cfg(test)]
 pub fn sort_indexes(t: &Table, ctx: Option<&KeyOrderContext<'_>>) -> Result<Vec<Index>, CoreError> {
     let at = index_order(t, ctx)?;
     Ok(at
@@ -53,7 +54,7 @@ pub fn reorder_indexes(t: Table, order: &[usize]) -> Table {
     Table { indexes, ..t }
 }
 
-/// sort_indexes 의 순서: MySQL 이 저장하는 차례로 놓은 t.indexes 의 자리
+/// MySQL 이 저장하는 차례로 놓은 t.indexes 의 자리
 pub fn index_order(t: &Table, ctx: Option<&KeyOrderContext<'_>>) -> Result<Vec<usize>, CoreError> {
     // 키 파트마다 컬럼 목록을 훑지 않는다 (리뷰 4회차 M-2)
     let mut columns = ColumnLookup::new(&t.name, &t.columns);

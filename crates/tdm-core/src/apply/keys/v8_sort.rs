@@ -1,4 +1,4 @@
-//! V8 Array.prototype.sort 를 그대로 옮긴다 (node 24 = V8 13.6, third_party/v8/builtins/array-sort.tq 의 TimSort). sort_indexes 의 비교 함수는
+//! V8 Array.prototype.sort 를 그대로 옮긴다 (node 24 = V8 13.6, third_party/v8/builtins/array-sort.tq 의 TimSort). index_order 의 비교 함수는
 //! 전순서가 아니어서(문장 앞 키끼리 원래 순서를 지키는 규칙) 결과가 정렬 알고리즘에 달린다 (판정 9). 배포(node:24-bookworm-slim)·CI 는 node 24 다 —
 //! node 26 은 8개 미만을 BinaryInsertionSort 하나로 정렬해 결과가 다를 수 있다. 원소는 자리(usize) 같은 Copy 값이고 less(a, b) 는 V8 의 `Compare(a, b) < 0` 이다
 use std::cmp::min;

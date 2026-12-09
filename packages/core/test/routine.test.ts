@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl } from '../src';
-import type { Routine, SchemaModel } from '../src/model';
-import { normalizeDdl } from '../src/normalize';
-import { splitDump, splitStatements } from '../src/parse-dump';
-import { parseMdDump } from '../src';
-import { parseRoutine } from '../src/parse-routine';
-import { diffSchemas, parseSqlDump, printRoutine } from '../src';
+import { diffSchemas, generateDdl, parseMdDump, parseSqlDump, printRoutine, renderDdl, type Routine, type SchemaModel } from '../src';
 import { fixture, sample } from './helpers';
 
 const MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
@@ -17,83 +11,9 @@ const routineBlock = (ddl: string, mode = MODE) =>
   `SET @OLD_ROUTINE_SQL_MODE = @@SQL_MODE, SQL_MODE = '${mode}';\nDELIMITER ;;\n${ddl};;\nDELIMITER ;\nSET SQL_MODE = @OLD_ROUTINE_SQL_MODE;\n`;
 const dump = (...routines: string[]) => parseSqlDump(`/* Database : s */\n${routines.join('')}CREATE TABLE \`t\` (\n  \`a\` int\n);\n`);
 const model = (...routines: Routine[]): SchemaModel => ({ name: 's', tables: [], views: [], routines });
-const fn = (over: Partial<Routine> = {}): Routine => ({ ...parseRoutine(TAX), sqlMode: MODE, ...over });
-
-describe('splitStatements: DELIMITER', () => {
-  it('DELIMITER ;; 구간은 ;; 로 끝을 찾고, 문자열 안 ;; 와 본문 안 ; 는 무시하고, DELIMITER ; 로 돌아온다', () => {
-    const text = "SET @x = 1;\nDELIMITER ;;\nCREATE PROCEDURE `p`()\nBEGIN SELECT 'a;;b'; SELECT 2; END;;\nDELIMITER ;\nCREATE TABLE `t` (`a` int);\n";
-    expect(splitStatements(text)).toEqual([
-      { ddl: 'SET @x = 1', line: 1 },
-      { ddl: "CREATE PROCEDURE `p`()\nBEGIN SELECT 'a;;b'; SELECT 2; END", line: 3 },
-      { ddl: 'CREATE TABLE `t` (`a` int)', line: 6 },
-    ]);
-  });
-
-  it('주석 안의 구분자와 다른 구분자($$)도 처리한다', () => {
-    const text = 'DELIMITER $$\nCREATE PROCEDURE `p`() BEGIN /* $$ */ SELECT 1; END $$\ndelimiter ;\nSELECT 2;\n';
-    expect(splitStatements(text).map((s) => s.ddl)).toEqual(['CREATE PROCEDURE `p`() BEGIN /* $$ */ SELECT 1; END', 'SELECT 2']);
-  });
-
-  // mysql 클라이언트(com_delimiter·get_arg)는 인자를 따옴표(' " `)로 감쌌으면 짝 따옴표 안을, 아니면 첫 공백(' ') 앞까지를 구분자로 읽고 줄의 나머지는 버린다
-  // (8.4.11 실측: 'DELIMITER $$ -- 시작'·'# 시작' 은 $$, CRLF 의 \r 은 줄 끝). 줄 나머지를 통째로 구분자로 삼으면 그 글이 다시 나오지 않아 파일 끝까지가
-  // 한 덩어리가 된다 (리뷰 1회차 I-2)
-  it.each([
-    ['뒤에 -- 주석', 'DELIMITER $$ -- 프로시저 시작', '$$'],
-    ['뒤에 # 주석', 'DELIMITER $$ # 프로시저', '$$'],
-    ['작은따옴표', "DELIMITER '$$'", '$$'],
-    ['큰따옴표와 뒤 주석', 'DELIMITER "//" -- c', '//'],
-    ['백틱', 'DELIMITER `@@`', '@@'],
-    ['CRLF', 'DELIMITER $$\r', '$$'],
-  ])('DELIMITER 인자는 mysql 클라이언트처럼 읽는다: %s', (_name, line, delimiter) => {
-    const text = `${line}\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND${delimiter}\nDELIMITER ;\nALTER TABLE member ADD COLUMN nick VARCHAR(20);\nDROP TABLE orders;\n`;
-    expect(splitStatements(text).map((s) => s.ddl)).toEqual(['CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND', 'ALTER TABLE member ADD COLUMN nick VARCHAR(20)', 'DROP TABLE orders']);
-  });
-
-  // 공백이 없으면 주석 표지도 구분자의 일부다 (8.4.11 실측: 'DELIMITER $$#x' 는 '$$#x', 탭은 인자를 끝내지 않아 'DELIMITER $$<탭>--' 는 '$$<탭>--').
-  // 문장 나누기는 토큰으로 구분자를 찾으므로 주석 표지가 든 구분자는 찾지 못한다 — 다른 자리에서 끊지 않고 파일 끝까지 끝나지 않은 문장 하나로 남는다
-  it.each([['$$#x'], ['$$\t--']])('주석 표지가 든 구분자 %j 는 찾지 못해 끝나지 않은 문장 하나로 남는다', (delimiter) => {
-    const text = `DELIMITER ${delimiter}\nCREATE PROCEDURE p() BEGIN SELECT 1; END${delimiter}\nDELIMITER ;\nDROP TABLE orders;\n`;
-    expect(splitDump(text).map((s) => s.terminated)).toEqual([false]);
-  });
-});
-
-describe('parseRoutine', () => {
-  it('함수: 파라미터·RETURNS·특성·본문을 나누고 DEFINER는 버린다', () => {
-    expect(parseRoutine(TAX)).toEqual({
-      kind: 'function', name: 'tax', params: 'a decimal(10,2)', returns: 'decimal(10,2)',
-      characteristics: { deterministic: true, comment: '세금 10%' }, body: 'BEGIN RETURN a * 0.1; END',
-    });
-  });
-
-  it('프로시저: 모든 특성(순서 무관)을 읽는다', () => {
-    const r = parseRoutine("CREATE PROCEDURE p2(INOUT x int, IN y varchar(5) charset latin1) LANGUAGE SQL NOT DETERMINISTIC SQL SECURITY INVOKER READS SQL DATA COMMENT 'it''s' SELECT x");
-    expect(r).toEqual({
-      kind: 'procedure', name: 'p2', params: 'INOUT x int, IN y varchar(5) charset latin1',
-      characteristics: { deterministic: false, dataAccess: 'READS SQL DATA', security: 'INVOKER', comment: "it's", language: 'SQL' }, body: 'SELECT x',
-    });
-  });
-
-  it('RETURNS 의 문자셋·콜레이션까지 타입으로 본다', () => {
-    const r = parseRoutine('CREATE FUNCTION `f`() RETURNS varchar(20) CHARSET utf8mb4 COLLATE utf8mb4_bin\n    NO SQL\nRETURN \'a\'');
-    expect([r.returns, r.characteristics.dataAccess, r.body]).toEqual(['varchar(20) CHARSET utf8mb4 COLLATE utf8mb4_bin', 'NO SQL', "RETURN 'a'"]);
-  });
-
-  it('본문이 없으면 오류', () => {
-    expect(() => parseRoutine('CREATE PROCEDURE `p`() COMMENT \'x\'')).toThrow('본문');
-  });
-});
-
-describe('printRoutine', () => {
-  it('SHOW CREATE 형식으로 다시 찍는다 (DEFINER 없이) — 왕복', () => {
-    for (const ddl of [TAX, MARK_PAID]) expect(printRoutine(parseRoutine(ddl))).toBe(normalizeDdl(ddl));
-  });
-
-  it('특성 순서: 데이터 접근, DETERMINISTIC, SQL SECURITY INVOKER, COMMENT (기본값은 찍지 않는다)', () => {
-    const r = parseRoutine("CREATE PROCEDURE `p`() COMMENT 'c' SQL SECURITY INVOKER DETERMINISTIC READS SQL DATA SELECT 1");
-    expect(printRoutine(r)).toBe("CREATE PROCEDURE `p`()\n    READS SQL DATA\n    DETERMINISTIC\n    SQL SECURITY INVOKER\n    COMMENT 'c'\nSELECT 1");
-    expect(printRoutine(parseRoutine('CREATE PROCEDURE `p`() SQL SECURITY DEFINER NOT DETERMINISTIC LANGUAGE SQL SELECT 1'))).toBe('CREATE PROCEDURE `p`()\nSELECT 1');
-  });
-});
+// 루틴 DDL 하나를 덤프 파서로 읽는다 (SQL_MODE 설정 없이 읽으므로 sqlMode 가 없다). 루틴 파서 자체의 경우는 Rust 시험이 본다 (parse_routine.rs·parse_dump/tests.rs)
+const readRoutine = (ddl: string): Routine => parseSqlDump(`DELIMITER ;;\n${ddl};;\nDELIMITER ;\n`).model.routines[0];
+const fn = (over: Partial<Routine> = {}): Routine => ({ ...readRoutine(TAX), sqlMode: MODE, ...over });
 
 describe('parseSqlDump: 루틴', () => {
   it('td-export 0.1.52 실제 샘플: 테이블 2·뷰 2·루틴 2, 경고 0', () => {
@@ -136,7 +56,7 @@ describe('parseSqlDump: 루틴', () => {
 
 describe('diffSchemas: 루틴', () => {
   it('(종류, 이름) 기준 add/drop, 이름은 대소문자 무시', () => {
-    const proc = parseRoutine(MARK_PAID);
+    const proc = readRoutine(MARK_PAID);
     const d = diffSchemas(model(fn(), proc), model(fn({ name: 'TAX' }), { ...proc, kind: 'function', returns: 'int' }));
     expect(d.routines.map((r) => [r.op, r.kind, r.name])).toEqual([['drop', 'procedure', 'mark_paid'], ['add', 'function', 'mark_paid']]);
     expect(d.routinesUnknown).toBe(false);
@@ -206,7 +126,7 @@ describe('generateDdl: 루틴', () => {
   });
 
   it('변경: 앞쪽에서 DROP ... IF EXISTS, 테이블 변경 뒤·뷰 생성 앞에서 CREATE, 삭제는 DROP', () => {
-    const base: SchemaModel = { ...model(fn(), parseRoutine(MARK_PAID)), tables: parseSqlDump('CREATE TABLE `t` (\n  `a` int\n);').model.tables };
+    const base: SchemaModel = { ...model(fn(), readRoutine(MARK_PAID)), tables: parseSqlDump('CREATE TABLE `t` (\n  `a` int\n);').model.tables };
     const target: SchemaModel = {
       ...model(fn({ body: 'BEGIN RETURN a * 0.2; END' })),
       tables: parseSqlDump('CREATE TABLE `t` (\n  `a` bigint\n);').model.tables,
@@ -245,13 +165,6 @@ describe('리뷰 반영', () => {
     expect(stmts.length).toBeGreaterThan(0);
     expect(stmts.every((s) => s.comment)).toBe(true);
     expect(stmts[0].sql).toContain('-- DROP FUNCTION IF EXISTS `tax`');
-  });
-
-  it('단어에 붙은 구분자(END$$)도 문장 끝으로 본다', () => {
-    const text = 'DELIMITER $$\nCREATE PROCEDURE `p`()\nBEGIN SELECT 1; END$$\nDELIMITER ;\nCREATE TABLE `t` (\n  `a` int\n);\n';
-    expect(splitStatements(text).map((s) => s.ddl)).toEqual(['CREATE PROCEDURE `p`()\nBEGIN SELECT 1; END', 'CREATE TABLE `t` (\n  `a` int\n)']);
-    const { model: m, warnings } = parseSqlDump(text);
-    expect([m.routines.length, m.tables.length, warnings]).toEqual([1, 1, []]);
   });
 
   it('NO_BACKSLASH_ESCAPES 루틴은 그 SQL_MODE 로 읽고, 복원 뒤에는 기본 규칙으로 읽는다', () => {

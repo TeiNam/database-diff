@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src';
-import type { SchemaModel } from '../../src/model';
-import { parseSqlDump } from '../../src';
+import { applyScript, parseSqlDump, type SchemaModel } from '../../src';
 import { tdExport } from '../helpers';
 
 // 파티션 절은 1차 범위 밖이라 만들거나 바꾸지 않지만, 파티션된 기준 테이블(td-export 덤프에 있다)에 다른 ALTER 를 적용할 수는 있다.

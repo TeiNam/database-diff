@@ -89,10 +89,11 @@ docker compose -f docker/compose.yaml exec -it app \
 - Data (SQLite) is stored in `/data` on the `tdm-data` volume.
 - Images are published to GHCR: `docker pull ghcr.io/teinam/database-diff-manager:latest`
 - The compose file publishes the port on `127.0.0.1` only and sets `COOKIE_SECURE=false` for direct HTTP access from this host. To expose it on a LAN, put an HTTPS reverse proxy in front, remove `COOKIE_SECURE` (default `true`), and set `TRUST_PROXY` if needed.
+- The browser runs the core as WebAssembly. The server's Content-Security-Policy allows that with `'wasm-unsafe-eval'` in `script-src`. If a proxy in front adds or replaces the policy without it, or the browser has WebAssembly turned off, the web app does not load.
 
 ## Run locally (Node.js 22.13+, Rust)
 
-Part of the core is written in Rust and runs as WebAssembly, so a local build also needs:
+The core (`@tdm/core`) is written in Rust and runs as WebAssembly, so a local build also needs:
 
 - Rust, installed with [rustup](https://rustup.rs). The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use (or run `rustup toolchain install` in the repository).
 - wasm-bindgen-cli at the version pinned in `crates/tdm-core-wasm/Cargo.toml`: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
@@ -142,7 +143,7 @@ Deleting a Schema or Database requires typing its name, and removes every versio
 
 | Package | Role |
 |---|---|
-| `packages/core` | Parser, printer, diff, DDL generator (zero runtime dependencies, shared by server and browser) — [README](packages/core/README.md) |
+| `packages/core` | Parser, printer, diff, DDL generator, ALTER apply: the Rust core built to WebAssembly and embedded, with TypeScript types and wrappers (zero runtime dependencies, shared by server and browser) — [README](packages/core/README.md) |
 | `crates/` | Rust core (`tdm-core`) and its WebAssembly binding (`tdm-core-wasm`); `npm run build:wasm` embeds it in `packages/core` |
 | `apps/server` | Fastify + node:sqlite API, auth, uploads, serves the built web app — [README](apps/server/README.md) |
 | `apps/web` | React UI (tree, GitHub-style diff, DDL, upload, history, accounts) |

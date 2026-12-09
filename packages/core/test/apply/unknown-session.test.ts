@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 리뷰 10회차 (Claude 참고 5): 값을 모르는 변수(저장 함수 호출 뒤 잊은 사용자 변수, 저장하지 않은 변수, @@global 서버 변수, 바뀐 전역 값을 읽는 DEFAULT)에서 정한
 // 세션 SQL_MODE·TIME_ZONE·FOREIGN_KEY_CHECKS 는 그 SET 에서 거부하지 않고 모르는 값으로 둔다. 그 값에 기대는 뒤 문장만 거부한다:

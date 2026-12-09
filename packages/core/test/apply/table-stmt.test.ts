@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src';
-import { RE_EXPORT } from '../../src/apply/types';
-import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type SchemaModel, type Table } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 const BASE = parseSqlDump(tdExport([
   'CREATE TABLE `member` (\n  `id` int unsigned NOT NULL AUTO_INCREMENT,\n  `email` varchar(100) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;',

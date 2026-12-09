@@ -233,7 +233,7 @@ fn new_table(
 }
 
 /// 키는 쓴 차례대로 들어간다: 컬럼 안 PRIMARY KEY·UNIQUE(column_key_items)는 그 컬럼 정의를 쓴 자리에서, 표 수준 키·FK 는 쓴 자리에서 (ALTER 의 column_keys 와 같다).
-/// SHOW CREATE 의 같은 무리 안 순서가 이 차례다 (sort_indexes). add_keys 가 인덱스 출처(provenance)도 적는다.
+/// SHOW CREATE 의 같은 무리 안 순서가 이 차례다 (index_order). add_keys 가 인덱스 출처(provenance)도 적는다.
 /// explicit_null: NULL 이나 DEFAULT NULL 을 직접 쓴 컬럼 (소문자)
 fn add_table_keys(
     st: &mut State,

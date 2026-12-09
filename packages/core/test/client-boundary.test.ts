@@ -4,12 +4,11 @@
 // 3) optimizer hint 안의 클라이언트 명령 ('\!', '\g', 줄 맨 앞 delimiter)
 // 4) 루틴 본문 뒤에 붙은 바깥 문장 (END; DROP …)
 // 5) 같은 객체의 삭제·재생성 중 한쪽만 수동 확인
+// 판정 함수(한 문장 판정·식 검사)를 직접 부르는 경우는 Rust 시험이 본다 (crates/tdm-core/src/statement_check.rs·sql_safety.rs)
 import { describe, expect, it } from 'vitest';
-import { commentLine, diffSchemas, parseSqlDump } from '../src';
-import { generateDdl, renderDdl, type Statement } from '../src';
-import { splitStatements } from '../src/parse-dump';
-import { assertExpression } from '../src/sql-safety';
-import { isSingleStatement, UNSAFE_IDENTIFIER_REASON } from '../src/statement-check';
+import { commentLine, diffSchemas, generateDdl, parseSqlDump, renderDdl, type Statement } from '../src';
+import { splitStatements } from './oracle';
+import { UNSAFE_IDENTIFIER_REASON } from './helpers';
 import { PRECIOUS } from './injection-fixtures';
 
 const view = (name: string, body: string) => `CREATE ALGORITHM=UNDEFINED DEFINER=\`root\`@\`localhost\` SQL SECURITY DEFINER VIEW \`${name}\` AS ${body};`;
@@ -34,28 +33,6 @@ describe('1. 주석 안의 /* (클라이언트 주석 상태 어긋남)', () => 
     expect(drops(stmts)).toEqual([]);
   });
 
-  it.each([
-    ['블록 주석 안 /*', 'CREATE TABLE `t` (`id` int /* a /* b */)'],
-    ['블록 주석 안 /*!', 'CREATE TABLE `t` (`id` int /* a /*! b */)'],
-    ['hint 안 /*', 'CREATE VIEW `v` AS select /*+ /* */ 1 AS `a`'],
-    ['버전 주석 안 블록 주석', 'CREATE TABLE `t` (`id` int /*!80000 /* x */ */)'],
-    ['버전 주석 안 버전 주석', 'CREATE TABLE `t` (`id` int /*!80000 /*!80000 NULL */ */)'],
-  ])('%s: 한 문장이 아니다', (_, sql) => {
-    expect(isSingleStatement({ sql, comment: false })).toBe(false);
-  });
-
-  it('닫힌 블록 주석·버전 주석·hint 는 그대로 통과한다', () => {
-    for (const sql of ['CREATE TABLE `t` (`id` int /* x */)', 'CREATE TABLE `t` (`id` int) /*!50100 PARTITION BY HASH (`id`) */', 'CREATE VIEW `v` AS select /*+ BKA(`t1`@`select#1`) */ 1 AS `a`']) {
-      expect(isSingleStatement({ sql, comment: false }), sql).toBe(true);
-    }
-  });
-
-  it('식·뷰 본문(allowComments)의 주석 안 /* 는 거부한다', () => {
-    expect(() => assertExpression('select 1 /* /*! */ AS `a`', '뷰 본문', { allowComments: true })).toThrow();
-    expect(() => assertExpression('select /*+ \\! id */ 1', '뷰 본문', { allowComments: true })).toThrow();
-    expect(assertExpression('select 1 /* x */ AS `a`', '뷰 본문', { allowComments: true })).toBe('select 1 /* x */ AS `a`');
-  });
-
   it('루틴 본문 주석 안의 /*! 는 수동 확인', () => {
     const stmts = generated(routine(proc('BEGIN\n  /* /*! */\n  SELECT 1;\nEND')));
     expect(stmts.map((s) => s.comment)).toEqual([true]);
@@ -74,14 +51,6 @@ describe('2. NO_BACKSLASH_ESCAPES 세션·버전 주석 무시 서버', () => {
   ])('%s: 수동 확인', (_, target) => {
     const stmts = generated(target);
     expect(executable(stmts)).toEqual([]);
-  });
-
-  it('높은 버전 주석으로 감춘 ; 는 한 문장이 아니다', () => {
-    expect(isSingleStatement({ sql: "CREATE VIEW `v` AS select 1 /*!99999 ' */ AS a; DROP TABLE precious; -- ' */", comment: false })).toBe(false);
-  });
-
-  it('두 모드에서 같게 읽히는 백슬래시 문자열은 통과한다', () => {
-    expect(isSingleStatement({ sql: "CREATE VIEW `v` AS select 'C:\\\\temp' AS `a`", comment: false })).toBe(true);
   });
 
   it('SQL_MODE 를 모르는 루틴은 두 모드로, 아는 루틴은 그 모드로 읽는다', () => {
@@ -103,10 +72,6 @@ describe('3. optimizer hint 안의 클라이언트 명령', () => {
     ['줄 맨 앞 delimiter', 'select /*+ \ndelimiter $$\n */ 1 AS `a`'],
   ])('%s: 수동 확인', (_, body) => {
     expect(executable(generated(view('v_h', body)))).toEqual([]);
-  });
-
-  it('블록 주석·줄 주석 안의 백슬래시는 클라이언트 명령이 아니다 (통과)', () => {
-    expect(isSingleStatement({ sql: 'CREATE VIEW `v` AS select /* \\! x */ 1 AS `a`', comment: false })).toBe(true);
   });
 });
 
@@ -218,13 +183,5 @@ describe('6. 보수적 이름 규칙', () => {
     const child = tableOf('ch', '`id` int NOT NULL,\n  `pid` int DEFAULT NULL,\n  KEY `pid` (`pid`),\n  CONSTRAINT `fk` FOREIGN KEY (`pid`) REFERENCES `pa` (`id`)');
     const stmts = generated([parent('x#y'), child].join('\n'), [PRECIOUS, parent('x'), child].join('\n'));
     expect(executable(stmts).filter((s) => s.sql.includes('x#y'))).toEqual([]);
-  });
-
-  it("루틴 본문의 래핑 구분자 ';;' (문자열·주석 밖): 수동 확인, 문자열·주석 안이면 실행", () => {
-    const single = (body: string) => isSingleStatement({ sql: routine(proc(body), 'STRICT_TRANS_TABLES'), comment: false, delimited: true });
-    expect(single('BEGIN\n  SELECT 1;;\nEND')).toBe(false);
-    expect(single("BEGIN\n  SELECT ';;';\nEND")).toBe(true);
-    expect(single('BEGIN\n  /* ;; */ SELECT 1;\nEND')).toBe(true);
-    expect(single('BEGIN\n  SELECT 1;\nEND')).toBe(true);
   });
 });

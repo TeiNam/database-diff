@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { DmsParseError, MAX_DMS_RULES, parseDmsMapping } from '../src';
-import { compileSelection, likeMatch } from '../src/dms-mapping';
 import { fixture } from './helpers';
 
 // 룰 하나를 DMS 형식으로 만든다 (object-locator 의 schema-name 기본값 legacy)
@@ -74,35 +73,6 @@ describe('parseDmsMapping: 규칙', () => {
 });
 
 describe('selection', () => {
-  it('% 는 LIKE 처럼 아무 문자열, _ 는 글자 그대로, 대소문자 무시', () => {
-    expect(likeMatch('tb_%', 'TB_PRM')).toBe(true);
-    expect(likeMatch('tb_prm', 'tbxprm')).toBe(false);
-    expect(likeMatch('%', 'anything')).toBe(true);
-  });
-
-  it('룰이 없으면 전부 대상, exclude 가 include 보다 우선', () => {
-    expect(compileSelection(parse([]).mapping)('any')).toBe(true);
-    const { mapping } = parse([sel(1, 'tb_%'), sel(2, 'tb_tmp%', 'exclude')]);
-    expect(['tb_prm', 'tb_tmp_bak', 'audit'].map((t) => compileSelection(mapping)(t))).toEqual([true, false, false]);
-  });
-
-  it('exclude 만 있으면 나머지는 전부 대상', () => {
-    const { mapping } = parse([sel(1, 'tb_tmp%', 'exclude')]);
-    expect(['tb_prm', 'TB_TMP_BAK'].map((t) => compileSelection(mapping)(t))).toEqual([true, false]);
-  });
-
-  it('table-name 이 없는 selection 은 % 로 본다', () => {
-    const { mapping } = parse([rule(1, { 'rule-type': 'selection', 'object-locator': { 'schema-name': 'legacy' }, 'rule-action': 'include' })]);
-    expect(mapping.selection.include).toEqual(['%']);
-    expect(compileSelection(mapping)('x')).toBe(true);
-  });
-
-  it('% 가 많은 패턴도 긴 이름에서 바로 끝난다', () => {
-    const pattern = Array.from({ length: 60 }, () => 'a').join('%') + '%b';
-    expect(likeMatch(pattern, 'a'.repeat(5000))).toBe(false);
-    expect(likeMatch('a%%%b', 'aXb')).toBe(true);
-  });
-
   it('너무 긴 패턴의 룰은 invalid 경고로 무시한다', () => {
     const { mapping, warnings } = parse([sel(1, 'a'.repeat(257))]);
     expect(mapping.selection.include).toEqual([]);

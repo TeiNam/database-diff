@@ -597,6 +597,38 @@ mod tests {
         split
     }
 
+    /// TS split-performance.test.ts 'ALTER 적용 splitForApply — %s' 4개 (Task 14 에서 옮김): 리뷰 15회차 R15-1·R15-2·Claude F5.
+    /// 고치기 전에는 한 줄에 되풀이한 DELIMITER 단어마다 줄 처음까지 되짚고, 긴 구분자의 같은 앞부분을 토큰마다 다시 견줘 제곱 시간이었다
+    #[test]
+    fn million_char_delimiter_scripts_split_in_time() {
+        // 구분자로 바꾼 DELIMITER 단어를 한 줄에 되풀이한다 — 단어마다 문장 없는 덩어리가 끝난다 (Codex R15-1)
+        let head = "ALTER TABLE member COMMENT 'x';\nDELIMITER DELIMITER\n/*a*/ ";
+        let unit = "DELIMITER ";
+        let count = (MAX - head.len()) / unit.len();
+        let pad = " ".repeat(MAX - head.len() - count * unit.len());
+        let repeated_word = format!("{head}{}{pad}", unit.repeat(count));
+        // 10,001자 구분자의 앞 10,000자('!')를 연산자 토큰으로 되풀이한다 (Codex R15-2)
+        let head = format!("DELIMITER {}x\nSELECT ", "!".repeat(10_000));
+        let long_prefix = format!("{head}{};", "!".repeat(MAX - head.len() - 1));
+        // ';DELIMITER' 를 한 줄에 되풀이한다 (Claude F5)
+        let chunks = format!(
+            "ALTER TABLE member ADD a INT;\n{}",
+            ";DELIMITER".repeat(99_997)
+        );
+        // 긴 구분자의 앞뒤 부분('a')으로 된 단어 하나 — 단어 안의 구분자 찾기
+        let half = "a".repeat(20_000);
+        let head = format!("DELIMITER {half}b{half}\nSELECT ");
+        let in_word = format!("{head}{};", "a".repeat(MAX - head.len() - 1));
+        for (text, statements) in [
+            (repeated_word, 1),
+            (long_prefix, 1),
+            (chunks, 99_998),
+            (in_word, 1),
+        ] {
+            assert_eq!(timed_split(&text).statements.len(), statements);
+        }
+    }
+
     /// 리뷰 fix1 Important 1: 힌트마다 구분자를, 중첩 주석마다 표지를 베끼면 O(개수 × 길이)다 (1,000,000자에서 수 GB).
     /// TS 처럼 한 값을 나눠 쓰므로 모두 같은 Rc 를 가리킨다
     #[test]

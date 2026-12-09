@@ -1,4 +1,6 @@
-//! TS 탐침이 찍은 표 (/tmp/rust-core-t13/probe/risk.ts — 조사 §5.2 의 apply/index·no-op·table-stmt·alter-table 위험, 값은 TS applyScript 결과)
+//! TS 탐침이 찍은 표 (조사 §5.2 의 apply/index·no-op·table-stmt·alter-table 위험, 값은 TS applyScript 결과).
+//! 출처: TS 커밋 440d49a 의 packages/core 를 생성기 .superpowers/sdd/2026-12-08-rust-core/tools/task-13/risk.ts 로 돌린 값이다.
+//! TS 구현은 Task 14 에서 지웠으므로 다시 뽑으려면 440d49a 를 체크아웃해 그 생성기를 돌린다
 /// (이름, 기준 모델 base·dep, 스크립트 JSON, ApplyOptions JSON, TS 결과 요약 JSON)
 pub(super) const APPLY_RISK: &[(&str, &str, &str, &str, &str)] = &[
     (

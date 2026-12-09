@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src';
-import { RE_EXPORT } from '../../src/apply/types';
-import { tokenize } from '../../src/lexer';
-import { splitForApply, splitStatements } from '../../src/parse-dump';
-import { parseSqlDump } from '../../src';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 리뷰 11회차 R11-2·Claude F3: 실행 주석(/*!NNNNN …*/)의 버전 번호. MySQL 은 번호가 서버 버전 이하일 때만 안의 글을 실행하고 높으면 주석으로 건너뛴다
 // (8.0.46·8.4.11 실측 — 8.0.46 은 80046 까지, 8.4.11 은 80411 까지 실행하고, 80500·99999 는 둘 다 건너뛴다). 8.0/8.4 를 함께 따르므로 80046 이하는 실행하고,
@@ -181,45 +177,6 @@ describe('마지막 문장 뒤의 실행 주석', () => {
 
   it('문장이 없는 스크립트면 스크립트의 줄을 밝힌다', () => {
     expectReExport(run('-- 메모\n/*!80400 -- x */ ALTER TABLE t ADD c INT;'), 0, '스크립트(줄 2)의 서버 버전에 따라 건너뛰는 실행 주석 /*!80400');
-  });
-});
-
-describe('문장 나누기와 렉서 (덤프 파서와 함께 쓴다)', () => {
-  it('splitForApply 는 splitDump 와 같은 문장에 원문 자리와 실행 주석 표지를 더하고, 마지막 문장 뒤의 표지는 따로 둔다', () => {
-    const text = "-- 머리\n/*!40101 SET NAMES utf8 */;\n/*!99999 ALTER TABLE t ADD x INT */;\nALTER TABLE t ADD y INT /*!90000 , ADD z INT */;\n/*!99999 */;";
-    const { statements, trailing } = splitForApply(text);
-    expect(statements.map(({ ddl, line }) => ({ ddl, line }))).toEqual(splitStatements(text));
-    expect(statements.map((s) => [text.slice(s.offset, s.offset + 3), s.marks.map((m) => [text.slice(m.at, m.at + 3), m.digits])])).toEqual([
-      ['SET', [['/*!', '40101']]], ['ALT', [['/*!', '99999']]], ['ALT', [['/*!', '90000']]],
-    ]);
-    expect(trailing).toEqual({ marks: [{ at: text.lastIndexOf('/*!'), digits: '99999' }], spaces: [], closes: [text.lastIndexOf('*/')], nested: [], hints: [], comments: [] });
-    // 렉서가 실행 주석을 닫은 '*/' 와 문장 없이 끝난 덩어리의 구분자 (리뷰 13회차): 따옴표 안의 '*/' 는 닫지 않는다
-    const quoted = "/*!99999 */;\n;\n/*!40101 ALTER TABLE t COMMENT '*/' */;";
-    const [s] = splitForApply(quoted).statements;
-    expect([s.closes, s.leading.closes, s.leading.ends]).toEqual([[quoted.lastIndexOf('*/')], [quoted.indexOf('*/')], [quoted.indexOf(';'), quoted.indexOf(';', quoted.indexOf(';') + 1)]]);
-  });
-
-  // 리뷰 14회차 F3: mysql 클라이언트가 인자 뒤를 버리는 DELIMITER 줄의 표지·닫힘·안의 주석은 뺀다 (마지막 문장 뒤의 것도). 그 줄의 닫히지 않은 표지 안에 뒤 주석이 있다고 보지도 않는다
-  it('splitForApply 는 DELIMITER 줄의 인자 뒤 실행 주석을 mysql 클라이언트처럼 버린다', () => {
-    const text = 'DELIMITER ;; /*!40101 /* z */ */ /*!99999 w\nSELECT 1 /* v */;;\nDELIMITER ; /*!40101 */';
-    const { statements: [s], trailing } = splitForApply(text);
-    expect([s.leading.marks, s.leading.closes, s.leading.nested, s.marks, s.closes, s.nested, trailing.marks, trailing.closes]).toEqual([[], [], [], [], [], [], [], []]);
-  });
-
-  // 리뷰 14회차 F1: 렉서는 실행 주석 안에서 연 일반 주석('/*!'·'/*+' 는 아니다)과 그때 가장 안쪽 표지를 알린다 (닫힌 뒤의 주석은 아니다)
-  it('splitForApply 는 실행 주석 안에서 연 일반 주석과 그 표지를 알린다', () => {
-    const text = 'ALTER TABLE t ADD a INT /*!40101 , ADD b INT /* x */ /*+ h */ /*!99999 /* w */ */ */ /* y */;';
-    const [s] = splitForApply(text).statements;
-    const mark = (digits: string) => ({ at: text.indexOf(`/*!${digits}`), digits });
-    expect(s.nested).toEqual([{ at: text.indexOf('/* x'), mark: mark('40101') }, { at: text.indexOf('/* w'), mark: mark('99999') }]);
-    expect(s.hints).toEqual([{ at: text.indexOf('/*+'), delimiter: ';' }]); // 힌트는 그때의 구분자와 함께 따로 알린다 (여러 줄 힌트를 본다, 리뷰 15회차 F4)
-  });
-
-  it('렉서는 버전 번호와 상관없이 실행 주석의 내용을 토큰으로 읽는다 (덤프의 /*!80023 INVISIBLE */)', () => {
-    expect(tokenize('KEY `k` (`c`) /*!99999 INVISIBLE */').map((t) => t.v)).toEqual(['KEY', 'k', '(', 'c', ')', 'INVISIBLE']);
-    const dump = parseSqlDump(tdExport('CREATE TABLE `v` (\n  `id` int NOT NULL,\n  `c` int DEFAULT NULL /*!80023 INVISIBLE */,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;'));
-    expect(dump.warnings).toEqual([]);
-    expect(dump.model.tables[0].columns.map((c) => [c.name, c.invisible])).toEqual([['id', false], ['c', true]]);
   });
 });
 

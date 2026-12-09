@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어
 
-td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비교해 BASE를 TARGET으로 바꾸는 MySQL 8.0/8.4 DDL을 만드는 TypeScript 패키지다. Rust로 옮긴 함수는 패키지에 넣은 WebAssembly로 실행한다(`crates/`, `npm run build:wasm`이 빌드). 런타임 의존성이 없고 `node:` 모듈을 쓰지 않으므로 서버와 브라우저에서 함께 쓴다. 앱은 생성한 DDL을 보여 주고 복사하게 할 뿐, 직접 실행하지 않는다.
+td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비교해 BASE를 TARGET으로 바꾸는 MySQL 8.0/8.4 DDL을 만드는 패키지다. 구현은 Rust core(`crates/tdm-core`)이고, `npm run build:wasm`이 WebAssembly로 빌드해 패키지에 넣는다. TypeScript 쪽에는 타입·상수·오류 클래스와 인자를 JSON으로 넘기는 래퍼만 있다. 런타임 의존성이 없고 `node:` 모듈을 쓰지 않으므로 서버와 브라우저에서 함께 쓴다. WebAssembly를 막은 브라우저(`'wasm-unsafe-eval'` 없는 Content-Security-Policy, WebAssembly를 끈 설정)에서는 불러올 수 없다. 앱은 생성한 DDL을 보여 주고 복사하게 할 뿐, 직접 실행하지 않는다.
 
 ## 공개 API
 

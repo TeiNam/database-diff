@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src';
-import { sortChecks } from '../../src/apply/keys';
-import type { Check, SchemaModel } from '../../src/model';
-import { parseSqlDump } from '../../src';
+import { applyScript, parseSqlDump, type SchemaModel } from '../../src';
 import { tdExport } from '../helpers';
 
 // 기존 CHECK 는 모델에 있다 (CHECK 를 더하는 문장은 범위 밖이지만 td-export 덤프에는 CHECK 가 있다).
@@ -84,14 +81,6 @@ describe('테이블 이름을 바꾸면 CHECK 를 이름 순으로 다시 놓는
   it('이름이 안 바뀌는 CHECK 만 있으면 순서를 건드리지 않는다', () => {
     const onlyNamed = parseSqlDump(tdExport(tableSql('CONSTRAINT `b_second` CHECK ((`qty` >= 0))', 'CONSTRAINT `a_first` CHECK ((`price` > 0))'))).model;
     expect(checksOf(onlyNamed, 'RENAME TABLE chk TO zzz;')).toEqual(['b_second', 'a_first']);
-  });
-
-  it('sortChecks: 소문자 코드 포인트 순 (FK 정렬과 같은 규칙), 입력은 바꾸지 않는다', () => {
-    const mk = (name: string): Check => ({ name, expr: '(1)', enforced: true });
-    const input = ['Zeta', 'alpha', 'Beta', 'a_1', 'a1', 'a-b', 'ALPHA2', 't_chk_9', 't_chk_10', '한글'].map(mk);
-    const before = JSON.stringify(input);
-    expect(sortChecks(input).map((k) => k.name)).toEqual(['a-b', 'a1', 'a_1', 'alpha', 'ALPHA2', 'Beta', 't_chk_10', 't_chk_9', 'Zeta', '한글']);
-    expect(JSON.stringify(input)).toBe(before);
   });
 });
 

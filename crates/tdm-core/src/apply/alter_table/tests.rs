@@ -1,4 +1,4 @@
-//! alter-table.ts 의 내부 경우. 절을 적용하는 경우는 TS 테스트가 applyScript('../src')로 그림자 모드에서 견주고, apply/tests.rs 의 TS 값 표도 본다
+//! alter-table.ts 에서 옮긴 내부 경우. 절을 적용하는 경우는 TS 테스트(applyScript, '../src' 래퍼)와 apply/tests.rs 의 TS 값 표가 본다
 use super::*;
 use crate::lexer::tokenize;
 

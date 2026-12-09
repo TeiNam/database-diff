@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// 테스트 전용 이름 (`@tdm/core` 에서 내보내지 않는다): 이 인스턴스를 못 쓰게 표시하고 트랩을 낸다.
-/// 래퍼가 인스턴스를 새로 만들어야 다음 호출이 동작한다 (packages/core/test/shadow.test.ts)
+/// 래퍼가 인스턴스를 새로 만들어야 다음 호출이 동작한다 (packages/core/test/runtime.test.ts)
 const PANIC_FOR_TEST: &str = "__panic_for_test";
 static BROKEN: AtomicBool = AtomicBool::new(false);
 

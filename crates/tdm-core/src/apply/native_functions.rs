@@ -441,6 +441,104 @@ mod tests {
         assert!(NATIVE_FUNCTIONS.is_disjoint(&ADJACENT_NATIVE_FUNCTIONS));
     }
 
+    /// TS native-functions.test '내장 함수 이름 목록' 3개 (Task 14 에서 옮김)
+    #[test]
+    fn names_are_lowercase_and_lists_hold_expected_members() {
+        let is_name = |name: &str| {
+            let mut chars = name.chars();
+            chars
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        };
+        for name in NATIVE_FUNCTIONS
+            .iter()
+            .chain(ADJACENT_NATIVE_FUNCTIONS.iter())
+        {
+            assert!(is_name(name), "{name}");
+        }
+        // 9회차까지 빠졌던 이름(JSON_LENGTH·POW·DAYOFMONTH …)과 키워드 문법 함수(CHAR·INSERT·VALUES …)도 든다
+        for name in [
+            "json_length",
+            "pow",
+            "dayofmonth",
+            "sha",
+            "st_aswkt",
+            "char",
+            "insert",
+            "values",
+            "default",
+            "interval",
+            "regexp_like",
+            "json_table",
+            "row_number",
+        ] {
+            assert!(NATIVE_FUNCTIONS.contains(name), "{name}");
+        }
+        for name in [
+            "adddate",
+            "mid",
+            "position",
+            "extract",
+            "json_arrayagg",
+            "st_collect",
+            "session_user",
+            "variance",
+        ] {
+            assert!(ADJACENT_NATIVE_FUNCTIONS.contains(name), "{name}");
+        }
+        // 연산자·시스템 뷰 전용 내부 함수·Enterprise 함수·8.4 에 없는 함수·없어진 함수는 들지 않는다
+        for name in [
+            "and",
+            "in",
+            "like",
+            "regexp",
+            "exists",
+            "internal_auto_increment",
+            "can_access_table",
+            "asymmetric_encrypt",
+            "wait_until_sql_thread_after_gtids",
+            "password",
+            "encode",
+        ] {
+            assert!(
+                !NATIVE_FUNCTIONS.contains(name) && !ADJACENT_NATIVE_FUNCTIONS.contains(name),
+                "{name}"
+            );
+        }
+    }
+
+    /// TS native-functions.test 'callsNativeFunction — 이름과 괄호 사이의 글(gap)과 IGNORE_SPACE' 표 그대로 (Task 14 에서 옮김)
+    #[test]
+    fn calls_native_function_matches_ts_table() {
+        let cases: [(&str, &str, Option<bool>, bool); 17] = [
+            ("CONCAT", "", Some(false), true),
+            ("concat", " ", Some(false), true),
+            ("Json_Length", "/* x */", Some(false), true),
+            ("POW", "\n", None, true),
+            ("NOW", "", Some(false), true),
+            ("NOW", " ", Some(false), false),
+            ("now", "/**/", Some(false), false),
+            ("COUNT", "\t", Some(false), false),
+            ("NOW", " ", Some(true), true),
+            ("NOW", "\r\n\t\u{B}\u{C} ", Some(true), true),
+            ("NOW", "/**/", Some(true), false),
+            ("NOW", " -- x\n", Some(true), false),
+            ("NOW", "\u{A0}", Some(true), false),
+            ("NOW", " ", None, false),
+            ("NOW", "", None, true),
+            ("fn_one", "", Some(false), false),
+            ("fn_one", "", Some(true), false),
+        ];
+        for (name, gap, ignore_space, expected) in cases {
+            assert_eq!(
+                calls_native_function(name, gap, ignore_space),
+                expected,
+                "{name} {gap:?} {ignore_space:?}"
+            );
+        }
+    }
+
     #[test]
     fn native_names_ignore_the_gap_and_adjacent_names_need_no_gap() {
         assert!(calls_native_function("CONCAT", "", None));

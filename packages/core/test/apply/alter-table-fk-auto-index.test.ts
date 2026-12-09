@@ -12,9 +12,7 @@
 // 직접 만든 것으로 본다 (사용자 결정 — 흔한 마이그레이션을 막지 않는다. 실제로 자동이었다면 MySQL 과 다를 수 있는 한계). 이 실행(applyScript) 안에서 만든 인덱스는 출처(auto·user)를
 // 기억해 이름보다 먼저 쓴다
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src';
-import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src';
+import { applyScript, parseSqlDump, type SchemaModel, type Table } from '../../src';
 import { tdExport } from '../helpers';
 
 const TAIL = ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;';

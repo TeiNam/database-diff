@@ -2,15 +2,9 @@
 // (a) 파싱 단계 화이트리스트 — 문법에 맞지 않는 값은 parseError
 // (b) 최종 단일 문장 검사 — 출처와 무관하게 실행 문장이 정확히 한 문장이 아니면 수동 확인으로 돌린다
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl, statementText } from '../src';
-import { diffSchemas } from '../src';
-import type { SchemaModel, Table } from '../src/model';
-import { splitStatements } from '../src/parse-dump';
-import { parseSqlDump } from '../src';
-import { parseMdDump } from '../src';
-import { parseCreateTable } from '../src/parse-table';
-import { parseCreateView } from '../src/parse-view';
-import { isSingleStatement, UNSAFE_STATEMENT_REASON } from '../src/statement-check';
+import { diffSchemas, generateDdl, parseMdDump, parseSqlDump, renderDdl, statementText, type SchemaModel, type Table } from '../src';
+import { isSingleStatement, splitStatements } from './oracle';
+import { UNSAFE_STATEMENT_REASON } from './helpers';
 import { cols, ID, INJ, info, MD_INJECTIONS, MD_OK, MD_VIEW_INJECTIONS, mdDump, OK_INFO, PRECIOUS, sqlTable } from './injection-fixtures';
 
 // 출력 전체를 mysql 클라이언트처럼 나눴을 때 precious 를 지우는 문장
@@ -66,13 +60,11 @@ describe('SQL 덤프 주입: 인용된 옵션 값', () => {
     ['ON UPDATE 식', sqlTable('  `a` timestamp NULL DEFAULT NULL ON UPDATE x')],
     ['생성 컬럼 식의 주석', sqlTable('  `a` int GENERATED ALWAYS AS (1 /* x */) VIRTUAL')],
   ];
+  // 파서가 던지는 것은 Rust 시험이 본다 (parse_table/tests.rs quoted_option_values_are_parse_errors). 덤프로 읽으면 그 테이블은 parseError 로 남는다
   it.each(cases)('%s: parseError', (_, ddl) => {
-    expect(() => parseCreateTable(ddl)).toThrow();
-  });
-
-  it('뷰 ALGORITHM·SQL SECURITY 문자열은 parseError', () => {
-    expect(() => parseCreateView(`CREATE ALGORITHM='MERGE; ${INJ}' VIEW \`v\` AS select 1`)).toThrow();
-    expect(() => parseCreateView(`CREATE SQL SECURITY 'DEFINER; ${INJ}' VIEW \`v\` AS select 1`)).toThrow();
+    const { model, warnings } = parseSqlDump(`${ddl};`);
+    expect(model.tables.map((t) => [t.name, Boolean(t.parseError)])).toEqual([['t', true]]);
+    expect(warnings).toContainEqual(expect.objectContaining({ code: 'parse-error', object: 't' }));
   });
 
   it('BASE 컬럼 문자셋 변경 + 주입 TARGET: 실행 문장에 DROP 이 없다', () => {
@@ -81,17 +73,12 @@ describe('SQL 덤프 주입: 인용된 옵션 값', () => {
     const out = renderDdl(generateDdl(diffSchemas(base, target)));
     expect(drops(out)).toEqual([]);
   });
-
-  it('인용된 다른 테이블 옵션(COMMENT·CONNECTION 등)은 문자열로 다시 인용한다', () => {
-    const t = parseCreateTable(sqlTable('  `a` int DEFAULT NULL', "ENGINE=InnoDB CONNECTION='x'' y' COMMENT='a\\'b'"));
-    expect(t.options).toEqual([{ key: 'ENGINE', value: 'InnoDB' }, { key: 'CONNECTION', value: "'x'' y'" }, { key: 'COMMENT', value: "'a''b'" }]);
-  });
 });
 
 // 검증을 거치지 않은 모델(앱 JSON 등)로 만든 문장도 실행 문장은 한 문장이어야 한다
 describe('최종 단일 문장 검사 (출처 무관)', () => {
   const evilTable = (patch: (t: Table) => Table): SchemaModel => {
-    const t = parseCreateTable(sqlTable('  `a` int DEFAULT NULL'));
+    const [t] = parseSqlDump(`${sqlTable('  `a` int DEFAULT NULL')};`).model.tables;
     return { name: 's', tables: [patch(t)], views: [], routines: [] };
   };
   const empty: SchemaModel = { name: 's', tables: [], views: [], routines: [] };
@@ -113,8 +100,8 @@ describe('최종 단일 문장 검사 (출처 무관)', () => {
 
   it('주입된 새 테이블을 참조하는 FK·뷰도 함께 막는다', () => {
     const evil = evilTable((t) => ({ ...t, options: [{ key: 'ENGINE', value: `InnoDB; ${INJ}` }] }));
-    const child = parseCreateTable('CREATE TABLE `c` (\n  `id` int NOT NULL,\n  `tid` int DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  KEY `fk` (`tid`),\n  CONSTRAINT `fk` FOREIGN KEY (`tid`) REFERENCES `t` (`id`)\n) ENGINE=InnoDB');
-    const view = parseCreateView('CREATE VIEW `v` AS select `t`.`id` AS `id` from `t`');
+    const { tables: [child], views: [view] } = parseSqlDump('CREATE TABLE `c` (\n  `id` int NOT NULL,\n  `tid` int DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  KEY `fk` (`tid`),\n'
+      + '  CONSTRAINT `fk` FOREIGN KEY (`tid`) REFERENCES `t` (`id`)\n) ENGINE=InnoDB;\nCREATE VIEW `v` AS select `t`.`id` AS `id` from `t`;').model;
     const stmts = generateDdl(diffSchemas(empty, { ...evil, tables: [...evil.tables, child], views: [view] }));
     expect(stmts.filter((s) => !s.comment).map((s) => `${s.kind} ${s.object} ${s.op}`)).toEqual([]);
   });

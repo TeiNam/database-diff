@@ -1,5 +1,5 @@
-// suggestTarget 을 Rust 로 부른다. TS 구현(../suggest)은 그림자 모드 비교와 core 안의 호출에 남는다
-import { suggestTarget as tsSuggestTarget } from '../suggest';
-import { routed } from './shadow';
+// suggestTarget 을 Rust 로 부른다
+import type { TargetSuggestion } from '../suggest';
+import { routed } from './runtime';
 
-export const suggestTarget = routed('suggestTarget', tsSuggestTarget);
+export const suggestTarget = routed<[filename: string, text: string], TargetSuggestion>('suggestTarget');

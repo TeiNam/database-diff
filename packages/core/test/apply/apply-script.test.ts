@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, MYSQL_DEFAULTS, resolveDefaults } from '../../src';
-import { ApplyFailure, DEFAULT_SQL_MODE, RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump, printTable } from '../../src';
-import { fixture, tdExport } from '../helpers';
+import { ApplyFailure, applyScript, MYSQL_DEFAULTS, parseSqlDump, printTable, resolveDefaults } from '../../src';
+import { DEFAULT_SQL_MODE, fixture, RE_EXPORT, tdExport } from '../helpers';
 
 const base = parseSqlDump(tdExport('CREATE TABLE `t` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;\n')).model;
 const run = (script: string) => applyScript(base, script, { schemaName: 'shop' });

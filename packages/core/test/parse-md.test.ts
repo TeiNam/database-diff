@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateDdl } from '../src';
-import { diffSchemas } from '../src';
-import { parseMdDump } from '../src';
-import { parseSqlDump } from '../src';
+import { diffSchemas, generateDdl, parseMdDump, parseSqlDump } from '../src';
 import { fixture, sample, sampleV2 } from './helpers';
 
 const { model, warnings } = parseMdDump(fixture('md/basic.md'));

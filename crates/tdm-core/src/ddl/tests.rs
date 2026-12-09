@@ -34,8 +34,8 @@ pub(crate) fn scenario_diff(name: &str) -> SchemaDiff {
     diff_schemas(&model("base.sql"), &model("target.sql"), &renames)
 }
 
-/// ddl.test '골든: %s' (SCENARIOS 72개): expected.sql 과 바이트까지 같은 DDL 을 만든다. MD TARGET 골든(partial-target)은 parseMdDump 가
-/// 아직 TS 라 ddl.test(그림자 모드)가 본다
+/// ddl.test '골든: %s' (SCENARIOS 72개): expected.sql 과 바이트까지 같은 DDL 을 만든다. MD TARGET 골든(partial-target)은
+/// ddl.test 가 래퍼(parseMdDump)로 본다
 #[test]
 fn scenario_goldens_match_expected_sql() {
     let root = concat!(

@@ -1,14 +1,11 @@
 // Rust core(WASM) 호출 경계. Node 서버(tsx)·vitest(jsdom 포함)·브라우저가 같은 경로로 불러온다:
 // base64 로 담은 WASM 바이트를 풀어 최상위 await 로 인스턴스를 만든다 (../../wasm 은 npm run build:wasm 이 만든다).
 // core 입력 범위는 JSON 으로 나타낼 수 있는 값이다: 짝이 맞지 않는 서로게이트가 없는 문자열, 중첩 126 단 이하, 함수·Date·구멍 난 배열·클래스 인스턴스 없음.
-// 범위 밖 값은 경계 오류('core 인자 JSON 을 읽을 수 없습니다: …')가 나거나 TS 구현과 결과가 다르다. 서버는 신뢰 경계에서 짝 없는 서로게이트를 거른다
+// 범위 밖 값은 경계 오류('core 인자 JSON 을 읽을 수 없습니다: …')가 나거나 JSON.stringify 가 바꾼 값(Date 는 문자열, 함수는 빠짐 등)으로 계산된다.
+// 서버는 신뢰 경계에서 짝 없는 서로게이트를 거른다
 import { WASM_BASE64 } from '../../wasm/bytes.js';
 import init, { __wbg_reset_state, call } from '../../wasm/tdm_core_wasm.js';
-import { ApplyFailure } from '../apply/types';
-import { DigitLeadingNameError, ParseError } from '../cursor';
-import { DmsParseError } from '../dms-mapping';
-import { LexError } from '../lexer';
-import { UnsafeValueError } from '../sql-safety';
+import { ApplyFailure, DigitLeadingNameError, DmsParseError, LexError, ParseError, UnsafeValueError } from '../errors';
 
 // src 타입 검사(tsconfig.src.json)는 DOM·node 타입 없이 ES2023 lib 만 쓰므로 전역 atob 이 선언되어 있지 않다.
 // 실행 환경(Node 16+·브라우저)은 전역으로 제공하므로 선언만 둔다
@@ -51,6 +48,14 @@ export function callRust(name: string, args: unknown[]): unknown {
   const make = errorClasses.get(kind);
   if (!make) throw new Error(`등록되지 않은 core 오류 종류: ${kind}: ${message}`);
   throw make(message, extra);
+}
+
+// 공개 함수 하나의 래퍼: 인자를 그대로 Rust 로 넘긴다. revive 는 Rust 결과를 TS 값으로 되돌린다 (원래 인자를 받는다 — 입력 객체 그대로 돌려줄 때)
+export function routed<A extends unknown[], R>(name: string, revive?: (value: unknown, ...args: A) => R): (...args: A) => R {
+  return (...args: A): R => {
+    const value = callRust(name, args);
+    return revive ? revive(value, ...args) : (value as R);
+  };
 }
 
 // panic 은 트랩으로 끝나 인스턴스(메모리·스택)를 더 믿을 수 없다. 새로 만들어 다음 호출에 쓴다

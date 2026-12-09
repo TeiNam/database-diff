@@ -1,5 +1,5 @@
 //! apply/index.ts: resolveDefaults·경계 분기, applyScript 의 TS 탐침 값 (ts_values.rs — 조사 §5.2 위험). applyScript 를 거치는 TS 테스트는
-//! '../src' 로 불러 그림자 모드가 Rust 와 견준다 — 여기에는 TS 값 표와 경계(종류·LongComment)·내부 도우미만 둔다
+//! '../src' 래퍼로 Rust 를 부른다 — 여기에는 TS 값 표와 경계(종류·LongComment)·내부 도우미만 둔다
 use serde_json::{Value, json};
 
 use super::*;

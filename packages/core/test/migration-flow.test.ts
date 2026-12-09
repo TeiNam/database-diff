@@ -1,15 +1,16 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { generateDdl, renderDdl } from '../src';
-import { buildMigrationFlow, diffSchemas, type DmsMapping, parseDmsMapping, parseSqlDump } from '../src';
-import { toRenameMappings, toReverseRenameMappings } from '../src/migration-flow';
+import { buildMigrationFlow, diffSchemas, flowRenameMappings, generateDdl, parseDmsMapping, parseSqlDump, renderDdl, type DmsMapping, type SchemaModel } from '../src';
 import { fixture, tdExport } from './helpers';
 
 const asIs = parseSqlDump(fixture('dms/as-is.sql')).model;
 const toBe = parseSqlDump(fixture('dms/to-be.sql')).model;
 const { mapping } = parseDmsMapping(fixture('dms/mapping.json'));
 const flow = buildMigrationFlow(asIs, toBe, mapping);
+// 전환 표에서 rename 매핑을 낸다 (서버 diff-service 도 전환 표에 flowRenameMappings 를 쓴다). 역방향도 인자는 정방향 순서(As-Is, To-Be)로 받는다
+const toRenameMappings = (m: DmsMapping, base: SchemaModel, target: SchemaModel) => flowRenameMappings(buildMigrationFlow(base, target, m), 'forward');
+const toReverseRenameMappings = (m: DmsMapping, asIs: SchemaModel, toBe: SchemaModel) => flowRenameMappings(buildMigrationFlow(asIs, toBe, m), 'reverse');
 const row = (name: string) => flow.tables.find((t) => (t.asIs ?? t.toBe) === name)!;
 const cols = (name: string) => row(name).columns.map((c) => [c.asIs, c.toBe, c.status]);
 
@@ -84,22 +85,6 @@ describe('buildMigrationFlow', () => {
 describe('toRenameMappings', () => {
   const renames = toRenameMappings(mapping, asIs, toBe);
 
-  it('테이블 rename 과, To-Be 테이블명을 쓴 컬럼 rename (양쪽 모델에 있는 것만)', () => {
-    expect(renames).toEqual([
-      { kind: 'table', from: 'tb_cust', to: 'customer' },
-      { kind: 'column', table: 'customer', from: 'cust_id', to: 'customer_id' },
-      { kind: 'column', table: 'customer', from: 'cust_nm', to: 'customer_name' },
-      { kind: 'table', from: 'tb_prm', to: 'promotion' },
-      { kind: 'column', table: 'promotion', from: 'prm_id', to: 'promotion_id' },
-      { kind: 'column', table: 'promotion', from: 'prm_nm', to: 'promotion_name' },
-      { kind: 'column', table: 'promotion', from: 'reg_dt', to: 'created_at' },
-      { kind: 'table', from: 'tb_prm_cnd', to: 'promotion_condition' },
-      { kind: 'column', table: 'promotion_condition', from: 'cnd_seq', to: 'condition_seq' },
-      { kind: 'column', table: 'promotion_condition', from: 'prm_id', to: 'promotion_id' },
-      { kind: 'column', table: 'promotion_condition', from: 'cnd_val', to: 'condition_value' },
-    ]);
-  });
-
   it('적용하면 diffSchemas 가 drop+add 대신 rename 을 낸다', () => {
     const ops = (d: ReturnType<typeof diffSchemas>) => d.tables.map((t) => `${t.op}:${t.oldName ?? ''}>${t.name}`).sort();
     expect(ops(diffSchemas(asIs, toBe))).toEqual([
@@ -122,14 +107,6 @@ describe('toRenameMappings', () => {
 describe('toReverseRenameMappings (역방향: To-Be → As-Is)', () => {
   const reverse = toReverseRenameMappings(mapping, asIs, toBe);
 
-  it('정방향 rename 을 뒤집고, 컬럼 매핑의 table 은 역방향 TARGET(As-Is) 테이블명이다', () => {
-    expect(reverse).toEqual(toRenameMappings(mapping, asIs, toBe).map((r) => {
-      const asIsTable = r.kind === 'column' ? { tb_cust: 'customer', tb_prm: 'promotion', tb_prm_cnd: 'promotion_condition' } : {};
-      const table = Object.entries(asIsTable).find(([, toBeName]) => toBeName === r.table)?.[0];
-      return r.kind === 'column' ? { kind: 'column', table, from: r.to, to: r.from } : { kind: 'table', from: r.to, to: r.from };
-    }));
-  });
-
   it('적용하면 되돌리기 diff 가 DROP 없이 rename 을 낸다 (매핑 대상)', () => {
     const d = diffSchemas(toBe, asIs, reverse);
     expect(d.tables.map((t) => `${t.op}:${t.oldName ?? ''}>${t.name}`).sort()).toEqual([
@@ -151,16 +128,6 @@ const table = (name: string, cols: string[]) => `CREATE TABLE \`${name}\` (\n${c
 describe('대소문자만 다른 이름', () => {
   const base = parseSqlDump(table('Orders', ['id', 'REG_DT'])).model;
   const target = parseSqlDump(table('orders', ['id', 'reg_dt'])).model;
-
-  it('전환 표는 ok/same 이지만 rename 매핑은 실제 표기 차이를 낸다', () => {
-    const f = buildMigrationFlow(base, target, noRules());
-    expect(f.tables.map((t) => [t.asIs, t.toBe, t.status])).toEqual([['Orders', 'orders', 'ok']]);
-    expect(f.tables[0].columns.map((c) => [c.asIs, c.toBe, c.status])).toEqual([['id', 'id', 'same'], ['REG_DT', 'reg_dt', 'same']]);
-    expect(toRenameMappings(noRules(), base, target)).toEqual([
-      { kind: 'table', from: 'Orders', to: 'orders' },
-      { kind: 'column', table: 'orders', from: 'REG_DT', to: 'reg_dt' },
-    ]);
-  });
 
   it('diffSchemas 가 drop/add 대신 rename 을 낸다 (데이터 삭제 DDL 방지)', () => {
     const d = diffSchemas(base, target, toRenameMappings(noRules(), base, target));

@@ -53,7 +53,8 @@ export function ObjectCard({ entry, mode, layout, defaultOpen, selected = false,
     const timer = setTimeout(() => setCopy('idle'), COPY_FEEDBACK_MS);
     return () => clearTimeout(timer);
   }, [copy]);
-  const own = cardStatements(statements, entry);
+  // 다시 렌더할 때마다 전체 문장을 WASM 경계로 넘기지 않는다 (카드 1,000개면 렌더마다 1 초 넘게 걸렸다)
+  const own = useMemo(() => cardStatements(statements, entry), [statements, entry]);
   const copyFresh = () => {
     const text = refresh().then((fresh) => {
       const latest = cardStatements(fresh.statements, entry).statements;

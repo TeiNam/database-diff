@@ -2,15 +2,10 @@
 import { execFileSync } from 'node:child_process';
 import mysql, { type Connection, type RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { generateDdl, objectStatements, renderDdl, type Statement } from '../src';
-import { diffSchemas, type SchemaDiff } from '../src';
-import type { SchemaModel } from '../src/model';
-import { splitStatements } from '../src/parse-dump';
-import { parseSqlDump } from '../src';
-import { parseMdDump } from '../src';
+import { diffSchemas, generateDdl, objectStatements, parseMdDump, parseSqlDump, renderDdl, type SchemaDiff, type SchemaModel, type Statement } from '../src';
+import { splitStatements, tokenize } from './oracle';
 import { commentPart, fixture, scenario, scenarioManual, scenarioManualObjects, SCENARIOS, scenarioValues } from './helpers';
 import { BOUNDARY_CASES, MD_INJECTIONS, MD_OK, MD_VIEW_INJECTIONS, mdDump, PRECIOUS, SQL_INJECTION } from './injection-fixtures';
-import { tokenize } from '../src/lexer';
 import { dumpSchema, MYSQL_TARGETS } from './mysql-dump';
 
 const suite = process.env.MYSQL_IT === '1' ? describe : describe.skip;

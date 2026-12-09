@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, printSqlDump, type ApplyResult } from '../../src';
-import { isCreateRoutine } from '../../src/apply/object-stmt';
-import { DEFAULT_SQL_MODE, RE_EXPORT } from '../../src/apply/types';
-import { canonicalJson } from '../../src/canonical';
-import { parseRoutine } from '../../src/parse-routine';
-import { diffSchemas, parseSqlDump, printRoutine } from '../../src';
-import { fixture } from '../helpers';
+import { applyScript, canonicalJson, diffSchemas, parseSqlDump, printSqlDump, type ApplyResult } from '../../src';
+import { DEFAULT_SQL_MODE, fixture, RE_EXPORT } from '../helpers';
 
 const SHOP = parseSqlDump(fixture('td-export-0152/shop.sql')).model; // 함수 tax, 프로시저 mark_paid, 뷰 paid_orders·big_paid
 const apply = (script: string) => applyScript(SHOP, script, { schemaName: 'shop' });
@@ -202,11 +197,6 @@ describe('CREATE FUNCTION·PROCEDURE', () => {
     ].join('\n'));
     expect(['sp_l', 'fn_c2'].map((n) => r.model.routines.find((x) => x.name === n)!.body)).toEqual(["lbl: BEGIN SELECT ';'; END lbl", 'RETURN 1; -- 끝']);
   });
-
-  it('isCreateRoutine: FUNCTION·PROCEDURE 만 (DEFINER 가 있어도, 소문자여도) 루틴 생성문으로 본다', () => {
-    for (const ddl of ['CREATE FUNCTION f() RETURNS INT RETURN 1', "create definer = 'a'@'b' procedure p() select 1", 'CREATE\n  PROCEDURE p() SELECT 1']) expect(isCreateRoutine(ddl), ddl).toBe(true);
-    for (const ddl of ['CREATE TABLE function (a INT)', 'CREATE AGGREGATE FUNCTION f RETURNS INT SONAME "x.so"', 'CREATE FUNCTIONS_X', 'CREATE VIEW v AS SELECT 1', 'DROP FUNCTION f']) expect(isCreateRoutine(ddl), ddl).toBe(false);
-  });
 });
 
 // SHOW CREATE 는 기본값과 같은 특성(NOT DETERMINISTIC·CONTAINS SQL·SQL SECURITY DEFINER·LANGUAGE SQL)과 빈 COMMENT 를 찍지 않는다 (printRoutine 이 따르는 규칙).
@@ -239,7 +229,10 @@ describe('손으로 쓴 기본값 특성', () => {
     const plain = routineOf('CREATE FUNCTION f_r(a INT) RETURNS INT DETERMINISTIC RETURN a;', 'f_r');
     const spelled = routineOf("CREATE FUNCTION f_r(a INT) RETURNS INT LANGUAGE SQL DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER COMMENT '' RETURN a;", 'f_r');
     expect(canonicalJson(spelled)).toBe(canonicalJson(plain));
-    expect(canonicalJson({ ...parseRoutine(printRoutine(spelled)), sqlMode: spelled.sqlMode })).toBe(canonicalJson(spelled));
+    // print·parse 왕복: 덤프로 찍어 다시 읽는다 (루틴 SQL_MODE 도 덤프의 SET 으로 오간다)
+    const reread = parseSqlDump(printSqlDump({ name: 'shop', tables: [], views: [], routines: [spelled] }));
+    expect(reread.warnings).toEqual([]);
+    expect(canonicalJson(reread.model.routines)).toBe(canonicalJson([spelled]));
   });
 
   it('덤프에서 읽은 루틴을 기본값을 덧붙여 다시 만들어도 diff 에 변경으로 나오지 않는다 (빈 COMMENT 포함)', () => {

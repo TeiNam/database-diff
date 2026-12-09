@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 import { checkCase, clauses, fill, lines, MAX_SCRIPT, RE_EXPORT_ERRNO, TEST_TIMEOUT_MS, type Case } from './perf-cases';
 

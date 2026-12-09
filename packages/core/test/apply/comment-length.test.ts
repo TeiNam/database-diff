@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 리뷰 11회차 Claude F1 (8.0.46·8.4.11 실측): MySQL 은 컬럼·인덱스(PRIMARY KEY 포함) COMMENT 를 1024자, 테이블 COMMENT 를 2048자까지 받는다 — 글자 수다 (한글 1024자도 받는다).
 // 엄격 SQL_MODE(STRICT_TRANS_TABLES·STRICT_ALL_TABLES)는 넘으면 1629·1688·1628 로 거부하고, 엄격하지 않은 세션은 경고만 남기고 한도까지 잘라 저장한다 (CREATE·ALTER TABLE,
