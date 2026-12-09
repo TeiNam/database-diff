@@ -388,9 +388,9 @@ impl Quitting {
             ..
         } = self;
         let lan_closed = tokio::task::spawn_blocking(move || {
-            let deadline = Instant::now() + lan_wait;
             state.stop_lan(&ctx.upgrade().expect("앱 상태").db).unwrap();
-            state.wait_lan_closed(deadline)
+            // 셸처럼 기한은 stop_lan 뒤부터 잰다
+            state.wait_lan_closed(Instant::now() + lan_wait)
         })
         .await
         .unwrap();

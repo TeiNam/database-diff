@@ -87,8 +87,9 @@ impl Shell {
     /// 그래야 로컬 서버가 DB 를 닫는다. LAN 이 [`LAN_EXIT_WAIT`] 안에 끝나지 않으면 로컬 서버는 DB 를 닫지 못하고 WAL 을 체크포인트한다
     /// (최종 리뷰 Important 1)
     fn shutdown(&self) {
-        let started = Instant::now();
         self.stop_lan();
+        // 기한은 stop_lan 뒤부터 잰다: stop_lan 은 DB 잠금(가져오기 등)을 기다릴 수 있고, 그 시간을 로컬 서버 몫에서 깎지 않는다
+        let started = Instant::now();
         self.state.wait_lan_closed(started + LAN_EXIT_WAIT);
         let local = self
             .local
