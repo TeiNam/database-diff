@@ -3,6 +3,7 @@ name = "tdm-core-wasm"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Internal-Use-1.0.0"
 
 [lib]
 crate-type = ["cdylib"]
