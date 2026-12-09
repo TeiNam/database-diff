@@ -18,12 +18,12 @@ pub struct IgnoredRename {
 /// `IgnoredRename.reason` 이다 (서버가 이 문구로 거른다)
 pub const MAPPING_CONFLICT: &str = "매핑 충돌";
 
-const NO_TABLE: &str = "테이블 없음";
+pub(crate) const NO_TABLE: &str = "테이블 없음";
 
 /// 매핑을 비교할 이름 목록
-struct Scope<'a> {
-    base: Vec<&'a str>,
-    target: Vec<&'a str>,
+pub(crate) struct Scope<'a> {
+    pub base: Vec<&'a str>,
+    pub target: Vec<&'a str>,
 }
 
 fn kind_name(kind: RenameKind) -> &'static str {
@@ -37,13 +37,17 @@ fn kind_name(kind: RenameKind) -> &'static str {
 /// renames 위치마다 충돌 여부. TS 는 매핑 객체의 Set 이지만 판정은 내용만 보므로 같은 객체는 같은 값이다.
 /// 범위 키는 TS 처럼 NUL 로 잇는 문자열이다
 pub fn conflicting_renames(renames: &[RenameMapping]) -> Vec<bool> {
+    conflicting_renames_by(renames, str::to_lowercase)
+}
+
+/// `fold` 로 접은 이름으로 가리는 충돌 판정. MySQL 은 소문자로 접고, PG 는 대소문자를 구분하므로 그대로 둔다
+pub(crate) fn conflicting_renames_by(
+    renames: &[RenameMapping],
+    fold: fn(&str) -> String,
+) -> Vec<bool> {
     let key = |m: &RenameMapping, name: &str| {
         let table = m.table.as_deref().unwrap_or("");
-        format!(
-            "{}\u{0}{table}\u{0}{}",
-            kind_name(m.kind),
-            name.to_lowercase()
-        )
+        format!("{}\u{0}{table}\u{0}{}", kind_name(m.kind), fold(name))
     };
     // 범위·원본 → 목적지들, 범위·목적지 → 원본들
     let mut targets: HashMap<String, HashSet<String>> = HashMap::new();
@@ -52,11 +56,11 @@ pub fn conflicting_renames(renames: &[RenameMapping]) -> Vec<bool> {
         targets
             .entry(key(m, &m.from))
             .or_default()
-            .insert(m.to.to_lowercase());
+            .insert(fold(&m.to));
         sources
             .entry(key(m, &m.to))
             .or_default()
-            .insert(m.from.to_lowercase());
+            .insert(fold(&m.from));
     }
     let many = |map: &HashMap<String, HashSet<String>>, k: String| {
         map.get(&k).is_some_and(|s| s.len() > 1)
@@ -156,7 +160,7 @@ fn scope_of<'a>(
     })
 }
 
-fn reason_of(m: &RenameMapping, scope: &Scope) -> &'static str {
+pub(crate) fn reason_of(m: &RenameMapping, scope: &Scope) -> &'static str {
     let has = |names: &[&str], name: &str| names.contains(&name);
     if !has(&scope.base, &m.from) {
         "원본 없음"
