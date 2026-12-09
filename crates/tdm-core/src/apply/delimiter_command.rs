@@ -44,8 +44,11 @@ fn first_blocker(script: &str, line: &CommandLine) -> Option<(usize, Kind)> {
     let mut trailing = line.from.byte > 0; // 앞 구분자와 같은 줄: 8.4 클라이언트는 그 뒤의 공백·줄 주석을 앞 문장과 함께 보낸다
     let mut i = line.from.byte;
     while i < line.at.byte {
-        let rest = script.get(i..)?;
-        let c = rest.chars().next()?;
+        let rest = script.get(i..).unwrap_or_default();
+        let Some(c) = rest.chars().next() else {
+            // 글자 경계가 아니거나 원문 끝이다 (문장 나누기의 불변식이 깨졌다): 막는 것이 없다고 보지 않고 거부한다 (fail closed, 최종 리뷰 F-3)
+            return Some((i, Kind::Other));
+        };
         if is_js_space(c) {
             if c == '\n' {
                 trailing = false;
@@ -58,9 +61,13 @@ fn first_blocker(script: &str, line: &CommandLine) -> Option<(usize, Kind)> {
             if let Some(kind) = block_kind(script, i, end) {
                 return Some((i, kind));
             }
+            // 닫지 않은 주석은 block_kind 가 Other 로 돌려주므로 end 는 늘 있다. 없으면 위처럼 거부한다
+            let Some(end) = end else {
+                return Some((i, Kind::Other));
+            };
             filled = true;
             trailing = false;
-            i = end? + 2; // 닫지 않은 주석은 block_kind 가 Other 로 돌려준다
+            i = end + 2;
         } else if !is_client_line_comment(rest) {
             return Some((i, Kind::Other));
         } else if filled {

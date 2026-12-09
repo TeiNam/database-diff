@@ -275,3 +275,30 @@ fn buffers_before_delimiter_lines_stay_linear() {
 
 mod ts_values;
 use ts_values::*;
+
+/// 최종 리뷰 F-3: 자리가 어긋난 DELIMITER 줄(문장 나누기의 불변식이 깨진 경우 — 문장 나누기는 만들지 않는다)은 막는 것이 없다고 보지 않고 거부한다 (fail closed).
+/// 여러 바이트 글자 가운데서 시작하는 줄과 원문 끝을 넘는 줄. 닫지 않은 블록 주석의 끝(end)이 없는 경우는 block_kind 가 먼저 거부해 닿지 않는다
+#[test]
+fn misplaced_command_lines_fail_closed() {
+    let pos = |byte: usize| Pos { utf16: 0, byte };
+    let line = |from: usize, at: usize| CommandLine {
+        from: pos(from),
+        at: pos(at),
+        end: pos(at),
+        delimiter: ";;".into(),
+        previous: ";".into(),
+    };
+    // '가' 는 3 바이트라 1 은 글자 가운데다
+    let script = "가 \nDELIMITER ;;\n";
+    assert_eq!(first_blocker(script, &line(1, 5)), Some((1, Kind::Other)));
+    assert_eq!(
+        first_blocker(script, &line(40, 50)),
+        Some((40, Kind::Other))
+    );
+    // 공백뿐이어도 원문 끝을 넘는 줄은 끝에서 거부한다. 바른 자리면 막는 것이 없다
+    assert_eq!(first_blocker("  ", &line(0, 10)), Some((2, Kind::Other)));
+    assert_eq!(first_blocker("  ", &line(0, 2)), None);
+    // 거부 안내는 어긋난 자리에서도 만든다
+    assert!(blocked_reason(script, 1, Kind::Other).ends_with(RE_EXPORT));
+    assert!(blocked_reason(script, 40, Kind::Other).ends_with(RE_EXPORT));
+}
