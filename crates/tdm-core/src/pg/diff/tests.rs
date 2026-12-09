@@ -381,6 +381,131 @@ fn pg18_not_null_effective_name() {
     assert_eq!(inner(&d.tables[0]), ["column: modify c [notNullName]"]);
 }
 
+/// PG18 `NOT NULL NO INHERIT` 를 켜고 끄는 것은 양쪽 다 NOT NULL 일 때 변경이다
+#[test]
+fn pg18_not_null_no_inherit_is_compared() {
+    let table = |column: &str| {
+        let create = format!("CREATE TABLE \"s\".\"t\" (\n    {column}\n);");
+        model(&dump(&block("t", &[&create])))
+    };
+    let no_inherit = table("\"c\" integer NOT NULL NO INHERIT");
+    let d = diff_pg_schemas(&table("\"c\" integer NOT NULL"), &no_inherit, &[]);
+    assert_eq!(inner(&d.tables[0]), ["column: modify c [notNullNoInherit]"]);
+    // NULL 허용에서 바뀌면 notNull 하나다
+    let d = diff_pg_schemas(&table("\"c\" integer"), &no_inherit, &[]);
+    assert_eq!(inner(&d.tables[0]), ["column: modify c [notNull]"]);
+}
+
+/// 테이블 `t` 하나짜리 BASE·TARGET (블록 문장들) 과 `t` 의 컬럼 rename `(from, to)` 로 낸 diff
+fn renamed_columns(base: &[&str], target: &[&str], renames: &[(&str, &str)]) -> PgSchemaDiff {
+    let model_of = |statements: &[&str]| model(&dump(&block("t", statements)));
+    let maps = renames
+        .iter()
+        .map(|(from, to)| json!({ "kind": "column", "table": "t", "from": from, "to": to }));
+    diff_pg_schemas(
+        &model_of(base),
+        &model_of(target),
+        &mappings(Value::Array(maps.collect())),
+    )
+}
+
+/// `::` 뒤 여러 단어 타입(`timestamp with time zone`, `interval year to month`)과 `EXTRACT(year FROM …)` 의 필드는
+/// 식별자가 아니다 — 이름이 `time`·`year` 인 컬럼을 rename 해도 그 단어는 그대로다 (글은 PG18 출력 그대로)
+#[test]
+fn renames_skip_cast_types_and_extract_fields() {
+    let since = "'2024-01-01 00:00:00+00'::timestamp with time zone";
+    let until = "'2030-01-01 00:00:00+00'::timestamp(3) with time zone";
+    let events = |column: &str| {
+        [
+            format!(
+                "CREATE TABLE \"s\".\"t\" (\n    \"{}\" timestamp with time zone NOT NULL,\n    \
+                 CONSTRAINT \"ev_time_check\" CHECK (({column} > {since})),\n    \
+                 CONSTRAINT \"ev_time_ms_check\" CHECK (({column} < {until}))\n);",
+                column.trim_matches('"')
+            ),
+            format!(
+                "CREATE INDEX ix_ev_recent ON s.t USING btree ({column}) WHERE ({column} > {since});"
+            ),
+        ]
+    };
+    let (base, target) = (events("\"time\""), events("occurred_at"));
+    let d = renamed_columns(
+        &[&base[0], &base[1]],
+        &[&target[0], &target[1]],
+        &[("time", "occurred_at")],
+    );
+    assert_eq!(table_ops(&d), ["modify t"]);
+    assert_eq!(inner(&d.tables[0]), ["column: rename time -> occurred_at"]);
+    let calendar = |column: &str| {
+        format!(
+            "CREATE TABLE \"s\".\"t\" (\n    \"d\" date NOT NULL,\n    \"{column}\" integer,\n    \"span\" interval,\n    \
+             CONSTRAINT \"cal_year_check\" CHECK (((({column})::numeric = EXTRACT(year FROM d)) AND \
+             (span < '1 year 2 mons'::interval year to month)))\n);"
+        )
+    };
+    let d = renamed_columns(&[&calendar("year")], &[&calendar("yr")], &[("year", "yr")]);
+    assert_eq!(inner(&d.tables[0]), ["column: rename year -> yr"]);
+    // 타입은 대문자 키워드에서 끝나므로 그 뒤 컬럼은 바뀐다
+    let distinct = |column: &str| {
+        format!(
+            "CREATE TABLE \"s\".\"t\" (\n    \"{column}\" text,\n    \
+             CONSTRAINT \"t_b_check\" CHECK (('x'::text IS DISTINCT FROM {column}))\n);"
+        )
+    };
+    let d = renamed_columns(&[&distinct("b")], &[&distinct("note")], &[("b", "note")]);
+    assert_eq!(inner(&d.tables[0]), ["column: rename b -> note"]);
+}
+
+/// rename 한 컬럼과 같은 글자의 문자열 리터럴은 그대로다
+#[test]
+fn renames_keep_string_literals() {
+    let create = |id: &str| {
+        format!(
+            "CREATE TABLE \"s\".\"t\" (\n    \"{id}\" integer,\n    \"x\" text,\n    \
+             CONSTRAINT \"t_x_check\" CHECK ((x <> 'id'::text))\n);"
+        )
+    };
+    let d = renamed_columns(&[&create("id")], &[&create("ident")], &[("id", "ident")]);
+    assert_eq!(inner(&d.tables[0]), ["column: rename id -> ident"]);
+}
+
+/// 생성 컬럼의 식은 rename 을 반영해 견준다
+#[test]
+fn renames_rewrite_generated_expressions() {
+    let create = |qty: &str| {
+        format!(
+            "CREATE TABLE \"s\".\"t\" (\n    \"{qty}\" integer,\n    \"price\" numeric,\n    \
+             \"total\" numeric GENERATED ALWAYS AS ((({qty})::numeric * price)) STORED\n);"
+        )
+    };
+    let d = renamed_columns(
+        &[&create("qty")],
+        &[&create("quantity")],
+        &[("qty", "quantity")],
+    );
+    assert_eq!(inner(&d.tables[0]), ["column: rename qty -> quantity"]);
+}
+
+/// 두 컬럼 이름을 맞바꾸면 제약 글의 두 이름도 함께 맞바뀐다 (한 번에 고친다)
+#[test]
+fn renames_swap_columns() {
+    let create = |int: &str, text: &str| {
+        format!(
+            "CREATE TABLE \"s\".\"t\" (\n    \"{int}\" integer,\n    \"{text}\" text,\n    \
+             CONSTRAINT \"sw_check\" CHECK (({int} > length({text})))\n);"
+        )
+    };
+    let d = renamed_columns(
+        &[&create("a", "b")],
+        &[&create("b", "a")],
+        &[("a", "b"), ("b", "a")],
+    );
+    assert_eq!(
+        inner(&d.tables[0]),
+        ["column: rename a -> b", "column: rename b -> a"]
+    );
+}
+
 /// 테이블·컬럼 rename 을 BASE 의 FK 참조(테이블·컬럼)·PRIMARY KEY·CHECK·인덱스·OWNED BY 에 반영하면 TARGET 과 같다.
 /// 새 이름은 PG 처럼 인용해 맞춘다 (예약어 `order`, 대문자 `Y`). 정의가 같고 이름만 다른 제약·인덱스는 이름 바꾸기다
 #[test]

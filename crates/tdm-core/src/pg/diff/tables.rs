@@ -189,7 +189,8 @@ fn diff_table(
 }
 
 /// 컬럼 순서는 비교하지 않는다. NOT NULL 이름은 양쪽 다 NOT NULL 이고 한쪽 이상이 이름을 적었을 때만
-/// 각자의 테이블·컬럼 이름으로 낸 실효 이름을 견준다 — PG17 이하는 이름을 적지 않고, PG18 은 RENAME 뒤에도 옛 이름을 지킨다
+/// 각자의 테이블·컬럼 이름으로 낸 실효 이름을 견준다 — PG17 이하는 이름을 적지 않고, PG18 은 RENAME 뒤에도 옛 이름을 지킨다.
+/// NO INHERIT 도 양쪽 다 NOT NULL 일 때만 견준다 (한쪽만이면 notNull 이 이미 바뀌었다)
 fn column_fields(base: Side, x: &PgColumn, target: Side, y: &PgColumn) -> Vec<String> {
     let named = x.not_null_name.is_some() || y.not_null_name.is_some();
     let names_differ =
@@ -203,6 +204,10 @@ fn column_fields(base: Side, x: &PgColumn, target: Side, y: &PgColumn) -> Vec<St
         (
             "notNullName",
             x.not_null && y.not_null && named && names_differ,
+        ),
+        (
+            "notNullNoInherit",
+            x.not_null && y.not_null && x.not_null_no_inherit != y.not_null_no_inherit,
         ),
         ("identity", x.identity != y.identity),
         ("generated", generated(base, x) != generated(target, y)),

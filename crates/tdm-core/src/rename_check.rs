@@ -14,7 +14,8 @@ pub struct IgnoredRename {
 
 /// 매핑 충돌 (17회차 2): 같은 범위(종류·TARGET 테이블)에서 서로 다른 원본이 같은 목적지로 가거나(다대일) 한 원본이 여러 목적지로
 /// 가는(일대다) 매핑. 하나만 고르면 다른 원본이 소리 없이 DROP 되거나 뒤집은 역방향 매핑과 어긋난다.
-/// 이름은 대소문자를 무시해 비교한다 (toLowerCase). 똑같은 매핑의 반복은 충돌이 아니다.
+/// MySQL(`conflicting_renames`)은 이름을 소문자로 접어 비교하고 (toLowerCase), PG 는 접지 않는다
+/// (`conflicting_renames_by`). 똑같은 매핑의 반복은 충돌이 아니다.
 /// `IgnoredRename.reason` 이다 (서버가 이 문구로 거른다)
 pub const MAPPING_CONFLICT: &str = "매핑 충돌";
 

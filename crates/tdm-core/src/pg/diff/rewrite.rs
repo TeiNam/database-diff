@@ -29,8 +29,8 @@ impl Renames {
     }
 
     /// 테이블 `table` 에 딸린 글(제약 정의·인덱스 정의·기본값·생성식·PARTITION BY)을 비교용 모양으로.
-    /// 한정자·함수 이름·`::` 뒤 타입은 그대로 두고, 맨 식별자는 그 테이블의 컬럼 rename 을, FK 의
-    /// `REFERENCES {schema}.{t}(…)` 는 테이블 rename 과 `t` 의 컬럼 rename 을 따른다
+    /// 한정자·함수 이름·`::` 뒤 타입 이름 전체·`EXTRACT(` 의 필드는 그대로 두고, 맨 식별자는 그 테이블의 컬럼
+    /// rename 을, FK 의 `REFERENCES {schema}.{t}(…)` 는 테이블 rename 과 `t` 의 컬럼 rename 을 따른다
     pub fn text(&self, table: &str, text: &str) -> String {
         let words: Vec<Token> = tokens(text)
             .into_iter()
@@ -43,11 +43,21 @@ impl Renames {
         let mut referenced: Option<String> = None;
         let mut pending = false;
         let mut in_list = false;
+        // `::` 뒤 타입 이름 안이면 그 typmod 괄호 깊이
+        let mut cast: Option<usize> = None;
         for (k, t) in words.iter().enumerate() {
             out.push_str(&text[at..t.start]);
             at = t.end;
             let current = &text[t.start..t.end];
             let opens_list = std::mem::take(&mut pending) && current == "(";
+            cast = cast.and_then(|depth| type_step(depth, t.kind, current));
+            if current == "::" {
+                cast = Some(0);
+            }
+            if cast.is_some() {
+                out.push_str(current);
+                continue;
+            }
             if t.kind == TokenKind::Punct {
                 if opens_list {
                     in_list = true;
@@ -64,6 +74,11 @@ impl Renames {
             };
             let prev = k.checked_sub(1).and_then(piece);
             let next = piece(k + 1);
+            // PG14+ 는 `EXTRACT(year FROM d)` 의 필드를 맨 소문자로 낸다
+            let extract_field = prev == Some("(")
+                && k.checked_sub(2)
+                    .and_then(piece)
+                    .is_some_and(|w| w.eq_ignore_ascii_case("EXTRACT"));
             let renames = if prev == Some(".") {
                 // `{schema}.{이름}` 은 FK 참조 테이블일 때만 바꾼다
                 if self.is_reference(&words, text, k) {
@@ -73,7 +88,7 @@ impl Renames {
                 } else {
                     None
                 }
-            } else if next == Some(".") || next == Some("(") || prev == Some("::") {
+            } else if next == Some(".") || next == Some("(") || extract_field {
                 None
             } else if in_list {
                 referenced.as_ref().and_then(|r| self.columns.get(r))
@@ -97,6 +112,22 @@ impl Renames {
         let keyword = back(3).map(|t| &text[t.start..t.end]);
         qualifier.as_deref() == Some(self.schema.as_str())
             && keyword.is_some_and(|w| w.eq_ignore_ascii_case("REFERENCES"))
+    }
+}
+
+/// `::` 뒤 타입 이름(`timestamp(3) with time zone`, `s."Mood"[]`)이 이 토큰까지 이어지면 다음 typmod 괄호 깊이.
+/// PG 는 키워드를 대문자로 내므로 소문자 단어는 타입의 일부다 — 대문자 단어·연산자·`,`·짝 없는 `)` 에서 끝난다
+fn type_step(depth: usize, kind: TokenKind, piece: &str) -> Option<usize> {
+    match piece {
+        "(" => Some(depth + 1),
+        ")" => depth.checked_sub(1),
+        _ if depth > 0 => Some(depth),
+        "." | "[" | "]" => Some(0),
+        _ => match kind {
+            TokenKind::QuotedIdent => Some(0),
+            TokenKind::Word if !piece.bytes().any(|b| b.is_ascii_uppercase()) => Some(0),
+            _ => None,
+        },
     }
 }
 
