@@ -207,3 +207,29 @@ describe('데스크톱 내려받기 실패', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
+
+describe('서버 대화상자 포트 검사', () => {
+  const PORT_INVALID = '포트는 1–65535 사이의 정수입니다';
+
+  it.each(['', '0', '70000', '3.5'])('포트가 %j 이면 PUT 을 보내지 않고 조건을 보인다. 3000 으로 고치면 보낸다', async (value) => {
+    const calls = mockDesktop({ on: false, port: 3000 });
+    renderWithProviders(<AppShell />);
+    const user = userEvent.setup();
+    const dialog = await openServerDialog(user, '서버');
+    const on = within(dialog).getByRole('button', { name: '켜기' });
+    await waitFor(() => expect(on).toBeEnabled());
+    const input = within(dialog).getByLabelText<HTMLInputElement>('포트');
+    await user.clear(input);
+    if (value) await user.type(input, value);
+    expect(input.value).toBe(value);
+    await user.click(on);
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(PORT_INVALID);
+    expect(putBodies(calls)).toEqual([]);
+    await user.clear(input);
+    await user.type(input, '3000');
+    await user.click(on);
+    expect(await within(dialog).findByRole('button', { name: '끄기' })).toBeInTheDocument();
+    expect(putBodies(calls)).toEqual([{ on: true, port: 3000 }]);
+    expect(within(dialog).queryByText(PORT_INVALID)).not.toBeInTheDocument();
+  });
+});
