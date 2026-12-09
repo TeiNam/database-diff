@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon';
 import { Mark } from '../../components/Mark';
 import { copyText } from '../../lib/clipboard';
 import { buildRows, countChanges } from '../../lib/hunks';
-import { isPartialDiff, kindIcon, objectAnchor, pickStatements, type ObjectEntry } from '../../lib/object-diff';
+import { isPartialDiff, kindIcon, objectAnchor, type ObjectEntry } from '../../lib/object-diff';
 import { ObjectBody } from './ObjectBody';
 import s from './ObjectCard.module.css';
 
@@ -22,7 +22,7 @@ const COPY_LABEL: Record<CopyState, string> = { idle: 'DDL 복사', done: '복�
 class StaleObjectError extends Error {}
 
 // 카드가 복사할 문장: 그 객체 문장(related 포함)과 단독 실행에 필요한 다른 객체 문장(FK 그래프·depends·뷰 참조), 전체 DDL 순서
-const cardStatements = (statements: Statement[], entry: ObjectEntry) => pickStatements(statements, entry);
+const cardStatements = (statements: Statement[], entry: ObjectEntry) => objectStatements(statements, entry.kind, entry.name);
 
 function ChangeBar({ added, removed }: { added: number; removed: number }) {
   const total = added + removed || 1;

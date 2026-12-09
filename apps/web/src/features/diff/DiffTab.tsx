@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { useFreshDiff, useVersion } from '../../api/hooks';
 import type { AnyDiffResponse } from '../../api/types';
 import { useSchemaContext } from '../../hooks/useSchemaContext';
-import { changedEntries, objectAnchor, objectEntry, pickStatements } from '../../lib/object-diff';
+import { changedEntries, objectAnchor, objectEntry } from '../../lib/object-diff';
 import { isPgResponse } from '../../lib/pg-object-diff';
 import { ObjectCard } from './ObjectCard';
 import s from './ObjectCard.module.css';
@@ -32,9 +32,7 @@ export function DiffTab({ data }: { data: AnyDiffResponse }) {
   const refresh = useFreshDiff(data.base.id, data.target.id);
   const entries = useMemo(() => changedEntries(data), [data]);
   // 카드마다 복사할 문장 묶음: 문장 배열을 WASM 경계로 한 번만 넘긴다 (카드마다 부르면 카드 × 문장 — 1,000 카드 첫 마운트 1.4 초)
-  const bundles = useMemo(() => (isPgResponse(data)
-    ? entries.map((e) => pickStatements(data.statements, e))
-    : objectStatementsMany(data.statements, entries.map(({ kind, name }) => ({ kind, name })))), [data, entries]);
+  const bundles = useMemo(() => objectStatementsMany(data.statements, entries.map(({ kind, name }) => ({ kind, name }))), [data.statements, entries]);
   const isPg = isPgResponse(data);
   const resetKey = `${data.base.id}:${data.target.id}`;
   const selected = ctx.obj ? objectEntry(ctx.objKind, ctx.obj, data.baseModel, data.targetModel, data.diff) : undefined;

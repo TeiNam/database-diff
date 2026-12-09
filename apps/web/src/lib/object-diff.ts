@@ -1,4 +1,3 @@
-import { objectStatements, type Statement } from '@tdm/core';
 import { isPgDiff, isPgModel, isPgResponse, pgChangeCount, pgChangedObjects, pgObjectEntry, pgObjectsOf, pgOpOf, pgUnchangedObjects } from './pg-object-diff';
 import { printRoutine, printTable, routineNameKey, printView, type Op, type PgSchemaDiff, type PgSchemaModel, type PgTable, type PgTableDiff, type Routine, type RoutineDiff, type SchemaDiff, type SchemaModel, type Table, type TableDiff, type View, type ViewDiff } from '@tdm/core';
 import type { IconName } from '../components/Icon';
@@ -38,12 +37,6 @@ const print = (obj?: DiffObject) => {
 
 export const kindIcon = (kind: ObjectKind): IconName => (kind === 'function' || kind === 'procedure' || kind === 'view' ? kind : kind === 'materialized_view' ? 'view' : 'table');
 export const isPartialDiff = (diff: SchemaDiff | PgSchemaDiff): boolean => !isPgDiff(diff) && Boolean(diff.partial);
-
-// 카드가 복사할 문장 묶음. PG 는 FK 그래프 같은 MySQL 의존 계산이 없어 그 객체 자신의 문장만 고른다
-export function pickStatements(statements: Statement[], entry: Pick<ObjectEntry, 'kind' | 'name' | 'pg'>): { statements: Statement[]; dependencies: string[] } {
-  if (!entry.pg) return objectStatements(statements, entry.kind, entry.name);
-  return { statements: statements.filter((st) => st.kind === entry.kind && (st.object === entry.name || (st.related ?? []).includes(entry.name))), dependencies: [] };
-}
 
 export const objectAnchor = (kind: ObjectKind, name: string) => `obj-${kind}-${encodeURIComponent(name)}`;
 

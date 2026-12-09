@@ -1,4 +1,4 @@
-import { pgDiffSchemas, pgGenerateDdl, pgParseDump } from '@tdm/core';
+import { objectStatements, pgDiffSchemas, pgGenerateDdl, pgParseDump } from '@tdm/core';
 import { render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -96,5 +96,22 @@ describe('PostgreSQL 비교 화면', () => {
     await userEvent.setup().upload(input, [new File([head + 'CREATE FOO "sales"."a" (x);\n'], 'bad(db-01_5432@shop).sql'), new File([head], 'ok(db-01_5432@shop).sql')]);
     expect(await within(await screen.findByRole('group', { name: 'bad(db-01_5432@shop).sql' })).findByText('미리보기 경고 1건')).toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: 'ok(db-01_5432@shop).sql' })).getByText('미리보기 이상 없음')).toBeInTheDocument();
+  });
+
+  // 카드 복사는 MySQL 과 같은 objectStatements 를 쓴다: 다른 객체 문장(의존)을 함께 고르고, 대소문자만 다른 이름은 섞지 않는다
+  const HEAD = "/* Database : sales */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\n";
+  const dump = (unique: string, extra = '') => `${HEAD}CREATE TABLE "sales"."Orders" (\n    "id" bigint NOT NULL,\n    "code" text NOT NULL,\n    CONSTRAINT "Orders_pkey" PRIMARY KEY (id),\n    CONSTRAINT "Orders_code_key" UNIQUE (${unique})\n);\nCREATE TABLE "sales"."orders" (\n    "id" bigint NOT NULL,\n    CONSTRAINT "orders_pkey" PRIMARY KEY (id)\n);\nCREATE TABLE "sales"."items" (\n    "id" bigint NOT NULL,\n    "order_code" text NOT NULL${extra}\n);\nALTER TABLE "sales"."items" ADD CONSTRAINT "items_fk" FOREIGN KEY (order_code) REFERENCES sales."Orders"(code);\n`;
+
+  it('pg card copy bundles dependent statements and keeps case-distinct names apart', () => {
+    const b = pgParseDump(dump('code')).model;
+    const t = pgParseDump(dump('code, id', ',\n    "note" text')).model;
+    const statements = pgGenerateDdl(pgDiffSchemas(b, t));
+    const picked = objectStatements(statements, 'table', 'Orders');
+    expect(picked.statements.length).toBeGreaterThan(0);
+    expect(picked.statements.every((st) => st.object !== 'orders')).toBe(true); // 대소문자만 다른 orders 는 섞이지 않는다
+    expect(objectStatements(statements, 'table', 'orders').statements).toEqual([]);
+    // 키를 바꾸면 그 키를 참조하는 items 의 FK 해제·재추가 문장이 같은 묶음에 들어온다
+    expect(picked.statements.filter((st) => st.object === 'items').length).toBeGreaterThanOrEqual(2);
+    expect(picked.dependencies).toContain('items');
   });
 });
