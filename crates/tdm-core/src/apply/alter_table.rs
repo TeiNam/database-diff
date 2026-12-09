@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::apply::auto_index::{
-    FkAutoIndexes, IndexRename, assert_targets_kept, classify_fk_indexes, is_flagged,
+    FkAutoIndexes, IndexRename, assert_targets_kept, classify_fk_indexes, index_parts, is_flagged,
     plan_auto_keys, rename_provenance, shrunk_indexes, sync_provenance, without_names,
 };
 use crate::apply::def_parser::{parse_index_body, parse_using};
@@ -135,8 +135,10 @@ fn apply_clauses(
         .collect();
     let known = st.origins.provenance.get(&before.name);
     let flagged = without_names(&classify_fk_indexes(&before, known)?, &touched);
+    // 키를 옮기기 전에 센다 — RENAME INDEX 를 이어 쓰면 지운 컬럼이 없어도 다른 문장 앞 키와 견준다 (shrunk_indexes)
+    let parts_before = index_parts(&before);
     let (columns, shares) = take_columns(&mut before, columns, patches, clauses);
-    let keeps_old_keys = reads_old_keys(&before, clauses, &dropped);
+    let keeps_old_keys = reads_old_keys(&before, clauses);
     // 5) 키 삭제 → 컬럼 변화 반영 (지우는 컬럼만 쓰는 CHECK 도 함께) → 인덱스 이름 변경·가시성
     let t = keep_keys(
         &mut before,
@@ -149,7 +151,7 @@ fn apply_clauses(
     let before = &before;
     let t = rename_indexes(st, drop_sole_column_checks(t, &dropped), &renames)?;
     let (t, targets) = set_visibility(t, clauses)?;
-    let (t, existing) = add_constraints(st, before, t, clauses, &flagged, &renames)?; // 6)
+    let (t, existing) = add_constraints(st, before, t, clauses, &flagged, &renames, &parts_before)?; // 6)
     assert_targets_kept(&t, &targets)?; // 버려진 자동 인덱스에 ALTER INDEX 를 썼으면 1176
     let order = KeyOrderContext {
         before,
@@ -187,12 +189,11 @@ fn take_columns(
     (columns, shares)
 }
 
-/// 키 단계 뒤가 문장 앞 키(before.indexes)를 읽는가. 읽지 않으면 키를 복사하지 않고 옮긴다 (넓은 테이블에서 문장마다 키 파트를 모두 복사했다):
-/// 지운 컬럼이 키 파트를 줄였는지 (shrunk_indexes — 지운 컬럼이 없으면 줄어든 키도 없다), 이 문장에서 더한 자기 참조 FK 의 문장 앞 인덱스 (1215),
-/// 함수 식 파트가 든 UNIQUE 키의 원래 순서 (index_order — 문장 앞 키나 이 문장에서 더한 키에만 있다)
-fn reads_old_keys(before: &Table, clauses: &[Clause], dropped: &IndexSet<String>) -> bool {
-    !dropped.is_empty()
-        || clauses.iter().any(|x| matches!(x, Clause::Key(_)))
+/// 키 단계 뒤가 문장 앞 키(before.indexes)를 읽는가. 읽지 않으면 키를 복사하지 않고 옮긴다 (넓은 테이블에서 문장마다 키 파트를 모두 복사했다).
+/// 읽는 곳: 이 문장에서 더한 자기 참조 FK 의 문장 앞 인덱스 (1215), 함수 식 파트가 든 UNIQUE 키의 원래 순서 (index_order — 문장 앞 키나 이 문장에서 더한 키에만 있다).
+/// 줄어든 키(shrunk_indexes)는 옮기기 전에 센 파트 수로 본다
+fn reads_old_keys(before: &Table, clauses: &[Clause]) -> bool {
+    clauses.iter().any(|x| matches!(x, Clause::Key(_)))
         || before
             .indexes
             .iter()
@@ -290,7 +291,7 @@ fn with_columns(before: &mut Table, columns: Vec<Column>, keeps_old_keys: bool) 
 
 /// 단계 6) 키 추가와 FK 자동 인덱스. 버려지지 않는 키만 세어도 64개를 넘으면 1069 — 이 문장의 키(더한 키·DROP COLUMN 으로 줄어든 키)가 FK 자동 인덱스를 대신하는지 본 뒤 붙인다.
 /// 이름 없는 FK 번호는 이 문장 앞의 FK 이름(지우는 것 포함) 기준이고, FK 를 더했으면 SHOW CREATE 순서(이름 순)로 다시 놓는다.
-/// 둘째 값: 문장 앞부터 있던 키의 수 (새 키 목록의 앞쪽 — index_order)
+/// 둘째 값: 문장 앞부터 있던 키의 수 (새 키 목록의 앞쪽 — index_order). parts_before: 문장 앞 키의 파트 수 (index_parts)
 fn add_constraints(
     st: &mut State,
     before: &Table,
@@ -298,6 +299,7 @@ fn add_constraints(
     clauses: &[Clause],
     flagged: &FkAutoIndexes,
     renames: &[IndexRename],
+    parts_before: &HashMap<String, usize>,
 ) -> Result<(Table, usize), CoreError> {
     let items: Vec<ConstraintItem> = clauses
         .iter()
@@ -316,7 +318,12 @@ fn add_constraints(
         .filter(|i| matches!(i, ConstraintItem::Index(_)))
         .count();
     assert_key_count(kept + added)?;
-    let plan = plan_auto_keys(&t, &items, flagged, &shrunk_indexes(before, &t, renames))?;
+    let plan = plan_auto_keys(
+        &t,
+        &items,
+        flagged,
+        &shrunk_indexes(parts_before, &t, renames),
+    )?;
     let names_before: Vec<String> = before.foreign_keys.iter().map(|f| f.name.clone()).collect();
     let next = add_keys(
         st,

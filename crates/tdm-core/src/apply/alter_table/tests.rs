@@ -72,3 +72,31 @@ fn statements_without_column_clauses_read_the_columns_before() {
     };
     assert!(error.reason.contains("(MySQL 1830)"), "{}", error.reason);
 }
+
+/// RENAME INDEX 를 이어 쓰면 지운 컬럼이 없어도 줄어든 키가 나온다 (shrunk_indexes 는 같은 새 이름의 첫 RENAME 옛 이름으로 견준다 — c 는 문장 앞 b 와 견준다).
+/// 문장 앞 키를 옮겨도 옮기기 전에 센 파트 수로 견주어, 줄어든 c 가 고아 자동 인덱스 g 를 대신하는 결과가 그대로다 (넓은 테이블 성능 수정, Codex 리뷰)
+#[test]
+fn chained_index_renames_compare_with_the_parts_before() {
+    use crate::apply::apply_script;
+    use crate::apply::types::{ApplyOptions, ApplyResult};
+    use crate::apply::version_comment::test_support::td_export;
+    use crate::parse_dump::parse_sql_dump;
+    const PARENT: &str = "CREATE TABLE `parv` (\n  `v` varchar(20) NOT NULL,\n  PRIMARY KEY (`v`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;";
+    const CHILD: &str = "CREATE TABLE `t` (\n  `id` int NOT NULL,\n  `x` varchar(20) DEFAULT NULL,\n  `y` int DEFAULT NULL,\n  `z` int DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  KEY `a` (`x`(5)),\n  KEY `b` (`y`,`z`),\n  KEY `g` (`x`),\n  CONSTRAINT `g` FOREIGN KEY (`x`) REFERENCES `parv` (`v`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;";
+    let model = parse_sql_dump(&td_export(&format!("{PARENT}\n\n{CHILD}")))
+        .unwrap()
+        .model;
+    let opts = ApplyOptions {
+        schema_name: "shop".into(),
+        defaults: None,
+        sql_mode: None,
+    };
+    let script = "ALTER TABLE t DROP FOREIGN KEY g;\nALTER TABLE t MODIFY x INT, RENAME INDEX b TO d, RENAME INDEX a TO b, RENAME INDEX b TO c;";
+    let result = apply_script(&model, script, &opts).unwrap();
+    let ApplyResult::Ok { model: after, .. } = result else {
+        panic!("스크립트를 받지 않았다: {result:?}");
+    };
+    let t = after.tables.iter().find(|t| t.name == "t").unwrap();
+    let keys: Vec<&str> = t.indexes.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(keys, ["PRIMARY", "c", "d"]);
+}
