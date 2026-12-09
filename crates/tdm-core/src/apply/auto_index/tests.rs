@@ -569,7 +569,7 @@ fn shrunk_indexes_compare_with_the_old_definition() {
         vec![],
     );
     let list = |t: &Table, renames: &[IndexRename]| {
-        shrunk_indexes(&before, t, renames)
+        shrunk_indexes(&index_parts(&before), t, renames)
             .into_iter()
             .collect::<Vec<_>>()
     };

@@ -746,11 +746,12 @@ pub fn rename_index(t: Table, from: &str, to: &str) -> Result<Table, CoreError> 
     if !same_name(from, to) && t.indexes.iter().any(|i| same_name(&i.name, to)) {
         return fail(format!("인덱스 이름 `{to}` 이 이미 있습니다 (MySQL 1061)"));
     }
-    let indexes = replaced_at(&t.indexes, at, |i| Index {
-        name: to.to_owned(),
-        ..i.clone()
-    });
-    Ok(Table { indexes, ..t })
+    // 받은 테이블의 키 하나만 고친다 — 넓은 테이블에서 문장마다 키를 모두 복사하지 않는다
+    let mut t = t;
+    if let Some(i) = t.indexes.get_mut(at) {
+        i.name = to.to_owned();
+    }
+    Ok(t)
 }
 
 pub fn set_index_visibility(t: Table, name: &str, invisible: bool) -> Result<Table, CoreError> {
@@ -760,18 +761,11 @@ pub fn set_index_visibility(t: Table, name: &str, invisible: bool) -> Result<Tab
     if t.indexes[at].kind == IndexKind::Primary && invisible {
         return fail("PRIMARY KEY 는 INVISIBLE 로 둘 수 없습니다 (MySQL 3522)");
     }
-    let indexes = replaced_at(&t.indexes, at, |i| Index {
-        invisible,
-        ..i.clone()
-    });
-    Ok(Table { indexes, ..t })
-}
-
-fn replaced_at<T: Clone>(list: &[T], at: usize, f: impl Fn(&T) -> T) -> Vec<T> {
-    list.iter()
-        .enumerate()
-        .map(|(k, x)| if k == at { f(x) } else { x.clone() })
-        .collect()
+    let mut t = t;
+    if let Some(i) = t.indexes.get_mut(at) {
+        i.invisible = invisible;
+    }
+    Ok(t)
 }
 
 #[cfg(test)]
