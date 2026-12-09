@@ -36,6 +36,7 @@ pub mod parse_view;
 pub mod partial_fill;
 pub mod partition_ddl;
 pub mod partition_values;
+pub mod pg;
 pub mod print;
 pub mod rename_check;
 pub mod replace_pairs;
