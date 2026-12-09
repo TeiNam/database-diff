@@ -122,15 +122,16 @@ impl RateLimiter {
 }
 
 /// 상한을 넘는 키는 글자 경계에서 자른다. 잘려 겹치는 키는 모두 엉터리 ip 라 함께 세어도 된다
-fn capped(mut key: String) -> String {
-    if key.len() > MAX_KEY_BYTES {
-        let end = (0..=MAX_KEY_BYTES)
-            .rev()
-            .find(|&i| key.is_char_boundary(i))
-            .unwrap_or(0);
-        key.truncate(end);
+fn capped(key: String) -> String {
+    if key.len() <= MAX_KEY_BYTES {
+        return key;
     }
-    key
+    let end = (0..=MAX_KEY_BYTES)
+        .rev()
+        .find(|&i| key.is_char_boundary(i))
+        .unwrap_or(0);
+    // truncate 는 용량을 줄이지 않아 큰 헤더 값의 메모리가 저장소에 남는다. 앞부분만 새로 할당한다
+    key[..end].to_owned()
 }
 
 fn header(name: &'static str) -> HeaderName {
@@ -189,6 +190,8 @@ mod tests {
         let wide = "\u{1F600}".repeat(MAX_KEY_BYTES);
         assert_eq!(capped(wide).len(), MAX_KEY_BYTES);
         assert_eq!(capped("short".into()), "short");
+        // 저장소에 남는 것은 상한만큼의 메모리다 (16 KiB 헤더 값의 할당을 그대로 쥐지 않는다)
+        assert!(capped("a".repeat(16 * 1024)).capacity() <= MAX_KEY_BYTES);
     }
 
     /// 키는 최근에 쓴 5000개만 기억한다: 가장 오래 쓰지 않은 키가 먼저 빠진다
