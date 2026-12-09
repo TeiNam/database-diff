@@ -20,7 +20,8 @@ export const queryKeys = {
   migrations: (from?: number, to?: number) => ['migrations', from, to] as const,
 };
 
-// 데스크톱에서 LAN 이 켜져 있는 동안 me 를 다시 읽는 주기. 트레이(창 밖)가 LAN 을 끄면 상단바·계정 관리가 따라 바뀐다.
+// 데스크톱에서 LAN 이 켜져 있는 동안 me 와 서버 대화상자의 상태를 다시 읽는 주기. 트레이(창 밖)가 LAN 을 끄면 상단바·계정 관리·
+// 열린 서버 대화상자가 따라 바뀐다.
 // 트레이는 끄기만 하고 켜기는 서버 대화상자의 PUT 으로만 되므로, 꺼져 있을 때와 서버판(desktop 없음)에서는 다시 읽지 않는다
 export const LAN_STATUS_POLL_MS = 5_000;
 
@@ -225,8 +226,13 @@ export function usePatchUser() {
   });
 }
 
-// 데스크톱 앱 창에서만 있는 API 다 (LAN·서버판에는 없다)
-export const useDesktopServer = () => useQuery({ queryKey: queryKeys.desktopServer, queryFn: () => api<DesktopServer>('/desktop/server') });
+// 데스크톱 앱 창에서만 있는 API 다 (LAN·서버판에는 없다). 켜져 있는 동안 다시 읽어 트레이로 끈 것을 대화상자도 따른다
+export const useDesktopServer = () =>
+  useQuery({
+    queryKey: queryKeys.desktopServer,
+    queryFn: () => api<DesktopServer>('/desktop/server'),
+    refetchInterval: (query) => (query.state.data?.on ? LAN_STATUS_POLL_MS : false),
+  });
 
 export function useSetDesktopServer() {
   const client = useQueryClient();

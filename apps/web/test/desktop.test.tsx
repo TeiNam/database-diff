@@ -157,6 +157,23 @@ describe('LAN 상태 다시 읽기', () => {
     expect(screen.queryByRole('link', { name: '계정 관리' })).not.toBeInTheDocument();
   });
 
+  it('열린 서버 대화상자도 켜져 있는 동안 다시 읽어, 창 밖에서 끈 것을 따른다', async () => {
+    let lanOn = true;
+    mockApi({
+      '/api/auth/me': () => ({ ...LOCAL_USER, desktop: { lanOn } }),
+      '/api/tree': [],
+      '/api/desktop/server': () => ({ on: lanOn, port: 3000, addresses: lanOn ? [addressOf(3000)] : [] }),
+    });
+    renderWithProviders(<AppShell />);
+    const dialog = await openServerDialog(userEvent.setup(), '서버 켜짐');
+    expect(await within(dialog).findByRole('button', { name: '끄기' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('list', { name: '접속 주소' })).toBeInTheDocument();
+    lanOn = false; // 트레이의 "서버 끄기"
+    await advance(LAN_STATUS_POLL_MS);
+    expect(await within(dialog).findByRole('button', { name: '켜기' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('list', { name: '접속 주소' })).not.toBeInTheDocument();
+  });
+
   it.each([
     ['데스크톱에서 LAN 이 꺼져 있으면', { ...LOCAL_USER, desktop: { lanOn: false } }],
     ['서버판이면', { id: 1, username: 'boss', role: 'admin' }],
