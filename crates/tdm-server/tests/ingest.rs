@@ -6,6 +6,7 @@ use std::fs;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tdm_core::ddl::generate_ddl;
+use tdm_core::dialect::Dialect;
 use tdm_core::diff::diff_schemas;
 use tdm_core::js::js_trim_start;
 use tdm_core::model::{EvidenceLevel, SchemaModel};
@@ -362,16 +363,29 @@ fn same_model_with_different_evidence_is_not_duplicate() {
     );
 }
 
-/// modelHash는 객체 순서에 무관하다
+/// modelHash는 객체 순서에 무관하다 (PG 는 여섯 목록 모두)
 #[test]
 fn model_hash_ignores_object_order() {
     let t = |name: &str| json!({"kind": "table", "name": name, "columns": [], "indexes": [], "foreignKeys": [], "checks": [], "options": [], "fidelity": "full"});
     let model =
         |tables: Vec<Value>| json!({"name": "s", "tables": tables, "views": [], "routines": []});
     assert_eq!(
-        model_hash(&model(vec![t("a"), t("b")])),
-        model_hash(&model(vec![t("b"), t("a")]))
+        model_hash(Dialect::Mysql, &model(vec![t("a"), t("b")])),
+        model_hash(Dialect::Mysql, &model(vec![t("b"), t("a")]))
     );
+    let ty = |name: &str| json!({"kind": "type", "name": name, "fidelity": "full"});
+    let pg = |types: Vec<Value>| {
+        let lists =
+            json!({"extensions": [], "sequences": [], "routines": [], "tables": [], "views": []});
+        let mut model = json!({"dialect": "postgresql", "name": "s", "types": types});
+        model
+            .as_object_mut()
+            .unwrap()
+            .extend(lists.as_object().unwrap().clone());
+        model_hash(Dialect::Postgresql, &model)
+    };
+    assert_eq!(pg(vec![ty("a"), ty("b")]), pg(vec![ty("b"), ty("a")]));
+    assert_ne!(pg(vec![ty("a")]), pg(vec![ty("b")]));
 }
 
 // 골든 G1 (TS 대응 없음)
@@ -423,13 +437,17 @@ fn golden_g1_sources_reingest_to_the_same_hashes_and_json() {
         } else {
             SourceFormat::Md
         };
-        let parsed = parse_source(format, &text).unwrap();
+        let parsed = parse_source(Dialect::Mysql, format, &text).unwrap();
         assert_eq!(sha256(&text), source_sha, "버전 {id} 원문 해시");
-        let model = serde_json::to_value(&parsed.model).unwrap();
-        assert_eq!(model_hash(&model), hash, "버전 {id} 모델 해시");
+        let model = parsed.model_json().unwrap();
+        assert_eq!(
+            model_hash(Dialect::Mysql, &model),
+            hash,
+            "버전 {id} 모델 해시"
+        );
         if !derived {
             assert_eq!(
-                evidence_json(&parsed.model.evidence.unwrap()),
+                evidence_json(parsed.evidence().unwrap()),
                 evidence,
                 "버전 {id} 근거"
             );

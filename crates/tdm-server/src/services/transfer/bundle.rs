@@ -8,13 +8,16 @@ use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_core::dms_mapping::{ParseDmsOptions, parse_dms_mapping};
 use tdm_core::js::number_to_string;
 use tdm_core::model::{Routine, Table, View};
+use tdm_core::pg::model::{PgExtension, PgRoutine, PgSequence, PgTable, PgType, PgView};
 
 use crate::db::connection::{DbError, latest_migration_version, migrate};
 use crate::errors::AppError;
 use crate::json_body::parse_json;
+use crate::repos::catalog::dialect_at;
 use crate::services::ingest::sha256;
 use crate::validate::safe_parse;
 use crate::well_formed::LONE_SURROGATE_MESSAGE;
@@ -39,6 +42,10 @@ const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅�
 const FORBIDDEN: &str =
     "내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다";
 const NOT_MODEL: &str = "객체 모델로 읽을 수 없는 값이 있습니다";
+/// 객체 모델은 그 Database 의 dialect·객체 kind 와 함께 본다 (foreign_key_check 를 지나 모든 리비전이 Database 에 닿는다)
+const MODELS_SQL: &str = "
+    SELECT r.model_json, d.dialect, o.kind FROM object_revisions r
+      JOIN objects o ON o.id = r.object_id JOIN schemas s ON s.id = o.schema_id JOIN databases d ON d.id = s.database_id";
 /// SQLite 기본 캐시(SQLITE_DEFAULT_CACHE_SIZE, 약 2 MiB). 스키마를 읽을 때 머리글 48의 값이 캐시 한도가 되는 것을 덮는다.
 /// 이 PRAGMA 도 스키마를 읽으므로 게이트 연결에서는 게이트 뒤에 쓴다 (그 앞에 읽는 페이지는 게이트 상한으로 묶인다)
 const DEFAULT_CACHE_SIZE: &str = "PRAGMA cache_size = -2000";
@@ -344,7 +351,7 @@ fn verify_well_formed(
         }
     }
     for (sql, is_model) in [
-        ("SELECT model_json AS json FROM object_revisions", true),
+        (MODELS_SQL, true),
         (
             "SELECT evidence_json AS json FROM schema_version_evidence",
             false,
@@ -360,7 +367,7 @@ fn verify_well_formed(
             if is_lone(&json)? {
                 return Err(lone());
             }
-            if is_model && !is_object_model(&json) {
+            if is_model && !is_object_model(&json, dialect_at(row, 1)?, &row.get::<_, String>(2)?) {
                 return Err(Fail::Other(NOT_MODEL.to_owned()));
             }
         }
@@ -368,15 +375,31 @@ fn verify_well_formed(
     Ok(())
 }
 
-/// `load_version` 이 kind 로 나눈 그대로 `schema_model` 의 타입으로 풀리는지. null·kind 없는 값은 Routine 으로 풀다 실패한다
-fn is_object_model(json: &str) -> bool {
+/// `load_version` 이 나눈 그대로 core 타입으로 풀리는지. MySQL 은 JSON 의 kind 로 `schema_model` 의 타입을 본다 (null·kind 없는 값은 Routine 으로
+/// 풀다 실패한다). PG 는 객체 행의 kind 로 `pg_schema_model` 의 타입을 본다
+fn is_object_model(json: &str, dialect: Dialect, kind: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(json) else {
         return false;
     };
-    match value.get("kind").and_then(Value::as_str) {
-        Some("table") => serde_json::from_value::<Table>(value).is_ok(),
-        Some("view") => serde_json::from_value::<View>(value).is_ok(),
-        _ => serde_json::from_value::<Routine>(value).is_ok(),
+    match dialect {
+        Dialect::Mysql => match value.get("kind").and_then(Value::as_str) {
+            Some("table") => serde_json::from_value::<Table>(value).is_ok(),
+            Some("view") => serde_json::from_value::<View>(value).is_ok(),
+            _ => serde_json::from_value::<Routine>(value).is_ok(),
+        },
+        Dialect::Postgresql => is_pg_object_model(value, kind),
+    }
+}
+
+fn is_pg_object_model(value: Value, kind: &str) -> bool {
+    match kind {
+        "table" => serde_json::from_value::<PgTable>(value).is_ok(),
+        "view" | "materialized_view" => serde_json::from_value::<PgView>(value).is_ok(),
+        "function" | "procedure" => serde_json::from_value::<PgRoutine>(value).is_ok(),
+        "sequence" => serde_json::from_value::<PgSequence>(value).is_ok(),
+        "type" => serde_json::from_value::<PgType>(value).is_ok(),
+        "extension" => serde_json::from_value::<PgExtension>(value).is_ok(),
+        _ => false,
     }
 }
 

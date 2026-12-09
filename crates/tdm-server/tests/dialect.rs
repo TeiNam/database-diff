@@ -1,5 +1,5 @@
 //! PostgreSQL 지원 Task 8 — dialect 배관: 011 마이그레이션, 응답의 `dialect` 키(PG 일 때만), 받지 않는 PG 정의서와 dialect 가 섞이는 요청의 400,
-//! `.tdm` 의 dialect 왕복. PG 정의서 저장은 아직 막혀 있어(다음 단계) PG Database·버전은 MySQL 정의서를 올린 뒤 dialect 열을 직접 바꿔 만든다
+//! `.tdm` 의 dialect 왕복. PG Database·버전은 td-export 0.1.59 PG 정의서(testdata/pg)를 올려 만든다
 mod common;
 #[path = "golden/replay.rs"]
 mod replay;
@@ -14,10 +14,12 @@ use std::path::Path;
 use axum::http::StatusCode;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use tdm_core::dialect::{Dialect, DumpKind, rejection};
+use tdm_core::dialect::{DumpKind, rejection};
 use tdm_server::app::ApiError;
 use tdm_server::db::connection::open_db;
-use tdm_server::repos::catalog::{ensure_database, get_tree};
+use tdm_server::repos::catalog::get_tree;
+use tdm_server::repos::versions::get_version_fingerprint;
+use tdm_server::services::alter::PreviewBase;
 use tdm_server::services::ingest::{IngestInput, ingest};
 use tdm_server::services::transfer::crypto::decrypt_bundle;
 use tdm_server::services::transfer::import::{ImportOptions, import_bundle};
@@ -34,7 +36,6 @@ const PG_MD: &str = "public(127.0.0.1_55417@shop).md";
 const PG_CROSS_SCHEMA: &str = "sales(127.0.0.1_55417@shop).cross-schema-fk.sql";
 /// td-export 0.1.44–0.1.52 PG 헤더: SET 이 두 줄이고 라벨이 `Types & Sequences` 다
 const PG_LEGACY: &str = "/* Database : public */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\n\n/* Types & Sequences */\nCREATE SEQUENCE \"public\".\"s\";\n";
-const PG_NOT_YET: &str = "PostgreSQL 정의서 저장은 다음 단계에서 켭니다";
 const PG_DATABASE: &str =
     "이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요";
 const MYSQL_DATABASE: &str =
@@ -76,15 +77,6 @@ fn rejected(conn: &Connection, database_name: &str, filename: &str, text: &str) 
         Err(ApiError::App(e)) => (e.status.as_u16(), e.message),
         other => panic!("AppError 여야 한다: {:?}", other.map(|r| r.status)),
     }
-}
-
-/// PG 정의서 저장은 다음 단계에서 켜므로 행을 바꿔 PG Database 를 만든다
-fn make_pg(conn: &Connection, database_name: &str) {
-    conn.execute(
-        "UPDATE databases SET dialect = 'postgresql' WHERE name = ?",
-        [database_name],
-    )
-    .unwrap();
 }
 
 fn dialects(conn: &Connection) -> Vec<String> {
@@ -137,14 +129,13 @@ fn error_of(res: &Res) -> (u16, Value) {
     (res.status, res.json()["error"].clone())
 }
 
-/// MySQL 버전 하나(Database `my`)와 PG 로 바꾼 버전 하나(Database `pg`): (my, pg)
+/// MySQL 버전 하나(Database `my`)와 PG 정의서를 올린 버전 하나(Database `pg`, Schema `public`): (my, pg)
 async fn mixed() -> (LoggedIn, i64, i64) {
     let s = logged_in_app().await;
     let (my, pg) = {
         let conn = s.t.ctx.db.lock();
         let my = put(&conn, "my", "legacy", &dms_fixture("as-is.sql"));
-        let pg = put(&conn, "pg", "newapp", &dms_fixture("to-be.sql"));
-        make_pg(&conn, "pg");
+        let pg = put(&conn, "pg", "public", &pg_text(PG_SQL));
         (my, pg)
     };
     (s, my, pg)
@@ -241,7 +232,7 @@ async fn tree_and_meta_have_no_dialect_key_for_mysql() {
     assert!(created.json().get("dialect").is_none());
 }
 
-/// PG Database(행을 직접 바꿔 만든다)는 트리·버전 메타에 `dialect: "postgresql"` 이 붙는다
+/// PG 정의서로 만든 Database 는 트리·버전 메타에 `dialect: "postgresql"` 이 붙는다
 #[tokio::test]
 async fn pg_dialect_database_shows_dialect() {
     let (s, my, pg) = mixed().await;
@@ -297,20 +288,8 @@ async fn rejects_legacy_cross_schema_and_markdown_pg_files() {
     assert_eq!(s.t.count("SELECT count(*) FROM databases"), 0);
 }
 
-/// td-export 0.1.54+ PG SQL 은 알아보지만 저장은 다음 단계에서 켠다 (지금은 400)
-#[tokio::test]
-async fn pg_sql_upload_waits_for_the_next_step() {
-    let s = logged_in_app().await;
-    let text = pg_text(PG_SQL);
-    let got = rejected(&s.t.ctx.db.lock(), "pg-shop", PG_SQL, &text);
-    assert_eq!(got, (400, PG_NOT_YET.to_owned()));
-    let result = upload(&s, "pg-shop", PG_SQL, &text).await;
-    assert_eq!(result["message"], PG_NOT_YET);
-    assert_eq!(s.t.count("SELECT count(*) FROM databases"), 0);
-}
-
-/// POST 로 만든 PG Database 에 MySQL 정의서를 올리면 400 이고 버전·Schema 를 만들지 않는다.
-/// 반대쪽(MySQL Database 에 PG 정의서)은 PG 저장을 켜기 전이라 ensure_database 로 본다
+/// 있는 Database 와 dialect 가 다른 정의서는 400 이고 Schema·버전을 만들지 않는다: POST 로 만든 PG Database 에 MySQL 정의서, MySQL Database 에
+/// PG 정의서. 같은 dialect 면 그 Database 에 올라간다
 #[tokio::test]
 async fn rejects_dialect_mismatch_upload() {
     let s = logged_in_app().await;
@@ -327,16 +306,26 @@ async fn rejects_dialect_mismatch_upload() {
     assert_eq!(s.t.count("SELECT count(*) FROM schemas"), 0);
     assert_eq!(s.t.count("SELECT count(*) FROM schema_versions"), 0);
 
-    let conn = s.t.ctx.db.lock();
-    put(&conn, "my", "legacy", &dms_fixture("as-is.sql"));
-    let mismatch = match ensure_database(&conn, "my", Dialect::Postgresql) {
-        Err(ApiError::App(e)) => (e.status.as_u16(), e.message),
-        other => panic!("AppError 여야 한다: {:?}", other.map_err(|e| e.to_string())),
-    };
-    assert_eq!(mismatch, (400, MYSQL_DATABASE.to_owned()));
-    let pg_id = ensure_database(&conn, "pg", Dialect::Postgresql).unwrap();
-    assert_eq!(json!(pg_id), created["id"]);
-    assert_eq!(dialects(&conn), ["my:mysql", "pg:postgresql"]);
+    put(
+        &s.t.ctx.db.lock(),
+        "my",
+        "legacy",
+        &dms_fixture("as-is.sql"),
+    );
+    let result = upload(&s, "my", PG_SQL, &pg_text(PG_SQL)).await;
+    assert_eq!(
+        (&result["status"], &result["message"]),
+        (&json!("error"), &json!(MYSQL_DATABASE))
+    );
+    assert_eq!(s.t.count("SELECT count(*) FROM schemas"), 1);
+    let ok = upload(&s, "pg", PG_SQL, &pg_text(PG_SQL)).await;
+    assert_eq!(ok["status"], "ok", "{ok}");
+    let detail = get(&s, &format!("/api/versions/{}", ok["versionId"]))
+        .await
+        .json();
+    assert_eq!(detail["version"]["databaseId"], created["id"]);
+    assert_eq!(s.t.count("SELECT count(*) FROM schema_versions"), 2);
+    assert_eq!(dialects(&s.t.ctx.db.lock()), ["my:mysql", "pg:postgresql"]);
 }
 
 /// MySQL 버전과 PG 버전은 비교하지 않고, 이름 바꾸기도 저장하지 않는다 (어느 쪽이 BASE 든)
@@ -355,31 +344,24 @@ async fn rejects_cross_dialect_diff() {
     assert_eq!(same.status, 200, "{}", same.text());
 }
 
-/// PG 버전에는 ALTER 적용(미리보기·지문이 맞는 저장)·기본값 제안이, PG 스키마에는 DMS 매핑 올리기·전환 흐름이 400 이다
+/// PG 버전에는 ALTER 적용(미리보기·저장)·기본값 제안이, PG 스키마에는 DMS 매핑 올리기·전환 흐름이 400 이다.
+/// ALTER 저장은 지문을 보기 전에 dialect 로 거부한다 (지문이 맞아도, 미리보기 뒤에 바뀌었어도)
 #[tokio::test]
 async fn rejects_alter_and_dms_for_pg() {
-    let s = logged_in_app().await;
-    let (my, pg) = {
-        let conn = s.t.ctx.db.lock();
-        let my = put(&conn, "my", "legacy", &dms_fixture("as-is.sql"));
-        (my, put(&conn, "pg", "newapp", &dms_fixture("to-be.sql")))
-    };
+    let (s, my, pg) = mixed().await;
     let alter_url = format!("/api/versions/{pg}/alter");
     let script = support::ALTER;
-    // 지문은 MySQL 일 때 받은 미리보기의 것 — 지문이 맞아도 dialect 로 거부한다
-    let preview = send(
-        &s,
-        "POST",
-        &alter_url,
-        json!({"script": script, "dryRun": true}),
-    )
-    .await;
-    assert_eq!(preview.status, 200, "{}", preview.text());
-    let base = preview.json()["base"].clone();
-    make_pg(&s.t.ctx.db.lock(), "pg");
+    let base = PreviewBase {
+        fingerprint: get_version_fingerprint(&s.t.ctx.db.lock(), pg).unwrap(),
+        latest_version_no: 1,
+    }
+    .to_json();
+    let mut moved = base.clone();
+    moved["modelHash"] = "바뀐 지문".into();
     for body in [
         json!({"script": script, "dryRun": true}),
         json!({"script": script, "expectedBase": base}),
+        json!({"script": script, "expectedBase": moved}),
     ] {
         let res = send(&s, "POST", &alter_url, body).await;
         assert_eq!(error_of(&res), (400, json!(ALTER_MYSQL_ONLY)));
@@ -464,8 +446,8 @@ async fn patch_ignores_dialect() {
 #[test]
 fn tdm_roundtrip_keeps_dialect() {
     let ctx = support::setup();
-    make_pg(&ctx.src.lock(), "A");
-    let file = ctx.exported(&["A", "C"]);
+    put(&ctx.src.lock(), "P", "public", &pg_text(PG_SQL));
+    let file = ctx.exported(&["C", "P"]);
     let report = ctx.import_file(&file.path, support::none());
     let statuses: Vec<(&Value, &Value)> = report["databases"]
         .as_array()
@@ -475,10 +457,10 @@ fn tdm_roundtrip_keeps_dialect() {
         .collect();
     assert_eq!(statuses, [(&json!("create"), &json!("ok")); 2], "{report}");
     let t = ctx.tgt.lock();
-    assert_eq!(dialects(&t), ["A:postgresql", "C:mysql"]);
+    assert_eq!(dialects(&t), ["C:mysql", "P:postgresql"]);
     let tree = get_tree(&t).unwrap();
-    assert_eq!(tree[0]["dialect"], "postgresql");
-    assert!(tree[1].get("dialect").is_none());
+    assert!(tree[0].get("dialect").is_none());
+    assert_eq!(tree[1]["dialect"], "postgresql");
     drop(t);
     let again = ctx.preview(&file.path, support::none());
     let statuses: Vec<(&Value, &Value)> = again["databases"]
@@ -526,9 +508,14 @@ fn old_tdm_imports_as_mysql() {
 fn tdm_merge_rejects_dialect_mismatch() {
     let ctx = support::setup();
     let file = ctx.exported(&["A"]);
-    ctx.import_file(&file.path, support::none());
-    make_pg(&ctx.tgt.lock(), "A");
     let uid = support::uid_of(&ctx.src.lock(), "A");
+    {
+        // 대상의 A 는 PG 정의서로 만든 Database 다. uid 는 만들 때마다 무작위라 파일의 A 와 같게 맞춘다
+        let t = ctx.tgt.lock();
+        put(&t, "A", "public", &pg_text(PG_SQL));
+        t.execute("UPDATE databases SET uid = ? WHERE name = 'A'", [&uid])
+            .unwrap();
+    }
     let before = support::dump(&ctx.tgt.lock());
     let overwrite = json!({&uid: {"mode": "overwrite", "confirmName": "A"}});
     for (mode, choices) in [("append", json!({})), ("overwrite", overwrite)] {

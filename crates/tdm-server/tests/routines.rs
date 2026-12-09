@@ -4,6 +4,7 @@ mod common;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tdm_core::canonical::canonical_json;
+use tdm_core::dialect::Dialect;
 use tdm_core::diff::diff_schemas;
 use tdm_core::js::{cmp_utf16, js_trim_end};
 use tdm_core::model::SchemaModel;
@@ -292,7 +293,7 @@ fn hash_of_a_model_without_routines_is_the_pre_routine_hash() {
     let legacy = sha256(&canonical_json(
         &json!({"tables": sort("tables"), "views": sort("views")}),
     ));
-    assert_eq!(model_hash(&model), legacy);
+    assert_eq!(model_hash(Dialect::Mysql, &model), legacy);
 }
 
 // describe('업로드·diff API: 루틴')

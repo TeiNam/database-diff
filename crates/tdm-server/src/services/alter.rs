@@ -22,7 +22,7 @@ use crate::repos::evidence::load_evidence;
 use crate::repos::renames::write_renames;
 use crate::repos::versions::{
     VersionDetail, VersionFingerprint, VersionMeta, VersionRef, get_version_fingerprint,
-    latest_sql_version, load_version,
+    get_version_meta, latest_sql_version, load_version,
 };
 use crate::services::alter_defaults::suggest_sql_mode;
 use crate::services::alter_round_trip::{RoundTripInput, round_trip_mismatches};
@@ -206,6 +206,8 @@ pub fn apply_alter_with(
     input: &AlterInput<'_>,
     print: &Printer,
 ) -> Result<AlterResult, ApiError> {
+    // PG 버전은 지문·모델(PG 모양)을 보기 전에 가린다 (없는 버전은 404)
+    check_mysql_base(&get_version_meta(conn, input.base_id)?)?;
     let (current, latest) = check_expected_base(conn, input)?;
     let base = load_version(conn, input.base_id)?;
     check_base(&base)?;
