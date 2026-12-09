@@ -58,7 +58,7 @@ function objectNames(data: DiffResponse, kind: ObjectKind, isPg: boolean): strin
 function objectNodes(data: DiffResponse, kind: ObjectKind, isPg: boolean, parentId: string, query: string, filter: Filter, selected: string | undefined, select: (name: string) => void): Node[] {
   const targetNames = new Set(objectsOf(data.targetModel, kind).map((o) => o.name));
   return objectNames(data, kind, isPg).sort().flatMap((name) => {
-    const op = opOf(data.diff, kind, name);
+    const op = opOf(data.diff, kind, name, isPg);
     // rename 의 옛 이름은 숨긴다. 단 TARGET 에도 있는 이름(맞바꾸기·연쇄의 새 이름)은 그 테이블이므로 보인다
     const renamedAway = kind === 'table' && !targetNames.has(name) && data.diff.tables.some((t) => t.op === 'rename' && t.oldName === name);
     if (renamedAway) return [];
@@ -102,7 +102,7 @@ function groupNodes(data: DiffResponse, group: (typeof GROUPS)[number], isPg: bo
   const isOptional = isPg ? group.id !== 'table' && group.id !== 'view' : isRoutines;
   if (isOptional && !unknown && total + count(data.baseModel) === 0) return [];
   // PG 는 종류마다 diff 모양이 달라 이름별 변경 표시(opOf)로 센다 (PG diff 화면은 별도 작업)
-  const changed = isPg ? group.kinds.flatMap((k) => objectNames(data, k, true)).filter((n) => group.kinds.some((k) => opOf(data.diff, k, n))).length : isRoutines ? (data.diff.routines ?? []).length : (group.id === 'table' ? data.diff.tables : data.diff.views).length;
+  const changed = isPg ? group.kinds.flatMap((k) => objectNames(data, k, true)).filter((n) => group.kinds.some((k) => opOf(data.diff, k, n, true))).length : isRoutines ? (data.diff.routines ?? []).length : (group.id === 'table' ? data.diff.tables : data.diff.views).length;
   const head: Node = { id: groupId, label: group.label, depth: 2, meta: unknown ? '비교 안 함' : `${changed} / ${total}`, expanded: open, parentId: scId, onSelect: () => undefined };
   if (!open) return [head];
   if (unknown) return [head, { id: `${groupId}:unknown`, label: ROUTINES_UNKNOWN, depth: 3, note: true, parentId: groupId, onSelect: () => undefined }];

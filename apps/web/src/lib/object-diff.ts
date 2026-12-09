@@ -58,8 +58,11 @@ export function changedObjects(diff: SchemaDiff): ObjectEntry[] {
 // 변경 객체 수 (테이블·뷰·루틴). 요약 탭 배지와 사이드바 [변경] 이 같은 값을 쓴다
 export const changeCount = (diff: SchemaDiff): number => diff.tables.length + diff.views.length + (diff.routines ?? []).length;
 
-export function opOf(diff: SchemaDiff, kind: ObjectKind, name: string): Op | undefined {
-  if (isRoutineKind(kind)) return (diff.routines ?? []).find((d) => d.kind === kind && sameRoutineName(d.name, name))?.op;
+// isPg: PG 이름은 대소문자를 구분하므로 루틴도 정확히 일치할 때만 같은 객체다
+export function opOf(diff: SchemaDiff, kind: ObjectKind, name: string, isPg = false): Op | undefined {
+  if (isRoutineKind(kind)) return (diff.routines ?? []).find((d) => d.kind === kind && (isPg ? d.name === name : sameRoutineName(d.name, name)))?.op;
+  // PG 전용 종류의 diff 는 PG diff 화면(별도 작업)에서 채운다
+  if (!isCardKind(kind)) return undefined;
   const list = kind === 'table' ? diff.tables : diff.views;
   return list.find((d) => d.name === name || (kind === 'table' && (d as TableDiff).oldName === name && d.op === 'rename'))?.op;
 }
@@ -90,7 +93,8 @@ export function unchangedObjects(base: SchemaModel, target: SchemaModel, diff: S
 // 변경 여부와 관계없이 한 객체를 보여 줄 때 (트리에서 변경 없는 객체를 선택한 경우)
 export function objectEntry(kind: ObjectKind, name: string, base: SchemaModel, target: SchemaModel, diff: SchemaDiff): ObjectEntry | undefined {
   if (!isCardKind(kind)) return undefined; // PG 종류는 PG diff 화면(별도 작업)이 다룬다
-  const matches = (n: string) => (isRoutineKind(kind) ? sameRoutineName(n, name) : n === name);
+  const isPg = (target as { dialect?: string }).dialect === 'postgresql';
+  const matches = (n: string) => (isRoutineKind(kind) && !isPg ? sameRoutineName(n, name) : n === name);
   const changed = changedObjects(diff).find((e) => e.kind === kind && matches(e.name));
   if (changed) return changed;
   const pick = (m: SchemaModel) => objectsOf(m, kind).find((o) => matches(o.name));

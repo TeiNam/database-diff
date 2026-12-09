@@ -2,6 +2,7 @@ import { diffSchemas, parseSqlDump } from '@tdm/core';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { objectEntry, opOf } from '../src/lib/object-diff';
 import { HistoryPage } from '../src/pages/HistoryPage';
 import { HomePage } from '../src/pages/HomePage';
 import { SchemaPage } from '../src/pages/SchemaPage';
@@ -92,5 +93,32 @@ describe('PostgreSQL dialect', () => {
     expect(within(row).getByLabelText('Schema')).toHaveAttribute('readonly');
     expect(within(row).getByText('PostgreSQL')).toBeInTheDocument();
     await waitFor(() => expect(within(row).queryByText(/미리보기/)).not.toBeInTheDocument());
+  });
+
+  // 대소문자만 다른 PG 루틴: 한쪽만 변경돼도 다른 쪽에 변경 표시가 새지 않는다
+  const caseDiff = { ...diffSchemas(empty, empty), routines: [{ kind: 'function', name: 'Fn_Total(bigint)', op: 'modify' }] } as unknown as ReturnType<typeof diffSchemas>;
+
+  it('sidebar marks only the exact-case pg routine', async () => {
+    mockApi({ '/api/tree': TREE, '/api/diff?base=11&target=12': { ...PG_DIFF, diff: caseDiff } });
+    renderWithProviders(<Sidebar />, { route: '/db/1/schema/7?base=11&target=12' });
+    const tree = await screen.findByRole('tree');
+    const group = (await within(tree).findByText('Functions')).closest('[role=treeitem]')!;
+    expect(within(group as HTMLElement).getByText('1 / 3')).toBeInTheDocument();
+    expect(within(tree).getByText('fn_total(bigint)').previousSibling).not.toHaveTextContent(/[~+−]/);
+  });
+
+  it('opOf is exact for pg, case-insensitive for mysql, and undefined for pg-only kinds', () => {
+    expect(opOf(caseDiff, 'function', 'fn_total(bigint)', true)).toBeUndefined();
+    expect(opOf(caseDiff, 'function', 'Fn_Total(bigint)', true)).toBe('modify');
+    expect(opOf(caseDiff, 'function', 'fn_total(bigint)')).toBe('modify');
+    const viewDiff = { ...caseDiff, views: [{ kind: 'view', name: 'seq1', op: 'add' }] } as unknown as ReturnType<typeof diffSchemas>;
+    for (const kind of ['materialized_view', 'sequence', 'type', 'extension'] as const) expect(opOf(viewDiff, kind, 'seq1', true)).toBeUndefined();
+  });
+
+  it('objectEntry keeps pg routine names exact', () => {
+    const fn = (name: string) => ({ kind: 'function', name, params: '', characteristics: {}, body: '' });
+    const m = { ...pgModel, routines: [fn('fn_total(bigint)'), fn('Fn_Total(bigint)')], dialect: PG } as never;
+    expect(objectEntry('function', 'fn_total(bigint)', m, m, caseDiff)?.op).toBe('same');
+    expect(objectEntry('function', 'Fn_Total(bigint)', m, m, caseDiff)?.op).toBe('modify');
   });
 });
