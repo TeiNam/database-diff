@@ -3,21 +3,16 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-use crate::apply::types::{ApplyDefaults, ApplyError, ApplyOptions, MYSQL_DEFAULTS};
+use crate::apply::types::MYSQL_DEFAULTS;
 use crate::canonical;
 use crate::comment_text;
 use crate::completeness::UNVERIFIED_PREFIX;
-use crate::ddl::Statement;
 use crate::diff;
-use crate::diff::{RenameMapping, SchemaDiff};
-use crate::dms_mapping::{DmsMapping, DmsWarning, MAX_DMS_RULES};
+use crate::dms_mapping::MAX_DMS_RULES;
 use crate::error::CoreError;
-use crate::migration_flow::MigrationFlow;
-use crate::model::{SchemaModel, UNIDENTIFIED_NAME};
-use crate::parse_dump::ParsedDump;
+use crate::model::UNIDENTIFIED_NAME;
 use crate::rename_check::MAPPING_CONFLICT;
 use crate::suggest;
-use crate::suggest::TargetSuggestion;
 
 /// 영역(모듈) 하나의 공개 함수 분기: 아는 이름이면 `Some(결과)`, 모르면 `None`
 type Dispatch = fn(&str, &[Value]) -> Option<Result<Value, CoreError>>;
@@ -56,6 +51,7 @@ pub(crate) fn to_json<T: Serialize>(name: &str, value: &T) -> Result<Value, Core
 fn test_hooks(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
     match name {
         "__error_for_test" => Some(Err(error_for_test(args))),
+        #[cfg(test)]
         "__roundtrip_for_test" => Some(roundtrip_for_test(name, args)),
         "__constants_for_test" => Some(Ok(constants_for_test())),
         "__split_statements_for_test" => Some(split_statements_for_test(name, args)),
@@ -130,8 +126,19 @@ fn error_for_test(args: &[Value]) -> CoreError {
 }
 
 /// `__roundtrip_for_test(typeName, value)`: TS 타입 이름의 Rust 타입으로 읽고 다시 쓴다.
-/// `"Statement[]"` 처럼 `[]` 를 붙이면 배열로 읽어 원소마다 그 타입을 쓴다
+/// `"Statement[]"` 처럼 `[]` 를 붙이면 배열로 읽어 원소마다 그 타입을 쓴다. Rust 시험 전용이다 — TS 호출이 없고, 릴리스 WASM 에
+/// 출력 전용 타입의 읽기 코드를 싣지 않는다 (최종 리뷰 F-1)
+#[cfg(test)]
 fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
+    use crate::apply::types::{ApplyDefaults, ApplyError, ApplyOptions};
+    use crate::ddl::Statement;
+    use crate::diff::{RenameMapping, SchemaDiff};
+    use crate::dms_mapping::{DmsMapping, DmsWarning};
+    use crate::migration_flow::MigrationFlow;
+    use crate::model::SchemaModel;
+    use crate::parse_dump::ParsedDump;
+    use crate::suggest::TargetSuggestion;
+
     let type_name = args.first().and_then(Value::as_str).unwrap_or_default();
     let value = args.get(1).unwrap_or(&Value::Null);
     let (element, is_array) = type_name
@@ -163,6 +170,7 @@ fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
     )
 }
 
+#[cfg(test)]
 fn roundtrip<T: DeserializeOwned + Serialize>(
     name: &str,
     value: &Value,
