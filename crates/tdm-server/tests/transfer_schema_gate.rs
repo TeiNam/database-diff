@@ -54,9 +54,13 @@ struct Tmp {
 
 /// 골든 파일을 SQLite 로 고친다
 fn edited(edit: impl FnOnce(&Connection)) -> Tmp {
+    edited_from(golden_plain(), edit)
+}
+
+fn edited_from(bytes: &[u8], edit: impl FnOnce(&Connection)) -> Tmp {
     let dir = TempDir::with_prefix("tdm-gate-test-").unwrap();
     let path = dir.path().join("in.tdm");
-    fs::write(&path, golden_plain()).unwrap();
+    fs::write(&path, bytes).unwrap();
     let conn = Connection::open(&path).unwrap();
     edit(&conn);
     conn.close().unwrap();
@@ -283,6 +287,18 @@ fn rejects_headers_unlike_an_export() {
     }
 }
 
+/// 정상 내보내기에서 0 인 auto_vacuum(머리글 52)·incremental vacuum(64)은 받지 않는다. 커밋의 페이지 재배치가 스키마 잎을 바꿀 수 있다
+#[test]
+fn rejects_vacuum_mode_headers() {
+    assert_structure(&edited(|f| {
+        f.execute_batch("PRAGMA auto_vacuum = FULL; VACUUM;")
+            .unwrap()
+    }));
+    assert_structure(&patched(edited(|_| {}), |b| {
+        b[64..68].copy_from_slice(&1_u32.to_be_bytes())
+    }));
+}
+
 /// 1쪽(안쪽 페이지)의 첫 셀 포인터가 페이지 밖을 가리킨다
 #[test]
 fn rejects_a_cell_pointer_outside_the_page() {
@@ -438,4 +454,72 @@ fn bundle_connections_use_the_default_cache_size() {
         .query_row("PRAGMA cache_size", [], |r| r.get(0))
         .unwrap();
     assert_eq!(cache, default);
+}
+
+const CORRUPT: &str = "내보내기 파일이 손상되었습니다";
+const PTRMAP_FREEPAGE: u8 = 2;
+const PTRMAP_BTREE: u8 = 5;
+
+/// 리뷰 탐침(av_mode)의 꾸민 auto_vacuum 파일: 빈 페이지 목록의 줄기 T 가 게이트가 본 sqlite_schema 잎 L 을 잎으로 적고,
+/// ptrmap 은 끝 페이지 Q(databases 에 tdm_probe() CHECK 를 넣은 잎)를 안쪽 페이지 P 의 자식으로 적는다. 커밋이 Q 를 L 자리로 옮긴다
+fn relocating_free_list() -> Tmp {
+    let base = edited(|f| {
+        f.execute_batch("PRAGMA auto_vacuum = FULL; ANALYZE; VACUUM;")
+            .unwrap()
+    });
+    let bytes = fs::read(&base.path).unwrap();
+    let leaves = schema_pages(&base.path, "leaf");
+    let evil = edited_from(&bytes, |f| {
+        let check = "description TEXT CHECK (tdm_probe()),";
+        rewrite_sql(f, "databases", "description TEXT,", check)
+    });
+    // 트리 모양은 같아야 한다. 빈 자리에 옛 바이트가 남을 수 있어 잎은 꾸민 식이 든 쪽으로 고른다
+    assert_eq!(schema_pages(&evil.path, "leaf"), leaves);
+    let evil_bytes = fs::read(&evil.path).unwrap();
+    let page = |no: usize| &evil_bytes[page_start(no)..page_start(no + 1)];
+    let leaf = *leaves
+        .iter()
+        .find(|&&no| page(no).windows(11).any(|w| w == b"tdm_probe()"))
+        .unwrap();
+    let n = bytes.len() / PAGE_SIZE;
+    let (p_no, t_no, q_no) = (n + 1, n + 2, n + 3);
+    assert!(q_no - 3 < PAGE_SIZE / 5, "ptrmap 2쪽 밖");
+    let be = |v: usize| u32::try_from(v).unwrap().to_be_bytes();
+    let mut p_page = vec![0; PAGE_SIZE];
+    p_page[0] = 0x05;
+    p_page[5..7].copy_from_slice(&u16::try_from(PAGE_SIZE).unwrap().to_be_bytes());
+    p_page[8..12].copy_from_slice(&be(q_no));
+    let mut t_page = vec![0; PAGE_SIZE];
+    t_page[4..8].copy_from_slice(&be(1));
+    t_page[8..12].copy_from_slice(&be(leaf));
+    patched(base, |b| {
+        b.extend([p_page, t_page, page(leaf).to_vec()].concat());
+        b[28..32].copy_from_slice(&be(q_no));
+        b[32..36].copy_from_slice(&be(t_no));
+        b[36..40].copy_from_slice(&be(1));
+        let entries = [
+            (q_no, PTRMAP_BTREE, p_no),
+            (t_no, PTRMAP_FREEPAGE, 0),
+            (p_no, PTRMAP_FREEPAGE, 0),
+        ];
+        for (no, kind, parent) in entries {
+            let at = PAGE_SIZE + 5 * (no - 3);
+            b[at] = kind;
+            b[at + 1..at + 5].copy_from_slice(&be(parent));
+        }
+    })
+}
+
+/// 꾸민 빈 페이지 목록은 파일에 쓰기 전에 거부한다: 그대로면 머리글 52 에서, 52 를 0 으로 두면 쓰기 전 integrity_check 에서다.
+/// 고치기 전에는 통계 DELETE 의 커밋이 꾸민 잎을 스키마로 옮겨 다시 연 연결이 tdm_probe() 를 평가했고, 52=0 이면 파일에 쓴 뒤 거부했다
+#[test]
+fn rejects_a_crafted_free_list_before_writing() {
+    let crafted = relocating_free_list();
+    let bytes = fs::read(&crafted.path).unwrap();
+    assert_structure(&crafted);
+    assert_eq!(fs::read(&crafted.path).unwrap(), bytes);
+    let vacuum_off = patched(crafted, |b| b[52..56].copy_from_slice(&0_u32.to_be_bytes()));
+    let bytes = fs::read(&vacuum_off.path).unwrap();
+    assert_rejected(&vacuum_off, CORRUPT);
+    assert_eq!(fs::read(&vacuum_off.path).unwrap(), bytes);
 }

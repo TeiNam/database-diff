@@ -96,7 +96,7 @@ impl SchemaFile {
 }
 
 /// 머리글(1.3절)에서 페이지 크기와 수. 정상 내보내기 모양만 받는다: 예약 바이트 0(쓸 수 있는 크기 = 페이지 크기),
-/// 머리글의 페이지 수가 유효하고 파일 길이와 맞음, 스키마 형식 4, UTF-8
+/// 머리글의 페이지 수가 유효하고 파일 길이와 맞음, 스키마 형식 4, UTF-8, auto/incremental vacuum 꺼짐
 fn page_geometry(header: &[u8], file_len: u64) -> ReadResult<(usize, u32)> {
     let size = match u16_at(header, 16)? {
         1 => 65536,
@@ -114,6 +114,9 @@ fn page_geometry(header: &[u8], file_len: u64) -> ReadResult<(usize, u32)> {
         && count > 0
         && u64::from(count).checked_mul(size as u64) == Some(file_len)
         && u32_at(header, 44)? == 4
+        // 커밋의 auto_vacuum 재배치는 빈 페이지 목록·ptrmap 을 따라 페이지를 옮기므로 스키마 잎을 바꿀 수 있다
+        && u32_at(header, 52)? == 0
+        && u32_at(header, 64)? == 0
         && u32_at(header, 56)? == 1;
     if is_valid {
         Ok((size, count))
@@ -509,7 +512,7 @@ mod tests {
         let mut big = file.clone();
         big[16..18].copy_from_slice(&1_u16.to_be_bytes());
         assert_eq!(page_geometry(&big, 65536).ok(), Some((65536, 1)));
-        let edits: [fn(&mut Vec<u8>); 11] = [
+        let edits: [fn(&mut Vec<u8>); 13] = [
             |h| h[0] = b's',
             |h| h[16..18].copy_from_slice(&768_u16.to_be_bytes()),
             |h| h[16..18].copy_from_slice(&256_u16.to_be_bytes()),
@@ -521,6 +524,8 @@ mod tests {
             |h| h[28..32].copy_from_slice(&2_u32.to_be_bytes()),
             |h| h[44..48].copy_from_slice(&3_u32.to_be_bytes()),
             |h| h[56..60].copy_from_slice(&2_u32.to_be_bytes()),
+            |h| h[52..56].copy_from_slice(&1_u32.to_be_bytes()),
+            |h| h[64..68].copy_from_slice(&1_u32.to_be_bytes()),
         ];
         for (i, edit) in edits.iter().enumerate() {
             let mut header = file.clone();

@@ -22,6 +22,7 @@ use crate::well_formed::LONE_SURROGATE_MESSAGE;
 use super::format::{
     MappingRef, TRANSFER_APP_ID, TRANSFER_FORMAT, is_database_uid, lossy_text, mapping_ref_schema,
 };
+use super::schema_file::SchemaRow;
 use super::schema_gate::{self, Verdict};
 
 /// 열어 검증한 파일. 연결은 drop 할 때 닫힌다
@@ -91,16 +92,20 @@ pub fn open_bundle(path: &Path) -> Result<Bundle, AppError> {
 }
 
 /// 파일을 스키마 검사용 연결로 연 뒤, 통계를 비운 파일을 다시 열어 나머지를 검증한다.
-/// 꾸민 통계로 정한 행 추정값은 연결이 들고 있으므로(같은 연결의 ANALYZE 로는 지워지지 않는다) 다시 열어야 기본 계획이 된다
+/// 꾸민 통계로 정한 행 추정값은 연결이 들고 있으므로(같은 연결의 ANALYZE 로는 지워지지 않는다) 다시 열어야 기본 계획이 된다.
+/// 통계 DELETE 는 받은 파일에 쓰는 첫 일이라, 그 전에 빈 페이지 목록·ptrmap 까지 integrity_check 로 보고, 그 뒤에는 다시 판정한다
 fn open_verified(path: &Path) -> Result<Bundle, Fail> {
     let gate = open_untrusted(path)?;
     if int(&gate, "PRAGMA application_id")? != TRANSFER_APP_ID {
         return Err(bad(NOT_TDM));
     }
-    check_schema(&gate, path)?;
+    let reference = check_schema(&gate, path)?;
     gate.execute_batch(DEFAULT_CACHE_SIZE)?;
+    check_integrity(&gate)?;
     clear_stats(&gate)?;
     gate.close().map_err(|(_, err)| err)?;
+    // 다시 연 연결은 첫 PRAGMA 에서 스키마(통계 포함)를 읽으므로, 쓴 뒤의 파일을 그 전에 바이트로 판정한다
+    allowed(schema_gate::judge_file(path, &reference)?)?;
     let conn = open_untrusted(path)?;
     conn.execute_batch(DEFAULT_CACHE_SIZE)?;
     let refs = verify(&conn)?;
@@ -138,13 +143,19 @@ fn int(conn: &Connection, sql: &str) -> rusqlite::Result<i64> {
     conn.query_row(sql, [], |row| row.get(0))
 }
 
-fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
+/// 계획에 기대지 않고, 평가하는 CHECK 도 게이트를 지난 기준 스키마의 것뿐이다
+fn check_integrity(conn: &Connection) -> Result<(), Fail> {
     let integrity = conn.query_row("PRAGMA integrity_check", [], |row| {
         Ok(lossy_text(row.get_ref(0)?))
     })?;
     if integrity.as_deref() != Some("ok") {
         return Err(bad("내보내기 파일이 손상되었습니다"));
     }
+    Ok(())
+}
+
+/// 파일은 게이트 연결의 integrity_check 를 지난 뒤 SQLite 자신의 통계 DELETE 로만 바뀌었고, 스키마는 바이트로 다시 판정했다
+fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
     // 형식 번호는 스키마 버전과 무관하므로 모르는 형식은 마이그레이션 전에 거른다
     check_format(conn)?;
 
@@ -186,7 +197,7 @@ fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
 
 /// 행을 읽거나 스키마 식을 평가하기 전에 스키마만 본다. 여기까지 연결이 부른 PRAGMA(application_id·user_version 등)는 스키마를 읽지 않는다.
 /// SQLite 는 스키마를 읽을 때 통계 표를 질의하므로 파일 바이트에서 먼저 보고, SQLite 가 읽은 스키마도 한 번 더 맞춘다
-fn check_schema(conn: &Connection, path: &Path) -> Result<(), Fail> {
+fn check_schema(conn: &Connection, path: &Path) -> Result<Vec<SchemaRow>, Fail> {
     let version = int(conn, "PRAGMA user_version")?;
     if version > i64::from(latest_migration_version()) {
         return Err(bad(
@@ -199,7 +210,8 @@ fn check_schema(conn: &Connection, path: &Path) -> Result<(), Fail> {
     allowed(schema_gate::judge(
         &schema_gate::schema_rows(conn)?,
         &reference,
-    ))
+    ))?;
+    Ok(reference)
 }
 
 fn allowed(verdict: Verdict) -> Result<(), Fail> {
