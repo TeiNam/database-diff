@@ -136,7 +136,8 @@ PgSchemaDiff {
   tables: PgTableDiff[],   { op add|drop|modify|rename, name, oldName?, from?, to?,
                              columns, constraints, indexes, partitions: Change<T>[], comment?, partitionBy?, relkind? }
   views: Change<PgView>[], routines: Change<PgRoutine>[], sequences, types, extensions: Change<T>[],
-  renameCandidates, ignoredRenames, targetEvidence?, objectNames
+  renameCandidates, ignoredRenames, targetEvidence?,
+  unchangedViews   (바뀌지 않았지만 의존 때문에 다시 만들 수 있는 뷰·MV 의 TARGET 정의)
 }
 Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: string[] }
 ```
@@ -158,7 +159,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 ### 8.1 순서
 
 1. 바뀌거나 없어질 FK 를 지운다. 바뀔 PK·UNIQUE 를 참조하는 FK 도 지운다.
-2. 다시 만들 뷰·MV 를 의존 역순으로 지운다. 다시 만들 뷰는 정의가 바뀐 뷰, 타입을 바꾸거나 지울 컬럼의 테이블을 참조하는 뷰, 이 둘을 참조하는 뷰다. 참조는 td-export 처럼 정의 텍스트에서 `schema.name` 을 찾는다.
+2. 다시 만들 뷰·MV 를 의존 역순으로 지운다. 다시 만들 뷰는 정의가 바뀐 뷰, 타입을 바꾸거나 지울 컬럼의 테이블을 참조하는 뷰, 이 둘을 참조하는 뷰다. 참조는 td-export 처럼 정의 텍스트에서 `schema.name` 을 찾는다. TARGET 에 없는 뷰·MV 도 여기서 지운다(남아 있으면 그 뷰가 읽는 컬럼의 DROP·ALTER TYPE 을 PG 가 거부한다). 이 DROP 도 §5 의 완전성 판정을 따른다.
 3. 시그니처나 반환 타입이 바뀌는 함수의 옛 것을 지운다.
 4. 이름 바꾸기: 테이블 → 컬럼 → 인덱스 → 제약(자동). 맞바꾸기와 이어 바꾸기는 임시 이름(`__tdm_tmp_N`)을 거친다.
 5. 확장 만들기, 타입 만들기·바꾸기(enum `ADD VALUE … BEFORE|AFTER`), 시퀀스 만들기·바꾸기.
@@ -168,7 +169,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 9. 행 타입을 쓰는 함수(TARGET 덤프의 `/* Functions using table row types */` 에서 온 것).
 10. 뷰·MV 만들기(의존 순), MV 인덱스·코멘트, 그리고 MV 마다 `REFRESH MATERIALIZED VIEW`(td-export 원문이 `WITH NO DATA` 라 채우지 않으면 조회가 실패한다. 따로 된 문장이라 건너뛸 수 있다).
 11. FK 더하기.
-12. 없어진 객체 지우기: 테이블·하위 파티션 → 뷰 → 함수 → 시퀀스 → 타입 → 확장. §5 의 완전성 판정을 따른다.
+12. 없어진 객체 지우기: 테이블·하위 파티션 → 함수 → 시퀀스 → 타입. §5 의 완전성 판정을 따른다. 뷰·MV 는 2단계에서 지우고, 확장 지우기는 늘 수동이다(§8.4).
 
 ### 8.2 문장 규칙
 
@@ -199,7 +200,8 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 - enum 값을 지우거나 순서를 바꾸기(타입을 다시 만들어야 한다).
 - 도메인 기반 타입, composite 속성, range 정의 변경.
 - serial ↔ identity 전환, 파티션 키 변경, 일반 테이블 ↔ 파티션 테이블 ↔ 외부 테이블 전환, 외부 테이블 서버·옵션 변경.
-- 확장의 스키마 변경.
+- 확장의 스키마 변경, 확장 지우기(확장은 database 전체에 걸치고 다른 스키마의 객체가 쓸 수 있다).
+- PG18 `NOT NULL … NO INHERIT` 의 변경.
 - 없어진 객체의 DROP 인데 TARGET 이 `complete` 가 아닐 때(§5).
 - 이름 바꾸기 매핑이 충돌하거나 무시될 때(MySQL 과 같은 규칙).
 
