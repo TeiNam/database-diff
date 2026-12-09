@@ -134,6 +134,7 @@ pub struct PgIdentity {
 
 /// ` GENERATED ALWAYS AS ({expr}) STORED|VIRTUAL`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PgGenerated {
     /// `GENERATED ALWAYS AS (` 와 짝 `)` 사이 원문
     pub expr: String,
@@ -165,6 +166,7 @@ pub struct PgConstraint {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PgIndex {
     pub name: String,
     /// `ON` 대상(자기 또는 하위 파티션)의 이름
@@ -175,6 +177,7 @@ pub struct PgIndex {
 
 /// 외부 파티션 컬럼 하나의 `OPTIONS (…)`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PgColumnOptions {
     pub column: String,
     /// 괄호 안 원문
@@ -214,6 +217,7 @@ pub enum PgViewKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PgColumnComment {
     pub column: String,
     /// 디코딩된 코멘트
@@ -287,6 +291,7 @@ pub enum PgSequenceKind {
 
 /// `ALTER SEQUENCE … OWNED BY "s"."table"."column"` (같은 스키마 테이블)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PgOwnedBy {
     pub table: String,
     pub column: String,
@@ -361,6 +366,7 @@ pub enum PgExtensionKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PgExtension {
     pub kind: PgExtensionKind,
     pub name: String,
