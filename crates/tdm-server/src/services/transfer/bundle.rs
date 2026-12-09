@@ -8,7 +8,9 @@ use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
+use tdm_core::dms_mapping::{ParseDmsOptions, parse_dms_mapping};
 use tdm_core::js::number_to_string;
+use tdm_core::model::{Routine, Table, View};
 
 use crate::db::connection::{DbError, latest_migration_version, migrate};
 use crate::errors::AppError;
@@ -35,6 +37,7 @@ const BAD_REFS: &str = "내보내기 파일의 매핑 정보가 올바르지 않
 const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅니다";
 const FORBIDDEN: &str =
     "내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다";
+const NOT_MODEL: &str = "객체 모델로 읽을 수 없는 값이 있습니다";
 
 /// 검증 실패. `Other` 는 Node 의 그 밖의 예외(`${NOT_TDM} (${e.message})`) 자리다 — 문구는 계약이 아니다 (판정 S2)
 enum Fail {
@@ -271,7 +274,8 @@ fn is_lone(json: &str) -> Result<bool, Fail> {
 
 /// 가져온 모델·근거·매핑 원문은 뒤에 JSON 으로 읽혀 core 에 들어간다. 그 JSON 이 짝 없는 서로게이트(`\ud800` 같은 이스케이프)를 담고 있으면 받지 않는다.
 /// 매핑 원문은 parseDmsMapping 처럼 앞의 BOM 을 떼고 읽는다.
-/// ref 는 payload 텍스트 전체를 본다 — Node 는 zod 가 남긴 값만 보므로 모르는 키·겹친 키에만 든 이스케이프도 여기서는 거부한다 (닫힌 쪽)
+/// ref 는 payload 텍스트 전체를 본다 — Node 는 zod 가 남긴 값만 보므로 모르는 키·겹친 키에만 든 이스케이프도 여기서는 거부한다 (닫힌 쪽).
+/// 모델은 버전 상세가, 매핑 원문은 diff·전환 흐름이 다시 풀므로 그 타입·파서로 풀리지 않으면 받지 않는다 (받으면 그때 500 이다)
 fn verify_well_formed(
     conn: &Connection,
     refs: &[MappingRef],
@@ -293,23 +297,46 @@ fn verify_well_formed(
         if is_lone(source)? {
             return Err(lone());
         }
+        // 기본 옵션으로 풀리면 parse_stored 도 풀린다 (from 스키마가 없으면 그쪽도 기본 옵션으로 다시 푼다)
+        if parse_dms_mapping(&revision.source, &ParseDmsOptions::default()).is_err() {
+            return Err(bad(BAD_REFS));
+        }
     }
-    for sql in [
-        "SELECT model_json AS json FROM object_revisions",
-        "SELECT evidence_json AS json FROM schema_version_evidence",
+    for (sql, is_model) in [
+        ("SELECT model_json AS json FROM object_revisions", true),
+        (
+            "SELECT evidence_json AS json FROM schema_version_evidence",
+            false,
+        ),
     ] {
         let mut stmt = conn.prepare(sql)?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             // TEXT 가 아닌 값은 STRICT 가 아닌 꾸민 표에서만 나온다. 해시 검사를 지난 모델은 TEXT 다
-            if let Some(json) = lossy_text(row.get_ref(0)?)
-                && is_lone(&json)?
-            {
+            let Some(json) = lossy_text(row.get_ref(0)?) else {
+                continue;
+            };
+            if is_lone(&json)? {
                 return Err(lone());
+            }
+            if is_model && !is_object_model(&json) {
+                return Err(Fail::Other(NOT_MODEL.to_owned()));
             }
         }
     }
     Ok(())
+}
+
+/// `load_version` 이 kind 로 나눈 그대로 `schema_model` 의 타입으로 풀리는지. null·kind 없는 값은 Routine 으로 풀다 실패한다
+fn is_object_model(json: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(json) else {
+        return false;
+    };
+    match value.get("kind").and_then(Value::as_str) {
+        Some("table") => serde_json::from_value::<Table>(value).is_ok(),
+        Some("view") => serde_json::from_value::<View>(value).is_ok(),
+        _ => serde_json::from_value::<Routine>(value).is_ok(),
+    }
 }
 
 /// 마이그레이션 뒤 표·인덱스 이름과 표마다 열(이름·타입·NOT NULL·PK·숨김/생성)·인덱스(자동 인덱스 포함: UNIQUE·출처·부분 여부, 키 열·순서·콜레이션)·외래 키를

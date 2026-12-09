@@ -166,7 +166,7 @@ fn pair_ref() -> Value {
         "from": {"dbUid": A_UID, "dbName": "A", "schemaName": "legacy"},
         "to": {"dbUid": B_UID, "dbName": "B", "schemaName": "newapp"},
         "nextRevision": 2,
-        "revisions": [{"revision": 1, "filename": "m.json", "ruleCount": 1, "note": null, "uploadedBy": "admin", "uploadedAt": "2026-01-01T00:00:00.000Z", "source": "{}"}],
+        "revisions": [{"revision": 1, "filename": "m.json", "ruleCount": 1, "note": null, "uploadedBy": "admin", "uploadedAt": "2026-01-01T00:00:00.000Z", "source": "{\"rules\":[]}"}],
     })
 }
 
@@ -305,9 +305,36 @@ fn rejects_lone_surrogates_in_model_evidence_ref_and_mapping_source_json() {
     assert_rejects(&source.path, LONE_SURROGATE_MESSAGE);
     // 매핑 원문은 parseDmsMapping 처럼 BOM 을 떼고 읽는다 (BOM 이 붙은 정상 원문은 받는다)
     let bom = tweaked(set_ref(&with_revision(
-        json!({"source": "\u{FEFF}{\"x\":\"😀\"}"}),
+        json!({"source": "\u{FEFF}{\"rules\":[],\"x\":\"😀\"}"}),
     )));
     assert_eq!(opened(&bom.path).refs.len(), 1);
+}
+
+/// (f) 해시를 맞춰도 객체 모델로 읽을 수 없는 model_json 은 거부한다. 받으면 그 버전의 상세·비교가 500 이다 (TS 대응 없음)
+#[test]
+fn rejects_model_json_that_is_not_an_object_model() {
+    for json in ["null", r#"{"kind":"table"}"#] {
+        let tmp = tweaked(|f| {
+            f.execute(
+                "UPDATE object_revisions SET model_json = ?, content_hash = ? WHERE id = (SELECT min(id) FROM object_revisions)",
+                (json, sha256(json)),
+            )
+            .unwrap();
+        });
+        assert_rejects_exactly(
+            &tmp.path,
+            &format!("{NOT_TDM} (객체 모델로 읽을 수 없는 값이 있습니다)"),
+        );
+    }
+}
+
+/// (g) 매핑 revision 원문은 업로드처럼 DMS 매핑으로 풀려야 한다. 받으면 그 쌍의 diff·전환 흐름이 500 이다 (TS 대응 없음)
+#[test]
+fn rejects_mapping_sources_that_are_not_dms_mappings() {
+    let tmp = tweaked(set_ref(&with_revision(json!({"source": "{}"}))));
+    assert_rejects_exactly(&tmp.path, BAD_REF);
+    let tmp = tweaked(set_ref(&pair_ref()));
+    assert_eq!(opened(&tmp.path).refs.len(), 1);
 }
 
 /// Database 식별값 형식이 틀리면 거부한다
@@ -539,9 +566,10 @@ fn bundle_connection_is_defensive_with_untrusted_schema() {
 #[test]
 fn reads_invalid_utf8_in_refs_as_replacement_characters() {
     let tmp = tweaked(|f| {
-        let payload = with_revision(json!({"source": "{\"x\":\"@\"}", "filename": "@.json"}))
-            .to_string()
-            .replace('@', "\u{1}");
+        let payload =
+            with_revision(json!({"source": "{\"rules\":[],\"x\":\"@\"}", "filename": "@.json"}))
+                .to_string()
+                .replace('@', "\u{1}");
         let bytes = payload.replace('\u{1}', "\u{0}").into_bytes();
         // U+0001 자리를 잘못된 UTF-8 바이트(0xFF)로 바꿔 TEXT 로 넣는다
         let bytes: Vec<u8> = bytes
@@ -558,7 +586,7 @@ fn reads_invalid_utf8_in_refs_as_replacement_characters() {
     let refs = refs_json(&b.refs);
     assert_eq!(
         refs[0]["revisions"][0]["source"],
-        json!("{\"x\":\"\u{FFFD}\"}")
+        json!("{\"rules\":[],\"x\":\"\u{FFFD}\"}")
     );
     assert_eq!(refs[0]["revisions"][0]["filename"], json!("\u{FFFD}.json"));
 }
