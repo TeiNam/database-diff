@@ -1,0 +1,15 @@
+# ggshield 설정: 시험 자료와 시험 코드에 든 가짜 암호·KAT 벡터를 비밀값 검사에서 뺀다
+version: 2
+
+secret:
+  ignored_paths:
+    # Node 서버에서 뽑은 골든 자료(KAT 벡터, 골든 계정 암호)
+    - testdata/golden/**
+    # 통합 시험과 src 안의 시험 모듈 폴더
+    - crates/**/tests/**
+    # src 에서 떼어 낸 #[cfg(test)] 시험 모듈
+    - crates/**/tests.rs
+  # 운영 파일 안의 시험 모듈은 경로를 빼지 않고 값만 뺀다
+  ignored_matches:
+    - name: routes/transfer.rs 시험 모듈의 .tdm 파일 암호
+      match: 'Passw0rd!x'
