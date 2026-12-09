@@ -42,7 +42,7 @@ pub enum ParseWarningCode {
     Unverified,
 }
 
-/// `ParseWarning.kind`
+/// `ParseWarning.kind`. Sequence·Type·Extension 은 PostgreSQL 덤프만 낸다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ParseWarningKind {
@@ -50,6 +50,9 @@ pub enum ParseWarningKind {
     View,
     Routine,
     Schema,
+    Sequence,
+    Type,
+    Extension,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
