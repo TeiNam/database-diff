@@ -11,7 +11,15 @@ import { ApplyFailure, DigitLeadingNameError, DmsParseError, LexError, ParseErro
 // 실행 환경(Node 16+·브라우저)은 전역으로 제공하므로 선언만 둔다
 declare function atob(data: string): string;
 
-await init({ module_or_path: Uint8Array.from(atob(WASM_BASE64), (c) => c.charCodeAt(0)) });
+// base64 → WASM 바이트. Uint8Array.from(문자열, 콜백)은 약 200만 자를 반복자·콜백으로 돌아 80 ms 넘게 걸려 인덱스로 채운다 (3 ms 안팎, 최종 리뷰 M-2)
+function wasmBytes(): Uint8Array {
+  const text = atob(WASM_BASE64);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
+
+await init({ module_or_path: wasmBytes() });
 
 type MakeError = (message: string, extra: Record<string, unknown>) => Error;
 type Envelope = { ok: unknown } | { err: { kind: string; message: string; [field: string]: unknown } };
