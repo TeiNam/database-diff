@@ -21,19 +21,19 @@ COOKIE_SECURE=false cargo run --release -p tdm-server -- serve      # http://127
 | `DATA_DIR` | `./data` | SQLite 파일(`tdm.db`) 위치. 작업 디렉터리 기준입니다. 0.1.x Node 서버는 `apps/server`에서 실행했으므로 0.2 이전의 로컬 설치는 데이터가 `apps/server/data`에 있습니다. `DATA_DIR=apps/server/data`로 지정하거나 폴더를 옮기세요 |
 | `COOKIE_SECURE` | `true` | 평문 HTTP로 접속할 때만 `false`로 설정(로컬 개발, 또는 `127.0.0.1`에만 바인딩하는 `docker/compose.yaml`). LAN에 열 때 권장하는 HTTPS 리버스 프록시 뒤에서는 `true`로 둡니다. localhost가 아닌 주소로 접속하면 Secure 쿠키가 전송되지 않습니다. `false`이면 HSTS와 `upgrade-insecure-requests`도 꺼집니다 |
 | `WEB_DIST` | `<cwd>/../web/dist` | 빌드된 웹(`apps/web/dist`) 위치. 기본값은 0.1.x 배치(서버를 `apps/server`에서 실행)에 맞춘 값이라, 저장소 루트에서 실행할 때는 `WEB_DIST=apps/web/dist`로 지정합니다. Docker 이미지는 이미 지정합니다. 웹을 다시 빌드하면 서버를 재시작해야 반영됩니다 |
-| `TRUST_PROXY` | `false` | 리버스 프록시 뒤에서 `X-Forwarded-For`를 신뢰할 범위. `true`/`false`, 홉 수(예: `1`), 또는 쉼표로 구분한 IP/CIDR 목록(예: `10.0.0.0/8,127.0.0.1`) |
+| `TRUST_PROXY` | `false` | 리버스 프록시 뒤에서 `X-Forwarded-For`를 신뢰할 범위. `true`/`false`, 또는 쉼표로 구분한 IP/CIDR 목록(예: `10.0.0.0/8,127.0.0.1`). `1` 같은 홉 수는 무시되어 어떤 프록시도 신뢰하지 않습니다 |
 
 ## 운영(리버스 프록시)
 
 nginx·ALB 같은 리버스 프록시 뒤에 두면 모든 요청의 소켓 주소가 프록시 IP가 되어, 로그인 rate limit(분당 5회)이 접속자 전체에 하나로 적용됩니다. 이때 공격자 한 명이 실패를 반복하면 모든 사용자가 로그인할 수 없게 됩니다.
 
-- 프록시가 `X-Forwarded-For`를 덧붙이도록 설정하고, 서버에는 `TRUST_PROXY`로 신뢰할 프록시를 알려 주세요. 홉 수(`1`) 또는 프록시 IP/CIDR 지정을 권장합니다.
+- 프록시가 `X-Forwarded-For`를 덧붙이도록 설정하고, 서버에는 `TRUST_PROXY`로 신뢰할 프록시를 알려 주세요. 프록시 IP/CIDR 목록(예: `10.0.0.0/8`)을 지정하세요. `1` 같은 숫자 값은 무시됩니다(서버가 어떤 프록시도 신뢰하지 않아 Fastify 와 같음). 그러면 모든 클라이언트가 프록시 IP 를 공유합니다.
 - 프록시를 거치지 않고 서버에 직접 접근할 수 있는 상태에서 `TRUST_PROXY=true`로 모두 신뢰하면 클라이언트가 `X-Forwarded-For`를 위조해 제한을 우회할 수 있습니다. 서버 포트는 프록시에서만 접근되게 막으세요.
 - 로그인 제한 키는 `IP:사용자명`(사용자명은 소문자)이라 같은 NAT 뒤의 다른 사용자는 서로 영향을 주지 않습니다.
 
 ## 운영(백업과 스키마 업그레이드)
 
-- **백업**: `tdm-server backup <경로>`(저장소 루트에서는 `cargo run --release -p tdm-server -- backup <경로>`)는 `VACUUM INTO` 로 일관된 스냅샷을 만듭니다. 서버가 실행 중이어도 안전하고, 이미 있는 파일은 덮어쓰지 않습니다. Docker 에서는 `docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-YYYYMMDD.db`. 서버 실행 중에 `tdm.db` 만 복사하면 안 됩니다 — 최근 커밋이 아직 `tdm.db-wal` 에 있을 수 있습니다.
+- **백업**: `tdm-server backup <경로>`(저장소 루트에서는 `cargo run --release -p tdm-server -- backup <경로>`)는 `VACUUM INTO` 로 일관된 스냅샷을 만듭니다. 서버가 실행 중이어도 안전하고, 이미 있는 파일은 덮어쓰지 않습니다. 파일은 소유자만 읽고 쓰게(0600) 만듭니다. Docker 에서는 `docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-YYYYMMDD.db`. 서버 실행 중에 `tdm.db` 만 복사하면 안 됩니다 — 최근 커밋이 아직 `tdm.db-wal` 에 있을 수 있습니다.
 - **스키마 업그레이드**: `migrations/NNN_*.sql`(실행 파일에 들어 있음)을 기동 시 `PRAGMA user_version` 기준으로 적용합니다. 첫 줄이 `-- foreign_keys: off` 인 파일은 외래 키를 끈 채(테이블 재생성용) 실행하고, 커밋 전에 `PRAGMA foreign_key_check` 로 검증한 뒤 `VACUUM` 합니다. 업그레이드 전에 백업하세요.
 - 마이그레이션 003(스키마 v3)은 사용자 계정을 보존하고(대소문자만 다른 사용자명은 먼저 만든 것만 남김), 모든 세션을 끊으며, **업로드 데이터**(Database·Schema·버전·rename·DMS 매핑)를 **비웁니다**. 정의서를 다시 올리세요.
 - 마이그레이션 004 는 MySQL 루틴(`function`·`procedure`, td-export 0.1.52+)을 저장할 수 있도록 `objects` 를 다시 만듭니다. 데이터는 모두 보존합니다.

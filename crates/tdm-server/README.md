@@ -21,19 +21,19 @@ The binary `tdm-server` has four commands: `serve` (default), `create-admin <use
 | `DATA_DIR` | `./data` | Location of the SQLite file (`tdm.db`), relative to the working directory. The 0.1.x Node server ran in `apps/server`, so a local install from before 0.2 has its data in `apps/server/data`: set `DATA_DIR=apps/server/data` or move the folder |
 | `COOKIE_SECURE` | `true` | Set to `false` only for plain-HTTP access (local development, or `docker/compose.yaml`, which binds to `127.0.0.1`). Keep `true` behind an HTTPS reverse proxy, which is the recommended way to expose the server on a LAN. If you access the server through an address other than localhost, the Secure cookie is not sent. When `false`, HSTS and `upgrade-insecure-requests` are also disabled |
 | `WEB_DIST` | `<cwd>/../web/dist` | Location of the built web app (`apps/web/dist`). The default is the 0.1.x layout (the server ran in `apps/server`); when running from the repository root, set `WEB_DIST=apps/web/dist`. The Docker image sets it. After rebuilding the web app, restart the server for the change to take effect |
-| `TRUST_PROXY` | `false` | Scope in which `X-Forwarded-For` is trusted behind a reverse proxy. `true`/`false`, a hop count (e.g. `1`), or a comma-separated list of IPs/CIDRs (e.g. `10.0.0.0/8,127.0.0.1`) |
+| `TRUST_PROXY` | `false` | Scope in which `X-Forwarded-For` is trusted behind a reverse proxy. `true`/`false`, or a comma-separated list of IPs/CIDRs (e.g. `10.0.0.0/8,127.0.0.1`). A hop count such as `1` is ignored: no proxy is trusted |
 
 ## Operations (reverse proxy)
 
 Behind a reverse proxy such as nginx or ALB, the socket address of every request is the proxy IP, so the login rate limit (5 per minute) applies to all clients as a single bucket. A single attacker who repeatedly fails to log in can then lock every user out.
 
-- Configure the proxy to append `X-Forwarded-For`, and tell the server which proxies to trust with `TRUST_PROXY`. Specifying a hop count (`1`) or the proxy IP/CIDR is recommended.
+- Configure the proxy to append `X-Forwarded-For`, and tell the server which proxies to trust with `TRUST_PROXY`. Specify the proxy IP/CIDR list (e.g. `10.0.0.0/8`). Numeric values such as `1` are ignored (the server then trusts no proxy, as Fastify did), so every client would share the proxy IP.
 - If the server is directly reachable without going through the proxy and you trust everything with `TRUST_PROXY=true`, a client can forge `X-Forwarded-For` to bypass the limit. Block access to the server port from anything other than the proxy.
 - The login limit key is `IP:username` (username in lowercase), so other users behind the same NAT do not affect each other.
 
 ## Operations (backup and schema upgrades)
 
-- **Backup**: `tdm-server backup <path>` (from the repository root: `cargo run --release -p tdm-server -- backup <path>`) writes a consistent snapshot with `VACUUM INTO`; it is safe while the server runs and refuses to overwrite an existing file. In Docker: `docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-YYYYMMDD.db`. Do not copy only `tdm.db` while the server runs — recent commits may still be in `tdm.db-wal`.
+- **Backup**: `tdm-server backup <path>` (from the repository root: `cargo run --release -p tdm-server -- backup <path>`) writes a consistent snapshot with `VACUUM INTO`; it is safe while the server runs and refuses to overwrite an existing file. The file is created owner-only (0600). In Docker: `docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-YYYYMMDD.db`. Do not copy only `tdm.db` while the server runs — recent commits may still be in `tdm.db-wal`.
 - **Schema upgrades**: migrations in `migrations/NNN_*.sql` (built into the binary) run at startup, tracked by `PRAGMA user_version`. A file whose first line is `-- foreign_keys: off` is run with foreign keys disabled (for table rebuilds) and checked with `PRAGMA foreign_key_check` before commit, followed by a `VACUUM`. Take a backup before upgrading.
 - Migration 003 (schema v3) keeps user accounts (when two usernames differ only by case, the older one is kept), signs everyone out, and **clears uploaded data** (Databases, Schemas, versions, rename and DMS mappings) — upload the definition files again.
 - Migration 004 rebuilds `objects` to allow MySQL routines (`function`, `procedure`, td-export 0.1.52+). All data is kept.
