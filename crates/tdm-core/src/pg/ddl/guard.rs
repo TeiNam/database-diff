@@ -1,0 +1,139 @@
+//! 실행 문장 가드 (설계 §5·§8.3). 순서: 증거 가드 → 안전 검사 → 원문을 다 읽지 못한 객체 → 묶음 넓히기.
+//! 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 psql 메타명령이나 다른 문장을 끼워 넣지 못하게 한다
+use std::collections::HashSet;
+
+use super::Draft;
+use crate::completeness::{UNVERIFIED_PREFIX, holds_absence_drops};
+use crate::ddl::Statement;
+use crate::ddl_alter::is_manual;
+use crate::model::SchemaEvidence;
+use crate::pg::lexer::{ItemKind, TokenKind, scan, tokens};
+
+pub(super) const SAFETY_REASON: &str = "안전하게 실행할 수 없는 글이 들어 있습니다";
+pub(super) const UNREAD_REASON: &str =
+    "td-export 원문을 모델로 다 읽지 못한 객체라 자동으로 만들지 않습니다 — 원문 보기로 확인하세요";
+const BUNDLE_REASON: &str =
+    "함께 실행해야 하는 묶음의 다른 문장이 수동 확인이라 이 문장도 실행하지 않습니다";
+/// 증거에 이유가 없을 때 (MySQL ddl_guard 와 같은 글)
+const UNKNOWN_REASON: &str = "판정 정보가 없습니다";
+/// 루틴 문장의 머리 (td-export 파일 헤더와 같은 설정)
+pub(super) const ROUTINE_HEAD: &str = "SET check_function_bodies = false;";
+
+pub(super) fn finish(drafts: Vec<Draft>, evidence: &SchemaEvidence) -> Vec<Statement> {
+    let checked: Vec<Draft> = (drafts.into_iter())
+        .map(|d| hold_without_evidence(d, evidence))
+        .map(hold_unsafe)
+        .map(|d| if d.unread { d.held(UNREAD_REASON) } else { d })
+        .collect();
+    let held_bundles: HashSet<String> = (checked.iter())
+        .filter(|d| is_manual(&d.st.body))
+        .filter_map(|d| d.bundle.clone())
+        .collect();
+    (checked.into_iter())
+        .map(|d| match &d.bundle {
+            Some(key) if held_bundles.contains(key) => d.held(BUNDLE_REASON).st,
+            _ => d.st,
+        })
+        .collect()
+}
+
+/// TARGET 이 완전한 덤프라는 증거가 없으면 부재 기반 파괴 문장을, 정의가 끊겼을 수 있는 객체는 모든 문장을 수동으로 돌린다
+fn hold_without_evidence(d: Draft, evidence: &SchemaEvidence) -> Draft {
+    let suspect = evidence.objects.contains(&d.st.object);
+    let holds = (d.absent && holds_absence_drops(evidence)) || suspect;
+    if !holds || d.st.body.comment {
+        return d;
+    }
+    let why = evidence.reason.as_deref().unwrap_or(UNKNOWN_REASON);
+    let held = d.held(&format!("{UNVERIFIED_PREFIX}: {why}"));
+    Draft {
+        st: Statement {
+            evidence_hold: Some(true),
+            ..held.st
+        },
+        ..held
+    }
+}
+
+fn hold_unsafe(d: Draft) -> Draft {
+    if d.st.body.comment || is_safe(&d.st.body.sql, d.routine) {
+        d
+    } else {
+        d.held(SAFETY_REASON)
+    }
+}
+
+/// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,
+/// 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없다. 문자열은 standard_conforming_strings = on 으로 읽는다
+pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
+    let text = format!("{sql};");
+    let s = scan(&text);
+    if s.unterminated || s.cut || s.items.iter().any(|i| i.kind != ItemKind::Statement) {
+        return false;
+    }
+    let shape = match s.items.as_slice() {
+        [_] => !routine,
+        [head, _] => routine && head.text == ROUTINE_HEAD,
+        _ => false,
+    };
+    shape && !has_stray_backslash(&text)
+}
+
+fn has_stray_backslash(text: &str) -> bool {
+    tokens(text).iter().any(|t| {
+        let quoted = matches!(
+            t.kind,
+            TokenKind::String
+                | TokenKind::DollarString
+                | TokenKind::QuotedIdent
+                | TokenKind::Comment
+        );
+        !quoted && text[t.start..t.end].contains('\\')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_safe;
+
+    #[test]
+    fn one_statement_without_meta_commands() {
+        assert!(is_safe(
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" text",
+            false
+        ));
+        assert!(is_safe("COMMENT ON TABLE \"s\".\"t\" IS 'a\\b; c'", false));
+        assert!(is_safe(
+            "ALTER TABLE \"s\".\"a\\b\" DROP COLUMN \"c\"",
+            false
+        ));
+        // 문장 둘, 메타명령, 닫히지 않은 글, 끝이 주석
+        assert!(!is_safe("SELECT 1; DROP TABLE x", false));
+        assert!(!is_safe(
+            "ALTER TABLE t ALTER COLUMN c SET DEFAULT 0 \\! echo x",
+            false
+        ));
+        assert!(!is_safe("COMMENT ON TABLE t IS 'open", false));
+        assert!(!is_safe("ALTER TABLE t ADD COLUMN c text -- x", false));
+        // E'' 안의 \' 는 문자열이 이어진다
+        assert!(is_safe(
+            "ALTER TABLE t ALTER COLUMN c SET DEFAULT E'a\\'b'",
+            false
+        ));
+    }
+
+    #[test]
+    fn routine_allows_only_the_body_check_head() {
+        let def = "CREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\nAS $f$ SELECT 1; \\! x $f$";
+        assert!(is_safe(
+            &format!("SET check_function_bodies = false;\n{def}"),
+            true
+        ));
+        assert!(!is_safe(def, true));
+        assert!(!is_safe(&format!("SET search_path = x;\n{def}"), true));
+        assert!(!is_safe(
+            &format!("SET check_function_bodies = false;\n{def}"),
+            false
+        ));
+    }
+}

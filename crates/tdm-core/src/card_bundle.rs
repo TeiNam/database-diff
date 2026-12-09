@@ -11,9 +11,12 @@ use crate::diff::{Change, Op, SchemaDiff, TableDiff, has_text, routine_name_key,
 use crate::error::CoreError;
 use crate::model::{Column, Table};
 
-/// 테이블과 뷰는 같은 이름 공간을 쓴다 (함수·프로시저는 각자 별개)
+/// 테이블과 뷰는 같은 이름 공간을 쓴다 (함수·프로시저는 각자 별개). PG 는 MV·시퀀스도 같은 이름 공간(pg_class)이다
 fn is_relation(kind: Kind) -> bool {
-    matches!(kind, Kind::Table | Kind::View)
+    matches!(
+        kind,
+        Kind::Table | Kind::View | Kind::MaterializedView | Kind::Sequence
+    )
 }
 
 fn lists(names: &Option<Vec<String>>, name: &str) -> bool {
@@ -294,7 +297,10 @@ impl Card<'_> {
         if blocks_incoming_fks(st) {
             out.push(st.names().iter().flat_map(|t| self.incoming(t)).collect());
         }
-        if st.kind == Kind::View && st.op != Op::Drop && !st.body.comment {
+        if matches!(st.kind, Kind::View | Kind::MaterializedView)
+            && st.op != Op::Drop
+            && !st.body.comment
+        {
             out.push(self.used(st));
         }
         if st.op != Op::Drop {

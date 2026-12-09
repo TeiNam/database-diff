@@ -29,6 +29,9 @@ pub struct PgSchemaDiff {
     pub tables: Vec<PgTableDiff>,
     /// 뷰와 MV
     pub views: Vec<Change<PgView>>,
+    /// 바뀌지 않은 뷰·MV (TARGET 정의). 바뀌는 테이블·함수를 읽는 뷰를 DDL 이 지웠다가 다시 만들 때 쓴다 (변경이 아니다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchanged_views: Vec<PgView>,
     /// 함수와 프로시저 (이름 `fname(identity 인자 타입)`)
     pub routines: Vec<Change<PgRoutine>>,
     pub sequences: Vec<Change<PgSequence>>,
@@ -96,10 +99,12 @@ pub fn diff_pg_schemas(
         .map(|(r, _)| r.clone())
         .collect();
     let (tables, applied) = tables::diff_tables(base, target, &usable);
+    let views = objects::diff_views(&base.views, &target.views);
     PgSchemaDiff {
         dialect: PgDialect::Postgresql,
         schema: target.name.clone(),
-        views: objects::diff_views(&base.views, &target.views),
+        unchanged_views: unchanged_views(&base.views, &target.views, &views),
+        views,
         routines: objects::diff_routines(&base.routines, &target.routines),
         sequences: objects::diff_sequences(&base.sequences, &target.sequences, &applied),
         types: objects::diff_types(&base.types, &target.types),
@@ -109,6 +114,16 @@ pub fn diff_pg_schemas(
         target_evidence: pg_target_evidence(target),
         tables,
     }
+}
+
+/// 양쪽에 있고 변경이 없는 뷰·MV 의 TARGET 정의 (TARGET 순서)
+fn unchanged_views(base: &[PgView], target: &[PgView], changes: &[Change<PgView>]) -> Vec<PgView> {
+    let paired = |v: &&PgView| base.iter().any(|b| b.name == v.name);
+    let changed = |v: &&PgView| changes.iter().any(|c| c.name == v.name);
+    (target.iter().filter(paired))
+        .filter(|v| !changed(v))
+        .cloned()
+        .collect()
 }
 
 /// 바뀐 것이 하나도 없다 (rename 후보·무시한 매핑은 변경이 아니다)
