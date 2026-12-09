@@ -41,7 +41,7 @@ export function HistoryPage() {
       <h1 className={s.title}>버전 이력 · {info ? `${info.databaseName} › ${info.name}` : ''}</h1>
       {isEditor && info && (
         <div className={s.row}>
-          {list.some((v) => v.sourceFormat === 'sql') && <button type="button" className={s.btn} onClick={() => setAlterFor(schemaId)}>ALTER 적용</button>}
+          {list.some((v) => v.sourceFormat === 'sql') && !list.some((v) => v.dialect === 'postgresql') && <button type="button" className={s.btn} onClick={() => setAlterFor(schemaId)}>ALTER 적용</button>}
           <button type="button" className={`${s.btn} ${s.danger}`} disabled={removeSchema.isPending || removeDatabase.isPending}
             onClick={() => confirmDelete(removeSchema, info.id, 'Schema', info.name)}>Schema 삭제</button>
           <button type="button" className={`${s.btn} ${s.danger}`} disabled={removeSchema.isPending || removeDatabase.isPending}

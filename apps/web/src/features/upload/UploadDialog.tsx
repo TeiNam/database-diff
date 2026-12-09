@@ -13,6 +13,7 @@ interface Draft {
   schemaName: string;
   note: string;
   warnings: number;
+  isPg: boolean;
 }
 
 // 서버와 같은 core 파서로 미리 경고 수만 계산한다 (최종 판정은 서버가 다시 파싱해서 한다)
@@ -40,7 +41,10 @@ async function toDraft(file: File, fallbackDb: string, known: string[]): Promise
   const text = await file.text();
   const suggestion = suggestTarget(file.name, text);
   if (!suggestion.format) return `${file.name}: 지원하지 않는 형식입니다 (.sql, .md)`;
-  return { file, databaseName: suggestion.databaseName ? knownDatabase(suggestion.databaseName, known) : fallbackDb, schemaName: suggestion.schemaName ?? '', note: '', warnings: previewWarnings(suggestion.format, text) };
+  // PG 파일은 MySQL 파서로 미리 볼 수 없고, 옛 host_port 이름 고르기도 MySQL 만의 일이다
+  const isPg = suggestion.dialect === 'postgresql';
+  const databaseName = suggestion.databaseName ? (isPg ? suggestion.databaseName : knownDatabase(suggestion.databaseName, known)) : fallbackDb;
+  return { file, databaseName, schemaName: suggestion.schemaName ?? '', note: '', warnings: isPg ? 0 : previewWarnings(suggestion.format, text), isPg };
 }
 
 const STATUS_TEXT = (r: UploadResult) => (r.status === 'ok' ? `v${r.versionNo} 생성` : r.status === 'duplicate' ? `중복: ${r.message ?? ''}` : `실패: ${r.message ?? ''}`);
@@ -109,11 +113,13 @@ export function UploadDialog({ onClose }: { onClose: () => void }) {
           <fieldset key={`${d.file.name}-${i}`} className={s.row} aria-label={d.file.name}>
             <legend className={s.file}>{d.file.name}</legend>
             <label>Database<input list="known-databases" value={d.databaseName} onChange={(e) => update(i, { databaseName: e.target.value })} aria-label="Database" aria-invalid={d.databaseName.length > 0 && !!nameError(d.databaseName)} /></label>
-            <label>Schema<input value={d.schemaName} onChange={(e) => update(i, { schemaName: e.target.value })} aria-label="Schema" aria-invalid={d.schemaName.length > 0 && !!nameError(d.schemaName)} /></label>
+            <label>Schema<input value={d.schemaName} readOnly={d.isPg} onChange={(e) => update(i, { schemaName: e.target.value })} aria-label="Schema" aria-invalid={d.schemaName.length > 0 && !!nameError(d.schemaName)} /></label>
             <label>메모<input value={d.note} maxLength={500} onChange={(e) => update(i, { note: e.target.value })} aria-label="메모" /></label>
             {d.databaseName.trim().length > MAX_NAME && <span role="alert" className={s.warn}>Database: {nameError(d.databaseName)}</span>}
             {d.schemaName.trim().length > MAX_NAME && <span role="alert" className={s.warn}>Schema: {nameError(d.schemaName)}</span>}
-            <span className={d.warnings ? s.warn : s.ok}>{d.warnings ? `미리보기 경고 ${d.warnings}건` : '미리보기 이상 없음'}</span>
+            {d.isPg
+              ? <span className={s.ok}>PostgreSQL</span>
+              : <span className={d.warnings ? s.warn : s.ok}>{d.warnings ? `미리보기 경고 ${d.warnings}건` : '미리보기 이상 없음'}</span>}
             <button type="button" className={s.iconBtn} aria-label={`${d.file.name} 제외`} onClick={() => setDrafts((prev) => prev.filter((_, k) => k !== i))}><Icon name="x" /></button>
           </fieldset>
         ))}
