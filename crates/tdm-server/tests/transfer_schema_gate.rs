@@ -1,0 +1,343 @@
+//! 가져오기 스키마 검사 (TS 대응 없음): 받은 .tdm 의 스키마가 그 user_version 의 정상 내보내기와 다르면 식을 평가하기 전에 400 이다.
+//! 바탕은 Node 0.1.x 가 내보낸 `g4-single.tdm` 이다. 꾸민 식은 없는 함수 `tdm_probe()` 를 부른다 — 평가되면 그 이름이 든 오류가 먼저 나므로,
+//! 정확히 STRUCTURE 문구면 평가 전에 거부한 것이다. 바이트를 망가뜨린 파일도 제한 시간 안에 400 으로 끝나야 한다
+mod common;
+#[path = "golden/replay.rs"]
+mod replay;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use rusqlite::Connection;
+use tdm_server::errors::AppError;
+use tdm_server::services::transfer::bundle::open_bundle;
+use tdm_server::services::transfer::crypto::decrypt_bundle;
+use tempfile::TempDir;
+
+const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅니다";
+/// 망가진 파일도 이 안에 끝나야 한다. 고리를 돌거나 큰 길이를 믿으면 넘긴다 (다른 빌드와 함께 돌아도 넉넉하게)
+const DEADLINE: Duration = Duration::from_secs(30);
+const PAGE_SIZE: usize = 4096;
+
+/// g4-single 을 한 번만 푼다 (scrypt 키 만들기는 프로세스에서 동시 2개까지다)
+fn golden_plain() -> &'static [u8] {
+    static PLAIN: OnceLock<Vec<u8>> = OnceLock::new();
+    PLAIN.get_or_init(|| {
+        let dir = TempDir::new().unwrap();
+        let dest = dir.path().join("g4-single.sqlite");
+        decrypt_bundle(
+            &replay::golden_path("g4-single.tdm"),
+            &dest,
+            replay::PASSPHRASE,
+        )
+        .unwrap();
+        let plain = fs::read(&dest).unwrap();
+        assert_eq!(
+            usize::from(u16::from_be_bytes([plain[16], plain[17]])),
+            PAGE_SIZE
+        );
+        plain
+    })
+}
+
+struct Tmp {
+    path: PathBuf,
+    _dir: TempDir,
+}
+
+/// 골든 파일을 SQLite 로 고친다
+fn edited(edit: impl FnOnce(&Connection)) -> Tmp {
+    let dir = TempDir::with_prefix("tdm-gate-test-").unwrap();
+    let path = dir.path().join("in.tdm");
+    fs::write(&path, golden_plain()).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    edit(&conn);
+    conn.close().unwrap();
+    Tmp { path, _dir: dir }
+}
+
+/// 파일 바이트를 직접 고친다
+fn patched(tmp: Tmp, patch: impl FnOnce(&mut Vec<u8>)) -> Tmp {
+    let mut bytes = fs::read(&tmp.path).unwrap();
+    patch(&mut bytes);
+    fs::write(&tmp.path, bytes).unwrap();
+    tmp
+}
+
+/// writable_schema 로 저장된 DDL 원문만 바꾼다 (행 데이터는 그대로)
+fn rewrite_sql(conn: &Connection, name: &str, from: &str, to: &str) {
+    let sql: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name = ?",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(sql.contains(from), "{name}: {sql}");
+    conn.execute_batch("PRAGMA writable_schema = ON").unwrap();
+    conn.execute(
+        "UPDATE sqlite_schema SET sql = ? WHERE name = ?",
+        (sql.replacen(from, to, 1), name),
+    )
+    .unwrap();
+    conn.execute_batch("PRAGMA writable_schema = OFF").unwrap();
+}
+
+/// sqlite_schema b-tree 의 페이지 번호 (dbstat, 트리 순서)
+fn schema_pages(path: &Path, page_type: &str) -> Vec<usize> {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT pageno FROM dbstat WHERE name = 'sqlite_schema' AND pagetype = ? ORDER BY path",
+        )
+        .unwrap();
+    stmt.query_map([page_type], |r| r.get::<_, i64>(0))
+        .unwrap()
+        .map(|page| usize::try_from(page.unwrap()).unwrap())
+        .collect()
+}
+
+/// 잎 페이지(1쪽이 아님)에서 payload 길이 varint 가 2바이트인 첫 셀의 파일 위치
+fn two_byte_length_cell(bytes: &[u8], page: usize) -> usize {
+    let start = (page - 1) * PAGE_SIZE;
+    let cells = usize::from(u16::from_be_bytes([bytes[start + 3], bytes[start + 4]]));
+    (0..cells)
+        .map(|i| {
+            let at = start + 8 + 2 * i;
+            start + usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]))
+        })
+        .find(|&cell| bytes[cell] >= 0x80 && bytes[cell + 1] < 0x80)
+        .expect("SQL 이 127바이트를 넘는 행이 있다")
+}
+
+fn page_start(page: usize) -> usize {
+    (page - 1) * PAGE_SIZE
+}
+
+/// 다른 스레드에서 열고 DEADLINE 안에 끝나는지 본다
+fn rejected_in_time(path: &Path) -> AppError {
+    let path = path.to_owned();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(open_bundle(&path).err());
+    });
+    receiver
+        .recv_timeout(DEADLINE)
+        .expect("제한 시간 안에 끝나야 한다")
+        .expect("거부해야 한다")
+}
+
+fn assert_rejected(tmp: &Tmp, message: &str) {
+    let err = rejected_in_time(&tmp.path);
+    assert_eq!(
+        (err.status, err.message.as_str()),
+        (StatusCode::BAD_REQUEST, message)
+    );
+}
+
+fn assert_structure(tmp: &Tmp) {
+    assert_rejected(tmp, STRUCTURE);
+}
+
+/// Node 0.1.x 파일과, ANALYZE 로 통계 행을 채운 파일은 받는다
+#[test]
+fn accepts_the_node_fixture_and_real_stat_rows() {
+    let plain = edited(|_| {});
+    open_bundle(&plain.path).unwrap_or_else(|e| panic!("{}", e.message));
+    let analyzed = edited(|f| {
+        f.execute_batch("ANALYZE").unwrap();
+        let samples: i64 = f
+            .query_row("SELECT count(*) FROM sqlite_stat4", [], |r| r.get(0))
+            .unwrap();
+        assert!(samples > 0);
+    });
+    open_bundle(&analyzed.path).unwrap_or_else(|e| panic!("{}", e.message));
+}
+
+/// (a) 보통 열을 같은 이름·타입의 VIRTUAL 생성 열로 바꿨다
+#[test]
+fn rejects_a_column_turned_into_a_virtual_generated_column() {
+    assert_structure(&edited(|f| {
+        rewrite_sql(
+            f,
+            "databases",
+            "description TEXT,",
+            "description TEXT AS (tdm_probe()) VIRTUAL,",
+        );
+    }));
+}
+
+/// (b) 기준에 없는 CHECK
+#[test]
+fn rejects_an_extra_check() {
+    assert_structure(&edited(|f| {
+        rewrite_sql(
+            f,
+            "databases",
+            "description TEXT,",
+            "description TEXT CHECK (tdm_probe()),",
+        );
+    }));
+}
+
+/// (c) 인덱스에 부분 인덱스 WHERE 를 붙였다 (기준 스키마에는 부분 인덱스가 없다)
+#[test]
+fn rejects_a_changed_partial_index_where() {
+    assert_structure(&edited(|f| {
+        rewrite_sql(
+            f,
+            "ux_databases_uid",
+            "ON databases (uid)",
+            "ON databases (uid) WHERE tdm_probe()",
+        );
+    }));
+}
+
+/// (d) 식 인덱스를 더했다
+#[test]
+fn rejects_an_added_expression_index() {
+    assert_structure(&edited(|f| {
+        f.execute_batch("CREATE INDEX ix_probe ON databases (abs(id))")
+            .unwrap();
+        rewrite_sql(f, "ix_probe", "abs(id)", "tdm_probe(id)");
+    }));
+}
+
+/// (e) transfer_refs 의 STRICT 를 뺐거나 열을 더했다
+#[test]
+fn rejects_file_tables_without_strict_or_with_another_column() {
+    assert_structure(&edited(|f| {
+        rewrite_sql(f, "transfer_refs", ") STRICT", ")");
+    }));
+    assert_structure(&edited(|f| {
+        f.execute_batch("ALTER TABLE transfer_refs ADD COLUMN note TEXT")
+            .unwrap();
+    }));
+}
+
+/// SQLite 는 스키마를 읽을 때 sqlite_stat1 을 질의하므로 통계 표의 생성 열은 연결이 스키마를 읽기 전에 거른다
+#[test]
+fn rejects_a_stat_table_with_a_generated_column() {
+    assert_structure(&edited(|f| {
+        rewrite_sql(f, "sqlite_stat1", "stat)", "stat AS (tdm_probe()))");
+    }));
+}
+
+/// SQLite 는 스키마를 읽을 때 통계 행을 모두 메모리에 올리므로 ANALYZE 가 남기는 것보다 훨씬 많으면 받지 않는다
+#[test]
+fn rejects_stat_tables_with_far_more_rows_than_analyze_writes() {
+    assert_structure(&edited(|f| {
+        f.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+             INSERT INTO sqlite_stat1 SELECT 'databases', NULL, '1' FROM n",
+        )
+        .unwrap();
+    }));
+}
+
+/// 잘린 파일과 페이지 크기가 틀린 머리글은 스키마 검사 앞의 `PRAGMA application_id` 에서 SQLite 가 먼저 거부한다 (스키마는 읽지 않는다)
+#[test]
+fn rejects_a_truncated_file_and_a_bad_page_size() {
+    assert_rejected(
+        &patched(edited(|_| {}), |b| b.truncate(b.len() / 2)),
+        "내보내기 파일(.tdm)이 아닙니다 (database disk image is malformed)",
+    );
+    assert_rejected(
+        &patched(edited(|_| {}), |b| b[16..18].copy_from_slice(&[0x03, 0x00])),
+        "내보내기 파일(.tdm)이 아닙니다 (file is not a database)",
+    );
+}
+
+/// SQLite 가 열어 주는 머리글이라도 내보내기와 다르면 받지 않는다: UTF-8 이 아닌 인코딩, 예약 바이트, 페이지 수가 파일 길이보다 작음
+#[test]
+fn rejects_headers_unlike_an_export() {
+    let edits: [fn(&mut Vec<u8>); 3] = [
+        |b| b[56..60].copy_from_slice(&2_u32.to_be_bytes()),
+        |b| b[20] = 8,
+        |b| {
+            let count = u32::from_be_bytes([b[28], b[29], b[30], b[31]]);
+            b[28..32].copy_from_slice(&(count - 1).to_be_bytes());
+        },
+    ];
+    for edit in edits {
+        assert_structure(&patched(edited(|_| {}), edit));
+    }
+}
+
+/// 1쪽(안쪽 페이지)의 첫 셀 포인터가 페이지 밖을 가리킨다
+#[test]
+fn rejects_a_cell_pointer_outside_the_page() {
+    let tmp = edited(|_| {});
+    assert_eq!(schema_pages(&tmp.path, "internal"), [1]);
+    assert_structure(&patched(tmp, |b| {
+        b[112..114].copy_from_slice(&[0xff, 0xff])
+    }));
+}
+
+/// 셀의 payload 길이가 페이지보다 크다 (넘침 페이지 번호 자리에 SQL 글자가 읽힌다)
+#[test]
+fn rejects_a_cell_longer_than_its_page() {
+    let tmp = edited(|_| {});
+    let leaf = schema_pages(&tmp.path, "leaf")[0];
+    assert_structure(&patched(tmp, |b| {
+        let cell = two_byte_length_cell(b, leaf);
+        b[cell..cell + 2].copy_from_slice(&[0xff, 0x7f]);
+    }));
+}
+
+/// 9바이트 varint 는 SQLite 와 길이 읽기가 갈리므로 받지 않는다
+#[test]
+fn rejects_a_nine_byte_varint() {
+    let tmp = edited(|_| {});
+    let leaf = schema_pages(&tmp.path, "leaf")[0];
+    assert_structure(&patched(tmp, |b| {
+        let cell = two_byte_length_cell(b, leaf);
+        b[cell..cell + 9].fill(0xff);
+    }));
+}
+
+/// 넘침 페이지 사슬이 자기 자신으로 돌아온다
+#[test]
+fn rejects_an_overflow_chain_loop() {
+    let tmp = edited(|f| {
+        let long = "x".repeat(10_000);
+        f.execute_batch(&format!(
+            "CREATE TABLE zz_wide (a TEXT CHECK (a <> '{long}'))"
+        ))
+        .unwrap();
+    });
+    let overflow = schema_pages(&tmp.path, "overflow");
+    assert!(overflow.len() >= 2, "{overflow:?}");
+    assert_structure(&patched(tmp, |b| {
+        let first = page_start(overflow[0]);
+        b[first..first + 4].copy_from_slice(&u32::try_from(overflow[0]).unwrap().to_be_bytes());
+    }));
+}
+
+/// 1쪽의 오른쪽 끝 자식이 1쪽 자신이다
+#[test]
+fn rejects_an_interior_page_pointing_to_itself() {
+    let tmp = edited(|_| {});
+    assert_eq!(schema_pages(&tmp.path, "internal"), [1]);
+    assert_structure(&patched(tmp, |b| {
+        b[108..112].copy_from_slice(&1_u32.to_be_bytes())
+    }));
+}
+
+/// 스키마 SQL 이 상한(정상의 수십 배)을 넘으면 넘침 페이지를 읽기 전에 멈춘다 (참이 되는 긴 CHECK 라 고치기 전에는 받았다)
+#[test]
+fn rejects_schema_sql_beyond_the_limit() {
+    assert_structure(&edited(|f| {
+        let long = "x".repeat(300 * 1024);
+        rewrite_sql(
+            f,
+            "databases",
+            "description TEXT,",
+            &format!("description TEXT CHECK (description <> '{long}'),"),
+        );
+    }));
+}

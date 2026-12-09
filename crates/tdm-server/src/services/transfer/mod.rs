@@ -6,3 +6,5 @@ pub mod format;
 pub mod import;
 pub mod merge;
 pub mod refs;
+mod schema_file;
+mod schema_gate;

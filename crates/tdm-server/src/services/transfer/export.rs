@@ -19,7 +19,7 @@ use super::refs::collect_mapping_refs;
 
 /// 임시 폴더 안 평문 파일 이름
 const EXPORT_FILE: &str = "export.tdm";
-const FILE_TABLES: &str = "CREATE TABLE transfer_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+pub(super) const FILE_TABLES: &str = "CREATE TABLE transfer_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
                  CREATE TABLE transfer_refs (id INTEGER PRIMARY KEY, payload TEXT NOT NULL) STRICT;";
 
 /// 임시 폴더(`tdm-transfer-*`)에 만든 평문 .tdm. drop 하면 폴더째 지운다

@@ -1,5 +1,6 @@
 //! 받은 .tdm 파일을 연다 (services/transfer/bundle.ts). 파일은 신뢰할 수 없는 입력이므로 열 때 형식·버전·일관성·ref 를 모두 검증한다
 use std::collections::HashSet;
+use std::io;
 use std::path::Path;
 
 use axum::http::StatusCode;
@@ -19,6 +20,7 @@ use crate::well_formed::LONE_SURROGATE_MESSAGE;
 use super::format::{
     MappingRef, TRANSFER_APP_ID, TRANSFER_FORMAT, is_database_uid, lossy_text, mapping_ref_schema,
 };
+use super::schema_gate::{self, Verdict};
 
 /// 열어 검증한 파일. 연결은 drop 할 때 닫힌다
 pub struct Bundle {
@@ -30,8 +32,9 @@ const NOT_TDM: &str = "내보내기 파일(.tdm)이 아닙니다";
 const TAMPERED: &str =
     "내보내기 파일의 내용이 해시와 맞지 않습니다 — 손상되었거나 수정된 파일입니다";
 const BAD_REFS: &str = "내보내기 파일의 매핑 정보가 올바르지 않습니다";
-/// 파일 전용 표 (표 구조 비교에서 뺀다)
-const FILE_ONLY: [&str; 2] = ["transfer_meta", "transfer_refs"];
+const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅니다";
+const FORBIDDEN: &str =
+    "내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다";
 
 /// 검증 실패. `Other` 는 Node 의 그 밖의 예외(`${NOT_TDM} (${e.message})`) 자리다 — 문구는 계약이 아니다 (판정 S2)
 enum Fail {
@@ -53,6 +56,12 @@ impl From<rusqlite::Error> for Fail {
 
 impl From<DbError> for Fail {
     fn from(err: DbError) -> Self {
+        Fail::Other(err.to_string())
+    }
+}
+
+impl From<io::Error> for Fail {
+    fn from(err: io::Error) -> Self {
         Fail::Other(err.to_string())
     }
 }
@@ -84,7 +93,7 @@ fn open_verified(path: &Path) -> Result<Bundle, Fail> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.execute_batch("PRAGMA trusted_schema = OFF")?;
-    let refs = verify(&conn)?;
+    let refs = verify(&conn, path)?;
     Ok(Bundle { conn, refs })
 }
 
@@ -92,29 +101,16 @@ fn int(conn: &Connection, sql: &str) -> rusqlite::Result<i64> {
     conn.query_row(sql, [], |row| row.get(0))
 }
 
-fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
+fn verify(conn: &Connection, path: &Path) -> Result<Vec<MappingRef>, Fail> {
     if int(conn, "PRAGMA application_id")? != TRANSFER_APP_ID {
         return Err(bad(NOT_TDM));
     }
+    check_schema(conn, path)?;
     let integrity = conn.query_row("PRAGMA integrity_check", [], |row| {
         Ok(lossy_text(row.get_ref(0)?))
     })?;
     if integrity.as_deref() != Some("ok") {
         return Err(bad("내보내기 파일이 손상되었습니다"));
-    }
-    let forbidden = int(
-        conn,
-        "SELECT count(*) AS n FROM sqlite_schema WHERE type IN ('view', 'trigger') OR sql LIKE 'CREATE VIRTUAL TABLE%'",
-    )?;
-    if forbidden > 0 {
-        return Err(bad(
-            "내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다",
-        ));
-    }
-    if int(conn, "PRAGMA user_version")? > i64::from(latest_migration_version()) {
-        return Err(bad(
-            "이 파일은 더 새 버전의 앱에서 내보냈습니다 — 앱을 새 버전으로 올리세요",
-        ));
     }
     // 형식 번호는 스키마 버전과 무관하므로 모르는 형식은 마이그레이션 전에 거른다
     check_format(conn)?;
@@ -123,7 +119,7 @@ fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
     // 옛 버전 파일은 앱 스키마로 올린다 (근거 재판정은 대상에 붙인 뒤 가져오기에서)
     migrate(conn, None)?;
     if !same_structure(conn)? {
-        return Err(bad("내보내기 파일의 표 구조가 이 앱과 다릅니다"));
+        return Err(bad(STRUCTURE));
     }
     verify_hashes(conn)?;
 
@@ -153,6 +149,32 @@ fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
     }
     verify_well_formed(conn, &refs, has_lone_surrogate)?;
     Ok(refs)
+}
+
+/// 행을 읽거나 스키마 식을 평가하기 전에 스키마만 본다. 여기까지 연결이 부른 PRAGMA(application_id·user_version 등)는 스키마를 읽지 않는다.
+/// SQLite 는 스키마를 읽을 때 통계 표를 질의하므로 파일 바이트에서 먼저 보고, SQLite 가 읽은 스키마도 한 번 더 맞춘다
+fn check_schema(conn: &Connection, path: &Path) -> Result<(), Fail> {
+    let version = int(conn, "PRAGMA user_version")?;
+    if version > i64::from(latest_migration_version()) {
+        return Err(bad(
+            "이 파일은 더 새 버전의 앱에서 내보냈습니다 — 앱을 새 버전으로 올리세요",
+        ));
+    }
+    let version = u32::try_from(version).map_err(|_| bad(STRUCTURE))?;
+    let reference = schema_gate::reference_rows(version)?;
+    allowed(schema_gate::judge_file(path, &reference)?)?;
+    allowed(schema_gate::judge(
+        &schema_gate::schema_rows(conn)?,
+        &reference,
+    ))
+}
+
+fn allowed(verdict: Verdict) -> Result<(), Fail> {
+    match verdict {
+        Verdict::Same => Ok(()),
+        Verdict::Forbidden => Err(bad(FORBIDDEN)),
+        Verdict::Different => Err(bad(STRUCTURE)),
+    }
 }
 
 /// transfer_meta 의 format 은 문자열 "1" 만 받는다. 다른 값은 JS 템플릿 문자열처럼 적는다 (`${format ?? '없음'}`)
@@ -290,24 +312,20 @@ fn verify_well_formed(
     Ok(())
 }
 
-/// 표·인덱스 이름과 표마다 열(이름·타입·NOT NULL·PK)·인덱스(자동 인덱스 포함: UNIQUE·출처·부분 여부, 키 열·순서·콜레이션)·외래 키를 비교한다.
-/// 가져오기(merge)는 UNIQUE·FK 를 믿고 쓰므로 제약을 뺀 파일도 거른다. SQLite 빌드마다 다른 DDL 원문은 비교하지 않고 PRAGMA 가 정규화한 값만 본다
+/// 마이그레이션 뒤 표·인덱스 이름과 표마다 열(이름·타입·NOT NULL·PK·숨김/생성)·인덱스(자동 인덱스 포함: UNIQUE·출처·부분 여부, 키 열·순서·콜레이션)·외래 키를
+/// 최신 기준(파일 전용 표 포함)과 비교한다. 가져오기(merge)는 UNIQUE·FK 를 믿고 쓰므로 제약을 뺀 파일도 거른다. DDL 원문은 마이그레이션 전에 [`check_schema`] 가 본다
 fn same_structure(conn: &Connection) -> Result<bool, Fail> {
-    let reference = Connection::open_in_memory()?;
-    migrate(&reference, None)?;
+    let reference = schema_gate::reference_db(None)?;
     Ok(structure_of(&reference)? == structure_of(conn)?)
 }
 
 /// 이름은 파일에서 온 값이라 SQL 에 끼우지 않고 pragma 함수에 바인딩한다
 fn structure_of(conn: &Connection) -> rusqlite::Result<Value> {
-    let objects: Vec<Value> = rows_json(
+    let objects = rows_json(
         conn,
         "SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
         None,
-    )?
-    .into_iter()
-    .filter(|o| !FILE_ONLY.iter().any(|name| o["name"] == *name))
-    .collect();
+    )?;
     let tables = objects
         .iter()
         .filter(|o| o["type"] == "table")
@@ -320,7 +338,7 @@ fn structure_of(conn: &Connection) -> rusqlite::Result<Value> {
 fn table_structure(conn: &Connection, table: &str) -> rusqlite::Result<Value> {
     let cols = rows_json(
         conn,
-        r#"SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?)"#,
+        r#"SELECT name, type, "notnull", pk, hidden FROM pragma_table_xinfo(?)"#,
         Some(table),
     )?;
     let indexes = rows_json(
