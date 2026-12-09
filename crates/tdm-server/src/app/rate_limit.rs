@@ -10,6 +10,8 @@ use crate::json_body::Json;
 /// LocalStore 의 LRU 크기 (기본 `cache: 5000`)
 const CACHE_SIZE: usize = 5000;
 const MS_PER_SECOND: u64 = 1000;
+/// 키 하나의 최대 바이트. 신뢰하는 프록시의 X-Forwarded-For 에서 온 ip 는 파싱하지 않은 문자열이라 길이가 제각각이다
+const MAX_KEY_BYTES: usize = 512;
 
 /// 라우트 하나의 제한 (`config.rateLimit`)
 #[derive(Debug, Clone, Copy)]
@@ -95,7 +97,7 @@ impl RateLimiter {
         body: Option<&Json>,
         now_ms: i64,
     ) -> (Vec<(HeaderName, HeaderValue)>, bool) {
-        let key = (self.rule.key)(ip, body);
+        let key = capped((self.rule.key)(ip, body));
         let window = self
             .store
             .lock()
@@ -117,6 +119,18 @@ impl RateLimiter {
         }
         (headers, exceeded)
     }
+}
+
+/// 상한을 넘는 키는 글자 경계에서 자른다. 잘려 겹치는 키는 모두 엉터리 ip 라 함께 세어도 된다
+fn capped(mut key: String) -> String {
+    if key.len() > MAX_KEY_BYTES {
+        let end = (0..=MAX_KEY_BYTES)
+            .rev()
+            .find(|&i| key.is_char_boundary(i))
+            .unwrap_or(0);
+        key.truncate(end);
+    }
+    key
 }
 
 fn header(name: &'static str) -> HeaderName {
@@ -166,6 +180,15 @@ mod tests {
         );
         let after = limiter.hit("a", None, 61_000);
         assert_eq!(values(&after)[1], "x-ratelimit-remaining=1");
+    }
+
+    /// 키 함수가 긴 문자열(헤더에서 온 ip)을 돌려줘도 저장소에는 상한만큼만 남는다
+    #[test]
+    fn oversized_keys_are_capped_on_a_char_boundary() {
+        assert_eq!(capped("a".repeat(MAX_KEY_BYTES + 1)).len(), MAX_KEY_BYTES);
+        let wide = "\u{1F600}".repeat(MAX_KEY_BYTES);
+        assert_eq!(capped(wide).len(), MAX_KEY_BYTES);
+        assert_eq!(capped("short".into()), "short");
     }
 
     /// 키는 최근에 쓴 5000개만 기억한다: 가장 오래 쓰지 않은 키가 먼저 빠진다

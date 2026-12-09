@@ -41,10 +41,15 @@ pub fn routes(scope: &mut Scope<'_>) {
     scope.get("/me", me).guard(Guard::Login);
 }
 
-/// `loginRateKey`: 본문의 username 이 비지 않은 문자열이면 `ip:소문자 사용자명`, 아니면 ip
+/// `loginRateKey`: 본문의 username 이 비지 않은 문자열이면 `ip:소문자 사용자명`, 아니면 ip.
+/// USERNAME_MAX 를 넘는 이름은 어차피 400 이라 키에 넣지 않는다(검사보다 먼저 돌아 긴 이름이 키 저장소를 채운다). 길이는 검증기와 같은 코드 포인트 수다
 pub fn login_rate_key(ip: &str, body: Option<&Json>) -> String {
     match body.and_then(|body| body.get("username")) {
-        Some(Json::String(name)) if !name.is_empty() => format!("{ip}:{}", name.to_lowercase()),
+        Some(Json::String(name))
+            if !name.is_empty() && name.chars().nth(USERNAME_MAX).is_none() =>
+        {
+            format!("{ip}:{}", name.to_lowercase())
+        }
         _ => ip.to_owned(),
     }
 }
@@ -155,5 +160,28 @@ mod tests {
         assert_eq!(key(Some(object(Json::Number(1.0)))), "1.2.3.4");
         assert_eq!(key(Some(Json::String("kim".into()))), "1.2.3.4");
         assert_eq!(key(None), "1.2.3.4");
+    }
+
+    /// 경계: 64자는 `ip:name`, 65자는 ip 만. 길이는 코드 포인트로 센다(대리쌍 글자 하나는 1)
+    #[test]
+    fn rate_key_drops_usernames_over_the_limit() {
+        let key = |name: String| {
+            login_rate_key(
+                "1.2.3.4",
+                Some(&Json::Object(vec![("username".into(), Json::String(name))])),
+            )
+        };
+        assert_eq!(key("a".repeat(64)), format!("1.2.3.4:{}", "a".repeat(64)));
+        assert_eq!(key("a".repeat(65)), "1.2.3.4");
+        let astral = "\u{1F600}";
+        assert_eq!(
+            key(astral.repeat(64)),
+            format!("1.2.3.4:{}", astral.repeat(64))
+        );
+        assert_eq!(key(astral.repeat(65)), "1.2.3.4");
+        assert_eq!(
+            key(format!("{}{astral}", "a".repeat(63))),
+            format!("1.2.3.4:{}{astral}", "a".repeat(63))
+        );
     }
 }
