@@ -41,6 +41,8 @@ describe('서버판 상단바', () => {
     expect(await screen.findByRole('button', { name: '로그아웃' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /서버/ })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '계정 관리' })).toBeInTheDocument();
+    // 서버판은 웹 그대로다 (OS 앱다운 커서 등은 데스크톱 창에서만)
+    expect(document.documentElement).not.toHaveAttribute('data-desktop');
   });
 });
 
@@ -52,6 +54,7 @@ describe('데스크톱 상단바와 서버 설정', () => {
     expect(screen.getByText('teinam')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '로그아웃' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '계정 관리' })).not.toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute('data-desktop');
   });
 
   it('켜기를 누르면 PUT { on: true, port: 3000 } 이 나가고, 켜지면 접속 주소를 복사할 수 있다', async () => {

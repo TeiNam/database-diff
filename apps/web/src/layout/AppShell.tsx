@@ -36,6 +36,12 @@ export function AppShell() {
     window.addEventListener(DOWNLOAD_FAILED_EVENT, onDownloadFailed);
     return () => window.removeEventListener(DOWNLOAD_FAILED_EVENT, onDownloadFailed);
   }, []);
+  const isDesktop = Boolean(me.data?.desktop);
+  useEffect(() => {
+    // 데스크톱 창에서만 쓰는 OS 앱다운 스타일(global.css 의 [data-desktop])
+    document.documentElement.toggleAttribute('data-desktop', isDesktop);
+    return () => document.documentElement.removeAttribute('data-desktop');
+  }, [isDesktop]);
   if (me.isPending) return <p className={s.loading}>불러오는 중…</p>;
   if (!me.data) return <Navigate to="/login" replace />;
   return (
