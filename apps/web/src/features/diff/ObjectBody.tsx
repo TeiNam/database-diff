@@ -1,6 +1,7 @@
 import type { SplitRow } from '../../lib/hunks';
 import { isRoutineKind, type ObjectEntry } from '../../lib/object-diff';
 import { GridDiff } from './GridDiff';
+import { PgGridDiff } from './PgGridDiff';
 import { RoutineGrid } from './RoutineGrid';
 import { SqlDiff } from './SqlDiff';
 
@@ -9,7 +10,8 @@ import { SqlDiff } from './SqlDiff';
 export function ObjectBody({ entry, mode, layout, rows, expanded }: {
   entry: ObjectEntry; mode: 'sql' | 'grid'; layout: 'split' | 'unified'; rows?: SplitRow[]; expanded: boolean;
 }) {
+  if (mode === 'grid' && entry.pg && entry.kind === 'table') return <PgGridDiff entry={entry} />;
   if (mode === 'grid' && entry.kind === 'table') return <GridDiff entry={entry} />;
-  if (mode === 'grid' && isRoutineKind(entry.kind)) return <RoutineGrid entry={entry} />;
+  if (mode === 'grid' && !entry.pg && isRoutineKind(entry.kind)) return <RoutineGrid entry={entry} />;
   return <SqlDiff rows={rows} base={entry.baseText} target={entry.targetText} layout={entry.op === 'same' ? 'unified' : layout} expanded={expanded} />;
 }

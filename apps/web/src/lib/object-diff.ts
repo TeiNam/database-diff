@@ -1,4 +1,8 @@
-import { printRoutine, printTable, routineNameKey, printView, type Op, type Routine, type RoutineDiff, type SchemaDiff, type SchemaModel, type Table, type TableDiff, type View, type ViewDiff } from '@tdm/core';
+import { objectStatements, type Statement } from '@tdm/core';
+import { isPgDiff, isPgModel, isPgResponse, pgChangeCount, pgChangedObjects, pgObjectEntry, pgObjectsOf, pgOpOf, pgUnchangedObjects } from './pg-object-diff';
+import { printRoutine, printTable, routineNameKey, printView, type Op, type PgSchemaDiff, type PgSchemaModel, type PgTable, type PgTableDiff, type Routine, type RoutineDiff, type SchemaDiff, type SchemaModel, type Table, type TableDiff, type View, type ViewDiff } from '@tdm/core';
+import type { IconName } from '../components/Icon';
+import type { AnyDiffResponse } from '../api/types';
 import type { ObjectKind } from '../hooks/useSchemaContext';
 
 export type DiffObject = Table | View | Routine;
@@ -7,7 +11,7 @@ export type CardKind = DiffObject['kind'];
 
 export interface ObjectEntry {
   key: string;
-  kind: CardKind;
+  kind: ObjectKind;
   name: string;
   oldName?: string;
   op: Op | 'same';
@@ -18,6 +22,8 @@ export interface ObjectEntry {
   routine?: RoutineDiff;
   from?: DiffObject;
   to?: DiffObject;
+  // PostgreSQL 객체 (있으면 PG 카드). table: 변경 diff, from·to: 표 보기에 쓰는 BASE·TARGET 테이블
+  pg?: { table?: PgTableDiff; from?: PgTable; to?: PgTable };
 }
 
 const isCardKind = (kind: ObjectKind): kind is CardKind => kind === 'table' || kind === 'view' || kind === 'function' || kind === 'procedure';
@@ -29,6 +35,15 @@ const print = (obj?: DiffObject) => {
   if (obj.kind === 'table') return printTable(obj);
   return obj.kind === 'view' ? printView(obj) : printRoutine(obj);
 };
+
+export const kindIcon = (kind: ObjectKind): IconName => (kind === 'function' || kind === 'procedure' || kind === 'view' ? kind : kind === 'materialized_view' ? 'view' : 'table');
+export const isPartialDiff = (diff: SchemaDiff | PgSchemaDiff): boolean => !isPgDiff(diff) && Boolean(diff.partial);
+
+// 카드가 복사할 문장 묶음. PG 는 FK 그래프 같은 MySQL 의존 계산이 없어 그 객체 자신의 문장만 고른다
+export function pickStatements(statements: Statement[], entry: Pick<ObjectEntry, 'kind' | 'name' | 'pg'>): { statements: Statement[]; dependencies: string[] } {
+  if (!entry.pg) return objectStatements(statements, entry.kind, entry.name);
+  return { statements: statements.filter((st) => st.kind === entry.kind && (st.object === entry.name || (st.related ?? []).includes(entry.name))), dependencies: [] };
+}
 
 export const objectAnchor = (kind: ObjectKind, name: string) => `obj-${kind}-${encodeURIComponent(name)}`;
 
@@ -56,10 +71,23 @@ export function changedObjects(diff: SchemaDiff): ObjectEntry[] {
 }
 
 // 변경 객체 수 (테이블·뷰·루틴). 요약 탭 배지와 사이드바 [변경] 이 같은 값을 쓴다
-export const changeCount = (diff: SchemaDiff): number => diff.tables.length + diff.views.length + (diff.routines ?? []).length;
+export const changeCount = (diff: SchemaDiff | PgSchemaDiff): number =>
+  isPgDiff(diff) ? pgChangeCount(diff) : diff.tables.length + diff.views.length + (diff.routines ?? []).length;
+
+// 변경 객체 목록: PG 는 모델을 출력한 글이 필요해 응답 전체를 받는다
+export const changedEntries = (data: AnyDiffResponse): ObjectEntry[] =>
+  isPgResponse(data) ? pgChangedObjects(data.baseModel, data.targetModel, data.diff) : changedObjects(data.diff);
+
+export const unchangedEntries = (data: AnyDiffResponse): ObjectEntry[] =>
+  isPgResponse(data) ? pgUnchangedObjects(data.baseModel, data.targetModel, data.diff) : unchangedObjects(data.baseModel, data.targetModel, data.diff);
+
+// 트리·요약이 쓰는 한 종류의 객체 이름 (모델의 dialect 에 따라 알아서 고른다)
+export const namesOf = (model: SchemaModel | PgSchemaModel, kind: ObjectKind): string[] =>
+  (isPgModel(model) ? pgObjectsOf(model, kind) : objectsOf(model, kind)).map((o) => o.name);
 
 // isPg: PG 이름은 대소문자를 구분하므로 루틴도 정확히 일치할 때만 같은 객체다
-export function opOf(diff: SchemaDiff, kind: ObjectKind, name: string, isPg = false): Op | undefined {
+export function opOf(diff: SchemaDiff | PgSchemaDiff, kind: ObjectKind, name: string, isPg = false): Op | undefined {
+  if (isPgDiff(diff)) return pgOpOf(diff, kind, name);
   if (isRoutineKind(kind)) return (diff.routines ?? []).find((d) => d.kind === kind && (isPg ? d.name === name : sameRoutineName(d.name, name)))?.op;
   // PG 전용 종류의 diff 는 PG diff 화면(별도 작업)에서 채운다
   if (!isCardKind(kind)) return undefined;
@@ -72,9 +100,7 @@ export function objectsOf(model: SchemaModel, kind: ObjectKind): DiffObject[] {
   if (kind === 'table') return model.tables;
   if (kind === 'view' || kind === 'materialized_view') return model.views.filter((v) => (v.kind as string) === kind);
   if (kind === 'function' || kind === 'procedure') return (model.routines ?? []).filter((r) => r.kind === kind);
-  // PG 전용 종류: 모델의 sequences·types·extensions (diff 화면은 11회차)
-  const pg = model as unknown as Record<string, DiffObject[] | undefined>;
-  return pg[`${kind}s`] ?? [];
+  return []; // PG 전용 종류는 pgObjectsOf
 }
 
 // 변경 없는 객체 (TARGET 에 있고 변경 목록에 없는 것, 테이블 → 뷰 → 루틴). 리포트의 "전체" 범위가 쓴다
@@ -91,13 +117,15 @@ export function unchangedObjects(base: SchemaModel, target: SchemaModel, diff: S
 }
 
 // 변경 여부와 관계없이 한 객체를 보여 줄 때 (트리에서 변경 없는 객체를 선택한 경우)
-export function objectEntry(kind: ObjectKind, name: string, base: SchemaModel, target: SchemaModel, diff: SchemaDiff): ObjectEntry | undefined {
-  if (!isCardKind(kind)) return undefined; // PG 종류는 PG diff 화면(별도 작업)이 다룬다
-  const isPg = (target as { dialect?: string }).dialect === 'postgresql';
+export function objectEntry(kind: ObjectKind, name: string, base: SchemaModel | PgSchemaModel, target: SchemaModel | PgSchemaModel, diff: SchemaDiff | PgSchemaDiff): ObjectEntry | undefined {
+  if (isPgDiff(diff) && isPgModel(base) && isPgModel(target)) return pgObjectEntry(kind, name, base, target, diff);
+  if (isPgDiff(diff)) return undefined; // PG diff 는 위에서 처리된다 (모델이 다른 dialect 인 입력은 없다)
+  if (!isCardKind(kind)) return undefined;
+  const isPg = isPgModel(target);
   const matches = (n: string) => (isRoutineKind(kind) && !isPg ? sameRoutineName(n, name) : n === name);
   const changed = changedObjects(diff).find((e) => e.kind === kind && matches(e.name));
   if (changed) return changed;
-  const pick = (m: SchemaModel) => objectsOf(m, kind).find((o) => matches(o.name));
+  const pick = (m: SchemaModel | PgSchemaModel) => objectsOf(m as SchemaModel, kind).find((o) => matches(o.name));
   const from = pick(base);
   const to = pick(target);
   if (!from && !to) return undefined;

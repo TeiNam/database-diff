@@ -1,4 +1,4 @@
-import { parseMdDump, parseSqlDump, suggestTarget } from '@tdm/core';
+import { parseMdDump, parseSqlDump, pgParseDump, suggestTarget } from '@tdm/core';
 import { useRef, useState, type DragEvent } from 'react';
 import { useSchemaInfo, useTree, useUpload } from '../../api/hooks';
 import type { UploadResult } from '../../api/types';
@@ -17,8 +17,9 @@ interface Draft {
 }
 
 // 서버와 같은 core 파서로 미리 경고 수만 계산한다 (최종 판정은 서버가 다시 파싱해서 한다)
-function previewWarnings(format: 'sql' | 'md', text: string): number {
+function previewWarnings(format: 'sql' | 'md', text: string, isPg: boolean): number {
   try {
+    if (isPg) return format === 'sql' ? pgParseDump(text).warnings.length : 0; // PG md 는 파서가 없어 서버가 판정한다
     return (format === 'sql' ? parseSqlDump(text) : parseMdDump(text)).warnings.length;
   } catch {
     return 1;
@@ -44,7 +45,7 @@ async function toDraft(file: File, fallbackDb: string, known: string[]): Promise
   // PG 파일은 MySQL 파서로 미리 볼 수 없고, 옛 host_port 이름 고르기도 MySQL 만의 일이다
   const isPg = suggestion.dialect === 'postgresql';
   const databaseName = suggestion.databaseName ? (isPg ? suggestion.databaseName : knownDatabase(suggestion.databaseName, known)) : fallbackDb;
-  return { file, databaseName, schemaName: suggestion.schemaName ?? '', note: '', warnings: isPg ? 0 : previewWarnings(suggestion.format, text), isPg };
+  return { file, databaseName, schemaName: suggestion.schemaName ?? '', note: '', warnings: previewWarnings(suggestion.format, text, isPg), isPg };
 }
 
 const STATUS_TEXT = (r: UploadResult) => (r.status === 'ok' ? `v${r.versionNo} 생성` : r.status === 'duplicate' ? `중복: ${r.message ?? ''}` : `실패: ${r.message ?? ''}`);
@@ -117,9 +118,8 @@ export function UploadDialog({ onClose }: { onClose: () => void }) {
             <label>메모<input value={d.note} maxLength={500} onChange={(e) => update(i, { note: e.target.value })} aria-label="메모" /></label>
             {d.databaseName.trim().length > MAX_NAME && <span role="alert" className={s.warn}>Database: {nameError(d.databaseName)}</span>}
             {d.schemaName.trim().length > MAX_NAME && <span role="alert" className={s.warn}>Schema: {nameError(d.schemaName)}</span>}
-            {d.isPg
-              ? <span className={s.ok}>PostgreSQL</span>
-              : <span className={d.warnings ? s.warn : s.ok}>{d.warnings ? `미리보기 경고 ${d.warnings}건` : '미리보기 이상 없음'}</span>}
+            {d.isPg && <span className={s.ok}>PostgreSQL</span>}
+            <span className={d.warnings ? s.warn : s.ok}>{d.warnings ? `미리보기 경고 ${d.warnings}건` : '미리보기 이상 없음'}</span>
             <button type="button" className={s.iconBtn} aria-label={`${d.file.name} 제외`} onClick={() => setDrafts((prev) => prev.filter((_, k) => k !== i))}><Icon name="x" /></button>
           </fieldset>
         ))}

@@ -21,6 +21,7 @@ const TREE = [
 const empty = parseSqlDump('').model;
 const pgModel = {
   ...empty,
+  dialect: PG,
   tables: [{ kind: 'table', name: 'Orders', columns: [] }, { kind: 'table', name: 'orders', columns: [] }],
   views: [{ kind: 'view', name: 'v1' }, { kind: 'materialized_view', name: 'mv1' }],
   routines: [{ kind: 'function', name: 'fn_total(bigint)' }, { kind: 'function', name: 'fn_total(text)' }, { kind: 'function', name: 'Fn_Total(bigint)' }],
@@ -92,7 +93,7 @@ describe('PostgreSQL dialect', () => {
     expect(within(row).getByLabelText('Schema')).toHaveValue('sales');
     expect(within(row).getByLabelText('Schema')).toHaveAttribute('readonly');
     expect(within(row).getByText('PostgreSQL')).toBeInTheDocument();
-    await waitFor(() => expect(within(row).queryByText(/미리보기/)).not.toBeInTheDocument());
+    expect(await within(row).findByText(/미리보기/)).toBeInTheDocument(); // PG 파서 경고도 센다
   });
 
   // 대소문자만 다른 PG 루틴: 한쪽만 변경돼도 다른 쪽에 변경 표시가 새지 않는다

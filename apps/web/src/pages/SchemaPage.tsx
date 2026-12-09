@@ -10,7 +10,8 @@ import { SummaryTab } from '../features/diff/SummaryTab';
 import { MigrationTab } from '../features/migration/MigrationTab';
 import { ExportReportButton } from '../features/report/ExportReportButton';
 import { useSchemaContext, type Tab } from '../hooks/useSchemaContext';
-import { changeCount } from '../lib/object-diff';
+import { changeCount, isPartialDiff } from '../lib/object-diff';
+import { isPgResponse } from '../lib/pg-object-diff';
 import s from './SchemaPage.module.css';
 
 export function SchemaPage() {
@@ -39,12 +40,12 @@ export function SchemaPage() {
       <Tabs<Tab> value={ctx.tab} onChange={(tab) => set({ tab })}
         items={[{ id: 'summary', label: '요약', badge: changed }, { id: 'diff', label: '객체 diff' }, { id: 'ddl', label: 'DDL' }, ...(isPg ? [] : [{ id: 'migration' as const, label: '전환' }])]}
         actions={<ExportReportButton data={diff.data} mode={ctx.mode} layout={ctx.layout} generatedBy={me.data?.username} />} />
-      {diff.data.diff.partial && <Banner tone="warn">{PARTIAL_MESSAGE}</Banner>}
+      {isPartialDiff(diff.data.diff) && <Banner tone="warn">{PARTIAL_MESSAGE}</Banner>}
       <RenameBanner data={diff.data} />
       {ctx.tab === 'summary' && <SummaryTab data={diff.data} onOpen={(kind, name) => set({ tab: 'diff', obj: name, kind })} />}
       {ctx.tab === 'diff' && <DiffTab data={diff.data} />}
       {ctx.tab === 'ddl' && <DdlTab data={diff.data} />}
-      {ctx.tab === 'migration' && !isPg && <MigrationTab data={diff.data} />}
+      {ctx.tab === 'migration' && !isPg && !isPgResponse(diff.data) && <MigrationTab data={diff.data} />}
     </section>
   );
 }

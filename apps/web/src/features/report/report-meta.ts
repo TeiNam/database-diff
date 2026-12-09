@@ -1,5 +1,6 @@
-import type { DiffResponse } from '../../api/types';
-import { changedObjects } from '../../lib/object-diff';
+import type { AnyDiffResponse } from '../../api/types';
+import { changedEntries } from '../../lib/object-diff';
+import { isPgResponse } from '../../lib/pg-object-diff';
 
 // 리포트를 만드는 데 쓰는 화면 밖 정보 (설계 §4)
 export interface ReportOptions {
@@ -19,22 +20,23 @@ export function excludedLabel(opts: Pick<ReportOptions, 'excludeAdded' | 'exclud
 }
 
 // 추가·삭제 객체를 뺀 비교 결과. 요약 통계·목록·객체 diff·안내의 문장 수가 모두 같은 목록을 쓰도록 diff 와 그 객체의 문장을 거른다
-export function filterReportData(data: DiffResponse, opts: Pick<ReportOptions, 'excludeAdded' | 'excludeDropped'>): DiffResponse {
+export function filterReportData(data: AnyDiffResponse, opts: Pick<ReportOptions, 'excludeAdded' | 'excludeDropped'>): AnyDiffResponse {
   if (!opts.excludeAdded && !opts.excludeDropped) return data;
   const isExcluded = ({ op }: { op: string }) => (opts.excludeAdded === true && op === 'add') || (opts.excludeDropped === true && op === 'drop');
   const keep = (d: { op: string }) => !isExcluded(d);
+  const excluded = new Set(changedEntries(data).filter(isExcluded).map((e) => `${e.kind}:${e.name}`));
+  const statements = data.statements.filter((st) => !excluded.has(`${st.kind}:${st.object}`));
+  if (isPgResponse(data)) {
+    const { diff } = data;
+    return { ...data, statements, diff: { ...diff, tables: diff.tables.filter(keep), views: diff.views.filter(keep), routines: diff.routines.filter(keep), sequences: diff.sequences.filter(keep), types: diff.types.filter(keep), extensions: diff.extensions.filter(keep) } };
+  }
   const { diff } = data;
-  const excluded = new Set(changedObjects(diff).filter(isExcluded).map((e) => `${e.kind}:${e.name}`));
-  return {
-    ...data,
-    diff: { ...diff, tables: diff.tables.filter(keep), views: diff.views.filter(keep), routines: (diff.routines ?? []).filter(keep) },
-    statements: data.statements.filter((st) => !excluded.has(`${st.kind}:${st.object}`)),
-  };
+  return { ...data, statements, diff: { ...diff, tables: diff.tables.filter(keep), views: diff.views.filter(keep), routines: (diff.routines ?? []).filter(keep) } };
 }
 
 // 실제로 뺀 객체가 있는 종류만 남긴다 — 빼려 한 종류가 비교에 없으면 머리말·빈 목록 문구에 적지 않는다
-export function effectiveExclusions(data: DiffResponse, opts: ReportOptions): ReportOptions {
-  const ops = new Set(changedObjects(data.diff).map((e) => e.op));
+export function effectiveExclusions(data: AnyDiffResponse, opts: ReportOptions): ReportOptions {
+  const ops = new Set(changedEntries(data).map((e) => e.op));
   return { ...opts, excludeAdded: opts.excludeAdded === true && ops.has('add'), excludeDropped: opts.excludeDropped === true && ops.has('drop') };
 }
 
@@ -49,10 +51,10 @@ const safePart = (value: string) => value.replace(UNSAFE_FILE_CHARS, '_');
 const localDate = (at: Date) => `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 const localTime = (at: Date) => `${pad(at.getHours())}:${pad(at.getMinutes())}`;
 
-const sameSchema = (data: DiffResponse) => data.base.databaseName === data.target.databaseName && data.base.schemaName === data.target.schemaName;
+const sameSchema = (data: AnyDiffResponse) => data.base.databaseName === data.target.databaseName && data.base.schemaName === data.target.schemaName;
 
 // 다른 DB·스키마끼리 비교하면 양쪽 이름을 모두 적는다
-export const reportTitle = (data: DiffResponse): string =>
+export const reportTitle = (data: AnyDiffResponse): string =>
   sameSchema(data)
     ? `${data.target.databaseName} › ${data.target.schemaName} 비교 리포트`
     : `${data.base.databaseName} › ${data.base.schemaName} ↔ ${data.target.databaseName} › ${data.target.schemaName} 비교 리포트`;
@@ -63,9 +65,9 @@ export function viewLabel(mode: ReportOptions['mode'], layout: ReportOptions['la
 }
 
 // {DB}_{스키마}_v{BASE}-v{TARGET}_{YYYYMMDD-HHmm}.html (로컬 시간). 다른 DB·스키마끼리면 {DB}_{스키마}_v{BASE}-{DB}_{스키마}_v{TARGET}_…
-export function reportFileName(data: DiffResponse, at: Date): string {
+export function reportFileName(data: AnyDiffResponse, at: Date): string {
   const stamp = `${localDate(at).replaceAll('-', '')}-${localTime(at).replace(':', '')}`;
-  const side = (v: DiffResponse['base']) => `${safePart(v.databaseName)}_${safePart(v.schemaName)}`;
+  const side = (v: AnyDiffResponse['base']) => `${safePart(v.databaseName)}_${safePart(v.schemaName)}`;
   const pair = sameSchema(data)
     ? `${side(data.target)}_v${data.base.versionNo}-v${data.target.versionNo}`
     : `${side(data.base)}_v${data.base.versionNo}-${side(data.target)}_v${data.target.versionNo}`;

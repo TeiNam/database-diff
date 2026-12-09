@@ -1,7 +1,7 @@
 import { Icon } from '../../components/Icon';
 import { Mark } from '../../components/Mark';
 import { buildRows, countChanges } from '../../lib/hunks';
-import { objectAnchor, type ObjectEntry } from '../../lib/object-diff';
+import { kindIcon, objectAnchor, type ObjectEntry } from '../../lib/object-diff';
 import { ObjectBody } from '../diff/ObjectBody';
 import card from '../diff/ObjectCard.module.css';
 
@@ -14,7 +14,7 @@ export function ReportObject({ entry, mode, layout }: { entry: ObjectEntry; mode
     <details open className={`${card.card} report-object`} id={objectAnchor(entry.kind, entry.name)} aria-label={`${entry.kind} ${entry.name}`}>
       <summary className={card.head}>
         <Mark op={entry.op} />
-        <Icon name={entry.kind} />
+        <Icon name={kindIcon(entry.kind)} />
         <span className="report-kind">{entry.kind}</span>
         <span className={`${card.path} ${entry.op === 'drop' ? 'struck' : ''}`}>{name}</span>
         <span className={card.numAdd}>+{counts.added}</span>

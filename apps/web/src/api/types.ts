@@ -1,5 +1,5 @@
 // API 서버(crates/tdm-server) 응답과 같은 모양을 유지한다 (서버가 Rust 라 타입을 import 할 수 없다)
-import type { DmsWarning, MigrationFlow, ParseWarning, RenameMapping, SchemaDiff, SchemaModel, SourceFormat, Statement } from '@tdm/core';
+import type { DmsWarning, MigrationFlow, ParseWarning, PgSchemaDiff, PgSchemaModel, RenameMapping, SchemaDiff, SchemaModel, SourceFormat, Statement } from '@tdm/core';
 
 // admin: 전부 + 계정 관리, dba: 데이터 변경 전부, viewer: 읽기 전용
 export type Role = 'admin' | 'dba' | 'viewer';
@@ -92,6 +92,10 @@ export interface DiffResponse {
   renames: SourcedRename[];
   staleModels?: StaleModel[]; // 예전 파서로 저장된 BASE·TARGET 버전 (16회차 2). 옛 응답에는 없다
 }
+
+// PostgreSQL 비교 응답: 키는 같고 모델·diff 만 PG 모양이다 (dialect: 'postgresql')
+export type PgDiffResponse = Omit<DiffResponse, 'baseModel' | 'targetModel' | 'diff'> & { baseModel: PgSchemaModel; targetModel: PgSchemaModel; diff: PgSchemaDiff };
+export type AnyDiffResponse = DiffResponse | PgDiffResponse;
 
 // 저장 모델이 원문을 지금 파서로 다시 읽은 모델과 다른 버전 — 이 버전이 낀 diff 는 실행 문장이 없다
 export interface StaleModel {

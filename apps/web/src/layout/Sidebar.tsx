@@ -1,12 +1,12 @@
-import { routineNameKey, type Op, type SchemaModel } from '@tdm/core';
+import { routineNameKey, type Op } from '@tdm/core';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useDiff, useTree } from '../api/hooks';
-import type { DiffResponse, TreeDatabase } from '../api/types';
+import type { AnyDiffResponse, TreeDatabase } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
 import { Mark } from '../components/Mark';
 import { useSchemaContext, type ObjectKind } from '../hooks/useSchemaContext';
-import { changeCount, objectsOf, opOf } from '../lib/object-diff';
+import { changeCount, kindIcon, namesOf, opOf } from '../lib/object-diff';
 import s from './Sidebar.module.css';
 
 interface Node {
@@ -47,16 +47,16 @@ const ROUTINES_UNKNOWN = 'MD 출처라 루틴은 비교하지 않음';
 
 // 루틴은 이름 대소문자를 구분하지 않으므로 TARGET 표기를 우선해 한 번만 보여 준다
 // PG 이름은 대소문자를 구분하므로 그대로 둔다
-function objectNames(data: DiffResponse, kind: ObjectKind, isPg: boolean): string[] {
-  const all = [...objectsOf(data.targetModel, kind), ...objectsOf(data.baseModel, kind)].map((o) => o.name);
+function objectNames(data: AnyDiffResponse, kind: ObjectKind, isPg: boolean): string[] {
+  const all = [...namesOf(data.targetModel, kind), ...namesOf(data.baseModel, kind)];
   if (isPg || kind === 'table' || kind === 'view') return [...new Set(all)];
   const byKey = new Map<string, string>();
   for (const name of all) if (!byKey.has(routineNameKey(name))) byKey.set(routineNameKey(name), name);
   return [...byKey.values()];
 }
 
-function objectNodes(data: DiffResponse, kind: ObjectKind, isPg: boolean, parentId: string, query: string, filter: Filter, selected: string | undefined, select: (name: string) => void): Node[] {
-  const targetNames = new Set(objectsOf(data.targetModel, kind).map((o) => o.name));
+function objectNodes(data: AnyDiffResponse, kind: ObjectKind, isPg: boolean, parentId: string, query: string, filter: Filter, selected: string | undefined, select: (name: string) => void): Node[] {
+  const targetNames = new Set(namesOf(data.targetModel, kind));
   return objectNames(data, kind, isPg).sort().flatMap((name) => {
     const op = opOf(data.diff, kind, name, isPg);
     // rename 의 옛 이름은 숨긴다. 단 TARGET 에도 있는 이름(맞바꾸기·연쇄의 새 이름)은 그 테이블이므로 보인다
@@ -64,11 +64,11 @@ function objectNodes(data: DiffResponse, kind: ObjectKind, isPg: boolean, parent
     if (renamedAway) return [];
     if (filter === 'changed' && !op) return [];
     if (query && !name.toLowerCase().includes(query.toLowerCase())) return [];
-    return [{ id: `${kind}:${name}`, label: name, depth: 3, icon: kind === 'function' || kind === 'procedure' || kind === 'view' ? kind : 'table', mark: op, struck: op === 'drop', selected: selected === name, parentId, onSelect: () => select(name) }];
+    return [{ id: `${kind}:${name}`, label: name, depth: 3, icon: kindIcon(kind), mark: op, struck: op === 'drop', selected: selected === name, parentId, onSelect: () => select(name) }];
   });
 }
 
-function buildNodes(tree: TreeDatabase[], ctx: Pick<ReturnType<typeof useSchemaContext>, 'schemaId' | 'obj' | 'objKind' | 'set'>, data: DiffResponse | undefined, ui: { collapsed: Set<string>; query: string; filter: Filter }, navigate: (to: string) => void): Node[] {
+function buildNodes(tree: TreeDatabase[], ctx: Pick<ReturnType<typeof useSchemaContext>, 'schemaId' | 'obj' | 'objKind' | 'set'>, data: AnyDiffResponse | undefined, ui: { collapsed: Set<string>; query: string; filter: Filter }, navigate: (to: string) => void): Node[] {
   const out: Node[] = [];
   for (const d of tree) {
     const dbId = `db:${d.id}`;
@@ -92,12 +92,12 @@ function buildNodes(tree: TreeDatabase[], ctx: Pick<ReturnType<typeof useSchemaC
 }
 
 // 그룹 노드와 그 아래 객체 노드. 루틴이 없는 스키마에는 Routines 그룹을 두지 않는다
-function groupNodes(data: DiffResponse, group: (typeof GROUPS)[number], isPg: boolean, scId: string, ctx: Pick<ReturnType<typeof useSchemaContext>, 'obj' | 'objKind' | 'set'>, ui: { collapsed: Set<string>; query: string; filter: Filter }): Node[] {
+function groupNodes(data: AnyDiffResponse, group: (typeof GROUPS)[number], isPg: boolean, scId: string, ctx: Pick<ReturnType<typeof useSchemaContext>, 'obj' | 'objKind' | 'set'>, ui: { collapsed: Set<string>; query: string; filter: Filter }): Node[] {
   const groupId = `${scId}:${group.id}`;
   const open = !ui.collapsed.has(groupId);
   const isRoutines = group.id === 'routine';
-  const unknown = isRoutines && Boolean(data.diff.routinesUnknown);
-  const count = (m: SchemaModel) => group.kinds.reduce((n, k) => n + objectsOf(m, k).length, 0);
+  const unknown = isRoutines && 'routinesUnknown' in data.diff && Boolean(data.diff.routinesUnknown);
+  const count = (m: AnyDiffResponse['baseModel']) => group.kinds.reduce((n, k) => n + namesOf(m, k).length, 0);
   const total = count(data.targetModel);
   const isOptional = isPg ? group.id !== 'table' && group.id !== 'view' : isRoutines;
   if (isOptional && !unknown && total + count(data.baseModel) === 0) return [];

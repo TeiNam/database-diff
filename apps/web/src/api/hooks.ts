@@ -2,7 +2,7 @@ import type { RenameMapping } from '@tdm/core';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, ApiError } from './client';
-import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, DesktopServer, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
+import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, DesktopServer, Derivation, AnyDiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
 
 export const queryKeys = {
   me: ['me'] as const,
@@ -92,7 +92,7 @@ export const DIFF_STALE_MS = 30_000;
 export const DIFF_REFETCH_MS = 60_000;
 const LIVE_QUERY = { staleTime: DIFF_STALE_MS, refetchOnWindowFocus: true, refetchInterval: DIFF_REFETCH_MS } as const;
 
-const fetchDiff = (base?: number, target?: number) => api<DiffResponse>(`/diff?base=${base}&target=${target}`);
+const fetchDiff = (base?: number, target?: number) => api<AnyDiffResponse>(`/diff?base=${base}&target=${target}`);
 
 export const useDiff = (base?: number, target?: number) =>
   useQuery({
@@ -103,7 +103,7 @@ export const useDiff = (base?: number, target?: number) =>
   });
 
 // 복사·다운로드 직전에 최신 diff 를 한 번 더 받는다 (캐시가 신선해도 서버에 다시 묻는다). 결과는 캐시에도 반영된다
-export function useFreshDiff(base: number, target: number): () => Promise<DiffResponse> {
+export function useFreshDiff(base: number, target: number): () => Promise<AnyDiffResponse> {
   const client = useQueryClient();
   return useCallback(
     () => client.fetchQuery({ queryKey: queryKeys.diff(base, target), queryFn: () => fetchDiff(base, target), staleTime: 0 }),
@@ -114,7 +114,7 @@ export function useFreshDiff(base: number, target: number): () => Promise<DiffRe
 export function useSaveRenames() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (body: { base: number; target: number; renames: RenameMapping[] }) => api<DiffResponse>('/diff/renames', { method: 'PUT', json: body }),
+    mutationFn: (body: { base: number; target: number; renames: RenameMapping[] }) => api<AnyDiffResponse>('/diff/renames', { method: 'PUT', json: body }),
     onSuccess: (data, body) => client.setQueryData(queryKeys.diff(body.base, body.target), data),
   });
 }

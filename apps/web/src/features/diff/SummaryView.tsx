@@ -1,8 +1,9 @@
 import { UNVERIFIED_PREFIX, type EvidenceLevel, type RoutineDiff, type TableDiff } from '@tdm/core';
 import { Fragment, type ReactNode } from 'react';
-import type { DiffResponse } from '../../api/types';
+import type { AnyDiffResponse, ObjectKind, PgDiffResponse } from '../../api/types';
 import { Mark } from '../../components/Mark';
-import { changedObjects, type ObjectEntry } from '../../lib/object-diff';
+import { changedEntries, type ObjectEntry } from '../../lib/object-diff';
+import { isPgResponse, pgObjectsOf } from '../../lib/pg-object-diff';
 import s from './diff.module.css';
 
 function detail(t?: TableDiff): string {
@@ -36,9 +37,26 @@ function routineDetail(r: RoutineDiff): string {
 // TARGET 완전성 증거 (15회차 4). 판정이 없는 diff(옛 응답)는 확인 불가로 본다
 const EVIDENCE_LABEL: Record<EvidenceLevel, string> = { complete: '완전', incomplete: '불완전', unknown: '확인 불가' };
 
-const targetEvidence = (data: DiffResponse) => data.diff.targetEvidence ?? { level: 'unknown' as const, objects: [] };
+const targetEvidence = (data: AnyDiffResponse) => data.diff.targetEvidence ?? { level: 'unknown' as const, objects: [] };
+
+function pgTableDetail(e: ObjectEntry): string {
+  const t = e.pg?.table;
+  if (!t) return '정의 변경';
+  if (t.op === 'add') return '신규';
+  if (t.op === 'drop') return '삭제';
+  const parts = [
+    t.op === 'rename' ? `이름 ${t.oldName} → ${t.name}` : '',
+    t.columns.length ? `col ${t.columns.length}` : '',
+    t.constraints.length ? `제약 ${t.constraints.length}` : '',
+    t.indexes.length ? `idx ${t.indexes.length}` : '',
+    t.partitions.length ? `파티션 ${t.partitions.length}` : '',
+    t.fields.length ? '속성' : '',
+  ].filter(Boolean);
+  return parts.join(' · ') || '변경';
+}
 
 function entryDetail(e: ObjectEntry): string {
+  if (e.pg) return e.kind === 'table' ? pgTableDetail(e) : e.op === 'modify' ? '정의 변경' : e.op === 'add' ? '신규' : '삭제';
   if (e.kind === 'table') return detail(e.table);
   if (e.routine) return routineDetail(e.routine);
   return e.op === 'modify' ? '정의 변경' : e.op === 'add' ? '신규' : '삭제';
@@ -50,14 +68,37 @@ interface Stat {
   tone: string;
 }
 
-function summaryStats(data: DiffResponse): Stat[] {
+// PG: 종류마다 추가/삭제/변경 수 (모델에 있거나 바뀐 종류만, 테이블은 늘)
+const PG_KIND_LABELS: [ObjectKind, string][] = [['table', '테이블'], ['view', '뷰'], ['materialized_view', 'MV'], ['function', '함수'], ['procedure', '프로시저'], ['sequence', '시퀀스'], ['type', '타입'], ['extension', '확장']];
+
+function pgSummaryStats(data: PgDiffResponse): Stat[] {
+  const entries = changedEntries(data);
+  const stats = PG_KIND_LABELS.flatMap(([kind, label]) => {
+    const of = entries.filter((e) => e.kind === kind);
+    if (kind !== 'table' && of.length === 0 && pgObjectsOf(data.baseModel, kind).length + pgObjectsOf(data.targetModel, kind).length === 0) return [];
+    const n = (ops: string[]) => of.filter((e) => ops.includes(e.op)).length;
+    return [{ value: `+${n(['add'])} −${n(['drop'])} ~${n(['modify', 'rename'])}`, label: `${label} 추가/삭제/변경`, tone: '' }];
+  });
+  const fieldChanges = data.diff.tables.reduce((n, t) => n + t.columns.length + t.constraints.length + t.indexes.length + t.partitions.length, 0);
+  return [...stats, { value: String(fieldChanges), label: '컬럼·제약·인덱스·파티션 변경', tone: '' }, ...commonStats(data)];
+}
+
+function commonStats(data: AnyDiffResponse): Stat[] {
+  const evidence = targetEvidence(data);
+  return [
+    { value: EVIDENCE_LABEL[evidence.level], label: 'TARGET 완전성', tone: evidence.level === 'complete' ? '' : s.del },
+    ...((data.staleModels ?? []).length ? [{ value: '예전 파서', label: '저장 모델', tone: s.del }] : []),
+  ];
+}
+
+function summaryStats(data: AnyDiffResponse): Stat[] {
+  if (isPgResponse(data)) return pgSummaryStats(data);
   const { tables, views } = data.diff;
   const routines = data.diff.routines ?? [];
   const hasRoutines = routines.length > 0 || (data.baseModel.routines ?? []).length > 0 || (data.targetModel.routines ?? []).length > 0;
   const routineCount = (op: RoutineDiff['op']) => routines.filter((r) => r.op === op).length;
   const count = (op: string) => tables.filter((t) => t.op === op).length;
   const fieldChanges = tables.reduce((n, t) => n + t.columns.length + t.indexes.length + t.foreignKeys.length + t.checks.length, 0);
-  const evidence = targetEvidence(data);
   return [
     { value: `+${count('add')}`, label: '테이블 추가', tone: s.add },
     { value: `−${count('drop')}`, label: '테이블 삭제', tone: s.del },
@@ -66,13 +107,12 @@ function summaryStats(data: DiffResponse): Stat[] {
     ...(hasRoutines && !data.diff.routinesUnknown
       ? [{ value: `+${routineCount('add')} −${routineCount('drop')} ~${routineCount('modify')}`, label: '루틴 추가/삭제/변경', tone: '' }]
       : []),
-    { value: EVIDENCE_LABEL[evidence.level], label: 'TARGET 완전성', tone: evidence.level === 'complete' ? '' : s.del },
-    ...((data.staleModels ?? []).length ? [{ value: '예전 파서', label: '저장 모델', tone: s.del }] : []),
+    ...commonStats(data),
   ];
 }
 
 // 루틴 미비교·예전 파서·TARGET 완전성·BASE 불완전 안내
-function SummaryNotices({ data }: { data: DiffResponse }) {
+function SummaryNotices({ data }: { data: AnyDiffResponse }) {
   const evidence = targetEvidence(data);
   const held = data.statements.filter((st) => st.evidenceHold).length;
   const stale = data.staleModels ?? [];
@@ -80,7 +120,7 @@ function SummaryNotices({ data }: { data: DiffResponse }) {
   const staleNames = stale.map((m) => `${m.side === 'base' ? 'BASE' : 'TARGET'} v${m.versionNo}`).join(', ');
   return (
     <>
-      {data.diff.routinesUnknown && <p className={s.notice} role="note">MD 출처라 루틴은 비교하지 않음 — td-export MD 에는 함수·프로시저가 없습니다</p>}
+      {'routinesUnknown' in data.diff && data.diff.routinesUnknown && <p className={s.notice} role="note">MD 출처라 루틴은 비교하지 않음 — td-export MD 에는 함수·프로시저가 없습니다</p>}
       {stale.length > 0 && (
         <p className={s.notice} role="note">
           예전 파서로 저장됐거나 원문과 대조할 수 없는 버전({staleNames})이 낀 비교입니다 — 문장 {staleHeld}개를
@@ -138,7 +178,7 @@ function SummaryList({ entries, renderItem, emptyMessage }: { entries: ObjectEnt
 // 요약: 통계·안내·변경 객체 목록. 화면 요약 탭과 HTML 리포트가 같은 계산과 문구를 쓴다
 // emptyMessage: 변경 객체가 없을 때 문구. 리포트에서 추가·삭제를 뺐으면 "변경 없음" 과 구분되는 문구를 넘긴다
 export function SummaryView({ data, renderItem, emptyMessage = '두 버전 사이에 변경 사항이 없습니다' }: {
-  data: DiffResponse; renderItem: SummaryItemRenderer; emptyMessage?: string;
+  data: AnyDiffResponse; renderItem: SummaryItemRenderer; emptyMessage?: string;
 }) {
   return (
     <>
@@ -151,7 +191,7 @@ export function SummaryView({ data, renderItem, emptyMessage = '두 버전 사�
         ))}
       </ul>
       <SummaryNotices data={data} />
-      <SummaryList entries={changedObjects(data.diff)} renderItem={renderItem} emptyMessage={emptyMessage} />
+      <SummaryList entries={changedEntries(data)} renderItem={renderItem} emptyMessage={emptyMessage} />
     </>
   );
 }
