@@ -237,8 +237,26 @@ pub fn tokens(s: &str) -> Vec<Token> {
     lex(s).0
 }
 
-fn line_at(s: &str, pos: usize) -> usize {
-    s.as_bytes()[..pos].iter().filter(|&&c| c == b'\n').count() + 1
+/// 증분 줄 번호 계산기. 위치는 늘어나는 순서로만 물어야 한다
+struct LineCounter {
+    pos: usize,
+    line: usize,
+}
+
+impl LineCounter {
+    fn new() -> Self {
+        Self { pos: 0, line: 1 }
+    }
+
+    /// 직전 위치와 `pos` 사이의 `\n` 만 세어 `pos` 의 줄 번호를 돌려준다
+    fn at(&mut self, s: &str, pos: usize) -> usize {
+        self.line += s.as_bytes()[self.pos..pos]
+            .iter()
+            .filter(|&&c| c == b'\n')
+            .count();
+        self.pos = pos;
+        self.line
+    }
 }
 
 /// 최상위 주석과 `;` 로 끝나는 문장으로 나눈다
@@ -247,24 +265,25 @@ pub fn scan(text: &str) -> Scan {
     let mut items = Vec::new();
     let mut open: Option<usize> = None; // 열린 문장의 시작 바이트
     let mut cut = false;
+    let mut lines = LineCounter::new();
     for t in &toks {
         match (open, t.kind) {
             (None, TokenKind::Space) => {}
             (None, TokenKind::Comment) => items.push(ScanItem {
                 kind: ItemKind::Comment,
                 text: text[t.start..t.end].to_string(),
-                line: line_at(text, t.start),
+                line: lines.at(text, t.start),
             }),
             (None, _) => {
                 if is_semicolon(text, t) {
                     // 빈 문장 `;` 도 문장으로 낸다
-                    items.push(statement(text, t.start, t.end));
+                    items.push(statement(text, t.start, t.end, lines.at(text, t.start)));
                 } else {
                     open = Some(t.start);
                 }
             }
             (Some(start), _) if is_semicolon(text, t) => {
-                items.push(statement(text, start, t.end));
+                items.push(statement(text, start, t.end, lines.at(text, start)));
                 open = None;
             }
             (Some(_), _) => {}
@@ -277,7 +296,7 @@ pub fn scan(text: &str) -> Scan {
             .rev()
             .find(|t| t.start >= start && !matches!(t.kind, TokenKind::Space | TokenKind::Comment))
             .map_or(text.len(), |t| t.end);
-        items.push(statement(text, start, end));
+        items.push(statement(text, start, end, lines.at(text, start)));
         cut = true;
     }
     Scan {
@@ -291,11 +310,11 @@ fn is_semicolon(text: &str, t: &Token) -> bool {
     t.kind == TokenKind::Punct && &text[t.start..t.end] == ";"
 }
 
-fn statement(text: &str, start: usize, end: usize) -> ScanItem {
+fn statement(text: &str, start: usize, end: usize, line: usize) -> ScanItem {
     ScanItem {
         kind: ItemKind::Statement,
         text: text[start..end].to_string(),
-        line: line_at(text, start),
+        line,
     }
 }
 
@@ -352,7 +371,7 @@ pub fn read_ident(s: &str) -> Option<(String, usize)> {
         }
         &c if is_word_start(c) => {
             let end = b.iter().position(|&x| !is_word_part(x)).unwrap_or(b.len());
-            Some((s[..end].to_lowercase(), end))
+            Some((s[..end].to_ascii_lowercase(), end))
         }
         _ => None,
     }

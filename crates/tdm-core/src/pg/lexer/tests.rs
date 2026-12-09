@@ -191,3 +191,63 @@ fn scans_all_pg_fixtures() {
         }
     }
 }
+
+fn texts(s: &str) -> Vec<&str> {
+    tokens(s).iter().map(|t| &s[t.start..t.end]).collect()
+}
+
+fn has_backslash_token(s: &str) -> bool {
+    texts(s).contains(&"\\")
+}
+
+#[test]
+fn read_ident_folds_only_ascii() {
+    assert_eq!(read_ident("ÄBC x"), Some(("Äbc".to_string(), 4)));
+}
+
+#[test]
+fn backslash_outside_quotes_is_operator() {
+    let s = "SELECT 1 \\gexec;";
+    let t = tokens(s);
+    let bs: Vec<_> = t.iter().filter(|t| &s[t.start..t.end] == "\\").collect();
+    assert_eq!(bs.len(), 1);
+    assert_eq!(bs[0].kind, TokenKind::Operator);
+}
+
+#[test]
+fn backslash_inside_quoted_regions_is_not_a_token() {
+    for s in [
+        "'a\\'",
+        "E'a\\'b'",
+        "$$a\\b$$",
+        "$f$a\\b$f$",
+        "\"a\\b\"",
+        "-- a\\b",
+        "/* a\\b */",
+    ] {
+        assert!(!has_backslash_token(s), "{s}");
+    }
+}
+
+#[test]
+fn unterminated_tagged_dollar_and_e_string() {
+    assert!(scan("$f$ x").unterminated);
+    assert!(scan("E'abc").unterminated);
+}
+
+#[test]
+fn trailing_line_comment_without_newline_is_comment_item() {
+    let sc = scan("SELECT 1;\n-- 끝");
+    assert_eq!(sc.items.len(), 2);
+    assert_eq!(sc.items[1].kind, ItemKind::Comment);
+    assert!(!sc.cut);
+}
+
+#[test]
+fn multibyte_utf8_splits_and_roundtrips() {
+    for s in ["COMMENT ON TABLE \"t\" IS '한글 설명';", "/* 한글 */"] {
+        let sc = scan(s);
+        assert!(!sc.items.is_empty() && !sc.cut && !sc.unterminated);
+        assert_eq!(texts(s).concat(), s);
+    }
+}
