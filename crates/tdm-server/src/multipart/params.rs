@@ -285,12 +285,9 @@ pub(crate) fn parse_header(text: &[u8], max_pairs: usize) -> PartHeader {
     header
 }
 
-/// needle 이 처음 나오는 자리
+/// needle 이 처음 나오는 자리 (빈 needle 은 0). 512 MiB 가져오기 본문의 boundary 검색이라 SIMD 검색을 쓴다
 pub(crate) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 /// busboy `basename`: 마지막 `/`·`\` 뒤. `.`·`..` 은 빈 문자열이다

@@ -124,3 +124,12 @@ async fn unexpected_end_is_500() {
     assert_eq!(err, MultipartError::UnexpectedEnd);
     assert_eq!(err.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+/// boundary 검색: 첫 자리, 없으면 None, 빈 needle 은 0 (windows().position() 판과 같다)
+#[test]
+fn find_returns_the_first_position() {
+    assert_eq!(find(b"a\r\n--XB\r\n--XB", b"\r\n--XB"), Some(1));
+    assert_eq!(find(b"abc", b"\r\n--XB"), None);
+    assert_eq!(find(b"", b"x"), None);
+    assert_eq!(find(b"abc", b""), Some(0));
+}
