@@ -38,6 +38,9 @@ const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅�
 const FORBIDDEN: &str =
     "내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다";
 const NOT_MODEL: &str = "객체 모델로 읽을 수 없는 값이 있습니다";
+/// SQLite 기본 캐시(SQLITE_DEFAULT_CACHE_SIZE, 약 2 MiB). 스키마를 읽을 때 머리글 48의 값이 캐시 한도가 되는 것을 덮는다.
+/// 이 PRAGMA 도 스키마를 읽으므로 게이트 연결에서는 게이트 뒤에 쓴다 (그 앞에 읽는 페이지는 게이트 상한으로 묶인다)
+const DEFAULT_CACHE_SIZE: &str = "PRAGMA cache_size = -2000";
 
 /// 검증 실패. `Other` 는 Node 의 그 밖의 예외(`${NOT_TDM} (${e.message})`) 자리다 — 문구는 계약이 아니다 (판정 S2)
 enum Fail {
@@ -95,9 +98,11 @@ fn open_verified(path: &Path) -> Result<Bundle, Fail> {
         return Err(bad(NOT_TDM));
     }
     check_schema(&gate, path)?;
+    gate.execute_batch(DEFAULT_CACHE_SIZE)?;
     clear_stats(&gate)?;
     gate.close().map_err(|(_, err)| err)?;
     let conn = open_untrusted(path)?;
+    conn.execute_batch(DEFAULT_CACHE_SIZE)?;
     let refs = verify(&conn)?;
     Ok(Bundle { conn, refs })
 }

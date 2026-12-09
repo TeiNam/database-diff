@@ -421,3 +421,21 @@ fn bundle_connections_plan_without_the_files_stats() {
         import_bundle(&conn, &fresh.path, &opts, &mut |_| {}).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(report.applied);
 }
+
+/// 머리글 48(기본 캐시 크기)은 스키마를 읽을 때 연결의 캐시 한도가 된다. 받은 연결은 SQLite 기본값을 쓴다
+#[test]
+fn bundle_connections_use_the_default_cache_size() {
+    let tmp = patched(edited(|_| {}), |b| {
+        b[48..52].copy_from_slice(&1_000_000_u32.to_be_bytes())
+    });
+    let bundle = open_bundle(&tmp.path).unwrap_or_else(|e| panic!("{}", e.message));
+    let default: i64 = Connection::open_in_memory()
+        .unwrap()
+        .query_row("PRAGMA cache_size", [], |r| r.get(0))
+        .unwrap();
+    let cache: i64 = bundle
+        .conn
+        .query_row("PRAGMA cache_size", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cache, default);
+}
