@@ -1,25 +1,26 @@
-# @tdm/server
+# tdm-server
 
 English | [한국어](README.ko.md)
 
-An API server that manages td-export definition files (.sql/.md) as versions and provides the diff and DDL between any two versions. Parsing, diffing, and DDL generation are handled by `@tdm/core`.
+An API server that manages td-export definition files (.sql/.md) as versions and provides the diff and DDL between any two versions. It is written in Rust (axum, bundled SQLite) and calls the Rust core (`tdm-core`) directly for parsing, diffing, and DDL generation. It replaced the Node.js server (`apps/server`) in 0.2; see [the differences from 0.1.x](../../docs/server-0.2-differences.md) (Korean).
 
 ## Running
 
 ```bash
-npm install                                         # from the repository root
-npm run build:wasm                                  # Rust core → WebAssembly (needs Rust and wasm-bindgen-cli, see the root README)
-npm run create-admin -w @tdm/server -- admin       # first admin (password is entered at the prompt)
-npm run dev -w @tdm/server                          # http://127.0.0.1:3000
+# from the repository root
+cargo run --release -p tdm-server -- create-admin admin             # first admin (password is entered at the prompt)
+COOKIE_SECURE=false cargo run --release -p tdm-server -- serve      # http://127.0.0.1:3000 (API only; see WEB_DIST for the web app)
 ```
+
+The binary `tdm-server` has four commands: `serve` (default), `create-admin <username>`, `backup <path>`, and `healthcheck` (used by the Docker image's `HEALTHCHECK`). `create-admin` reads the password from a terminal only and works on Unix-like systems only.
 
 | Environment variable | Default | Description |
 |---|---|---|
 | `HOST` | `127.0.0.1` | Bind address |
 | `PORT` | `3000` | Port |
-| `DATA_DIR` | `./data` | Location of the SQLite file (`tdm.db`) |
+| `DATA_DIR` | `./data` | Location of the SQLite file (`tdm.db`), relative to the working directory. The 0.1.x Node server ran in `apps/server`, so a local install from before 0.2 has its data in `apps/server/data`: set `DATA_DIR=apps/server/data` or move the folder |
 | `COOKIE_SECURE` | `true` | Set to `false` only for plain-HTTP access (local development, or `docker/compose.yaml`, which binds to `127.0.0.1`). Keep `true` behind an HTTPS reverse proxy, which is the recommended way to expose the server on a LAN. If you access the server through an address other than localhost, the Secure cookie is not sent. When `false`, HSTS and `upgrade-insecure-requests` are also disabled |
-| `WEB_DIST` | `<cwd>/../web/dist` | Location of the built web app (`apps/web/dist`). Running `npm start` from the repository root works with the default. After rebuilding the web app, restart the server for the change to take effect |
+| `WEB_DIST` | `<cwd>/../web/dist` | Location of the built web app (`apps/web/dist`). The default is the 0.1.x layout (the server ran in `apps/server`); when running from the repository root, set `WEB_DIST=apps/web/dist`. The Docker image sets it. After rebuilding the web app, restart the server for the change to take effect |
 | `TRUST_PROXY` | `false` | Scope in which `X-Forwarded-For` is trusted behind a reverse proxy. `true`/`false`, a hop count (e.g. `1`), or a comma-separated list of IPs/CIDRs (e.g. `10.0.0.0/8,127.0.0.1`) |
 
 ## Operations (reverse proxy)
@@ -32,18 +33,19 @@ Behind a reverse proxy such as nginx or ALB, the socket address of every request
 
 ## Operations (backup and schema upgrades)
 
-- **Backup**: `npm run backup -w @tdm/server -- <path>` writes a consistent snapshot with `VACUUM INTO`; it is safe while the server runs and refuses to overwrite an existing file. In Docker: `docker compose -f docker/compose.yaml exec app node --import tsx src/cli/backup.ts /data/backup-YYYYMMDD.db`. Do not copy only `tdm.db` while the server runs — recent commits may still be in `tdm.db-wal`.
-- **Schema upgrades**: migrations in `src/db/migrations/NNN_*.sql` run at startup, tracked by `PRAGMA user_version`. A file whose first line is `-- foreign_keys: off` is run with foreign keys disabled (for table rebuilds) and checked with `PRAGMA foreign_key_check` before commit, followed by a `VACUUM`. Take a backup before upgrading.
+- **Backup**: `tdm-server backup <path>` (from the repository root: `cargo run --release -p tdm-server -- backup <path>`) writes a consistent snapshot with `VACUUM INTO`; it is safe while the server runs and refuses to overwrite an existing file. In Docker: `docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-YYYYMMDD.db`. Do not copy only `tdm.db` while the server runs — recent commits may still be in `tdm.db-wal`.
+- **Schema upgrades**: migrations in `migrations/NNN_*.sql` (built into the binary) run at startup, tracked by `PRAGMA user_version`. A file whose first line is `-- foreign_keys: off` is run with foreign keys disabled (for table rebuilds) and checked with `PRAGMA foreign_key_check` before commit, followed by a `VACUUM`. Take a backup before upgrading.
 - Migration 003 (schema v3) keeps user accounts (when two usernames differ only by case, the older one is kept), signs everyone out, and **clears uploaded data** (Databases, Schemas, versions, rename and DMS mappings) — upload the definition files again.
 - Migration 004 rebuilds `objects` to allow MySQL routines (`function`, `procedure`, td-export 0.1.52+). All data is kept.
 - Migration 005 adds `rename_mapping_sets`, which records the pairs whose manual renames were saved explicitly (including an empty list). Existing pairs with mappings are filled in.
 - Migration 009 adds `schema_version_derivations` (base version and script of versions created by an ALTER script). To go back to an image older than 009, restore a backup taken before the upgrade, or stop the server and run `DROP TABLE schema_version_derivations; PRAGMA user_version = 8;` on the database first (versions created by ALTER scripts stay as ordinary SQL versions).
 - If the database's `user_version` is newer than the latest migration the server knows (e.g. after rolling back to an older image), the server refuses to start. Restore a backup taken with that version.
 - Connection settings: WAL, `synchronous=NORMAL`, `journal_size_limit=64MB`, `busy_timeout=5000`, `foreign_keys=ON`; `PRAGMA optimize` runs on shutdown.
+- **Stopping**: on SIGTERM (`docker stop`) or SIGINT the server stops accepting connections and finishes the requests in progress. Connections not finished within Docker's stop timeout (10 s by default on Docker Engine, 3 s measured on Docker Desktop 29.10; the daemon option `default-stop-timeout` since Engine 29.7) are cut by SIGKILL, and a client that stalls while sending its headers holds the server for up to 72 s. Committed data is safe in the WAL and recovered at the next start. To give requests more time, set `stop_grace_period` in `docker/compose.yaml` or use `docker stop -t`.
 
 ## Operations (Database export and import)
 
-- **Other requests wait**: building an export and applying an uploaded `.tdm` file run synchronously, so the server answers no other request until a large export or import finishes. Each import preview uploads and processes the whole file again (it applies everything and rolls back), and so does the final import.
+- **Other requests wait**: building an export and applying an uploaded `.tdm` file hold the server's single database connection, so the server answers no other request until a large export or import finishes. Each import preview uploads and processes the whole file again (it applies everything and rolls back), and so does the final import.
 - **Proxy body size**: the server accepts one `.tdm` file of up to 512 MB. Set the proxy's request body limit to at least that, plus a little for the multipart envelope (nginx: `client_max_body_size 520m;` — the default 1 MB rejects almost every file).
 - **Proxy read timeout**: raise the proxy's response timeout (nginx: `proxy_read_timeout`, default 60 s) above the longest export or import. If the proxy gives up first, the user sees a 504 while the server keeps going and may still commit the import — check the Database tree before importing again.
 - **Temp space**: an export writes a full copy of the app database to the OS temp directory before trimming it, and an import stores the upload there. Keep free space of at least the app database's size there. An import keeps the received encrypted file and the decrypted file together in the same temp directory, so it needs about twice the size of the file being imported (about 1 GB at the limit).
@@ -75,15 +77,13 @@ All paths are under `/api`. Requests that change state must include the `X-Reque
 | POST | `/migrations` (JSON: `fromSchemaId`, `toSchemaId`, `filename`, `source`, `note?`; returns parse warnings) · DELETE `/migrations/:id` | admin, dba |
 | GET | `/migrations?from=&to=`, `/migrations/:id/source`, `/migration-flow?base=&target=` | logged in |
 
-Roles: `admin` (everything, including account management), `dba` (every data change), `viewer` (read-only). `PUT /diff/renames` (saves rename mappings) requires admin or dba. Every route checks login and role in `onRequest`, before the body is parsed, so an anonymous request gets 401 and a viewer gets 403 without the body (JSON or multipart upload) being read. Saving renames for the same version on both sides returns 400.
+Roles: `admin` (everything, including account management), `dba` (every data change), `viewer` (read-only). `PUT /diff/renames` (saves rename mappings) requires admin or dba. Every route checks login and role before the body is parsed, so an anonymous request gets 401 and a viewer gets 403 without the body (JSON or multipart upload) being read. Saving renames for the same version on both sides returns 400.
 
 A migration mapping belongs to a Schema pair (As-Is → To-Be). Uploading again for the same pair adds a revision, and the latest revision is applied automatically whenever the BASE version belongs to the From Schema and the TARGET version to the To Schema. When BASE and TARGET are the other way round, the reverse pair's DMS mapping and manual renames are inverted so the revert DDL also uses RENAME (manual renames for a pair take precedence; if the pair was never saved — saving an empty list counts — the renames saved for the reverse pair are inverted and returned with `reversed: true`; the table of a column/index rename is mapped through the inverted manual table renames, then the DMS table renames; only renames actually applied by the reverse pair's diff are inverted). When a manual table rename overrides a DMS table rename, the DMS column/index renames move to the final table correspondence. The Migration table is built only for the forward pair. Renames in `GET /diff` carry `source: 'dms' | 'manual'`. `PUT /diff/renames` saves manual renames only: entries identical to a DMS-derived rename are dropped on the server before the 500-entry limit is applied, and a save where two mappings (at least one manual) go to the same name is rejected with 400.
 
 ## Testing
 
-Run `npm run build:wasm` first (the root `npm test` and `npm run typecheck` run it for you).
-
 ```bash
-npm test -w @tdm/server
-npm run typecheck -w @tdm/server
+cargo test -p tdm-server        # includes the golden comparisons with the 0.1.x Node server (testdata/golden)
+cargo clippy -p tdm-server --all-targets -- -D warnings
 ```

@@ -2,10 +2,9 @@
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
-![Node.js](https://img.shields.io/badge/Node.js-22.13+-339933.svg)
 ![WebAssembly](https://img.shields.io/badge/WebAssembly-wasm32-654FF0.svg)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB.svg)
-![Fastify](https://img.shields.io/badge/Fastify-5.12-000000.svg)
+![axum](https://img.shields.io/badge/axum-0.8-000000.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
@@ -45,7 +44,7 @@ See [table-define-exporter](https://github.com/TeiNam/table-define-exporter) for
 
 To make a few schema changes without applying them to a real database and re-exporting with td-export, apply an ALTER script to a stored version. An admin or dba opens a Schema's version history, clicks **Apply ALTER** (ALTER 적용), chooses a base version, and picks a `.sql` file or pastes the script. **Preview** (미리보기) shows the number of applied statements and the objects that change; if a statement fails, it shows a message with that statement's number, line, and reason instead. **Save** (저장) creates the next version, marked `ALTER 적용 (기준 vN)` in the history; the badge opens the script. The original-file download of that version is not the script but the td-export-format dump printed from the result, named after the uploaded script file (`alter.sql` for pasted text). Table, column, and index renames in the script are saved as rename mappings between the two versions.
 
-`@tdm/core` applies the script to the stored schema model, following how MySQL 8.0/8.4 handles the same statements (type and default normalization, automatic index and constraint names, cascading changes). The server needs no MySQL, and the tool never executes DDL. The dialog also asks for the Schema's default character set and collation (`utf8mb4` / `utf8mb4_0900_ai_ci` at first, then the value of the last ALTER apply), because a dump does not record them and MySQL uses them for a `CREATE TABLE` without a character set and for functions that return strings.
+The core (`tdm-core`) applies the script to the stored schema model on the server, following how MySQL 8.0/8.4 handles the same statements (type and default normalization, automatic index and constraint names, cascading changes). The server needs no MySQL, and the tool never executes DDL. The dialog also asks for the Schema's default character set and collation (`utf8mb4` / `utf8mb4_0900_ai_ci` at first, then the value of the last ALTER apply), because a dump does not record them and MySQL uses them for a `CREATE TABLE` without a character set and for functions that return strings.
 
 | Item | Details |
 |---|---|
@@ -92,23 +91,25 @@ docker compose -f docker/compose.yaml exec -it app \
 - The compose file publishes the port on `127.0.0.1` only and sets `COOKIE_SECURE=false` for direct HTTP access from this host. To expose it on a LAN, put an HTTPS reverse proxy in front, remove `COOKIE_SECURE` (default `true`), and set `TRUST_PROXY` if needed.
 - The browser runs the core as WebAssembly. The server's Content-Security-Policy allows that with `'wasm-unsafe-eval'` in `script-src`. If a proxy in front adds or replaces the policy without it, or the browser has WebAssembly turned off, the web app does not load.
 
-## Run locally (Node.js 22.13+, Rust)
+## Run locally (Node.js 22.22+, Rust)
 
-The core (`@tdm/core`) is written in Rust and runs as WebAssembly, so a local build also needs:
+The server (`tdm-server`) and the core are written in Rust. The web app runs the core as WebAssembly (`@tdm/core`), and Node.js only builds and tests the web app. A local build needs:
 
 - Rust, installed with [rustup](https://rustup.rs). The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use (or run `rustup toolchain install` in the repository).
 - wasm-bindgen-cli at the version pinned in `crates/tdm-core-wasm/Cargo.toml`: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
 
 ```bash
 npm install
-npm run build                                   # build the web app (apps/web/dist)
-npm run create-admin -w @tdm/server -- admin    # first admin (enter the password in a terminal)
-COOKIE_SECURE=false npm start                   # http://127.0.0.1:3000
+npm run build                                              # build the web app (apps/web/dist)
+cargo run --release -p tdm-server -- create-admin admin    # first admin (enter the password in a terminal)
+COOKIE_SECURE=false WEB_DIST=apps/web/dist cargo run --release -p tdm-server -- serve   # http://127.0.0.1:3000
 ```
 
-The root scripts (`npm run build`, `npm start`, `npm test`, `npm run typecheck`, `npm run dev:server`, `npm run dev:web`) build the WebAssembly first (`npm run build:wasm`). Run `npm run build:wasm` yourself before a workspace script such as `npm test -w @tdm/core`.
+Run these from the repository root. The data is stored there in `data/tdm.db` (`DATA_DIR`). A local install from 0.1.x keeps it in `apps/server/data`: set `DATA_DIR=apps/server/data` or move the folder.
 
-Environment variables (`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`) and the API list are in [apps/server/README.md](apps/server/README.md).
+The root scripts (`npm run build`, `npm test`, `npm run typecheck`, `npm run dev:web`) build the WebAssembly first (`npm run build:wasm`). Run `npm run build:wasm` yourself before a workspace script such as `npm test -w @tdm/core`.
+
+Environment variables (`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`) and the API list are in [crates/tdm-server/README.md](crates/tdm-server/README.md).
 
 ## Backup
 
@@ -119,11 +120,25 @@ The data is a single SQLite file in WAL mode. While the server is running, recen
 docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-$(date +%Y%m%d).db
 docker compose -f docker/compose.yaml cp app:/data/backup-$(date +%Y%m%d).db .   # copy it out of the volume
 
-# Local
-npm run backup -w @tdm/server -- ./backup-$(date +%Y%m%d).db
+# Local (from the repository root)
+cargo run --release -p tdm-server -- backup ./backup-$(date +%Y%m%d).db
 ```
 
 The command refuses to overwrite an existing file. To restore, stop the server, replace `tdm.db` with the backup, and delete any leftover `tdm.db-wal`/`tdm.db-shm` files. The server refuses to start on a database created by a newer version (for example after rolling back to an older image) — restore a backup taken with that older version instead.
+
+## Upgrading from 0.1.x
+
+0.2 replaces the Node.js server with a Rust server (`tdm-server`). It opens the existing `tdm.db` and accounts as they are, and the API, cookies, stored data and `.tdm` files stay compatible (checked against responses recorded from the 0.1.x server in `testdata/golden`). Take a backup before upgrading. What an operator may notice:
+
+- **Local installs**: the server now runs from the repository root, so `DATA_DIR` defaults to `data/` there and `WEB_DIST=apps/web/dist` is needed (see Run locally). 0.1.x kept the data in `apps/server/data`.
+- **Sign-in state is read strictly**: an account whose `disabled` value is anything but 0 counts as disabled, and a session whose expiry time cannot be read counts as expired and is deleted. Values the app writes are not affected; this only matters for a database edited by hand.
+- **`TRUST_PROXY`**: legacy IPv4 forms that 0.1.x accepted in the list (`127.1`, octal `0177.0.0.1`) stop the server at startup. Write addresses in the usual dotted-decimal form.
+- **Slow or malformed requests**: a client that has not finished its request headers within 72 s (on a keep-alive connection, counted from when it went idle) is disconnected without a response; 0.1.x answered 408. Oversized (431) and malformed (400) requests get an empty body instead of JSON.
+- **Health check**: the image's `HEALTHCHECK` (`tdm-server healthcheck`) reads `PORT` the same way as the server, so values such as `" 80 "` no longer report unhealthy.
+- **create-admin**: the command is `tdm-server create-admin <username>`, and the usage message says so. It works on Unix-like systems only. If the input ends at the password prompt, it prints `취소되었습니다` and exits with 1 (0.1.x exited silently with 0). If the prompt is ended by a signal from outside (`kill`), the terminal stays in raw mode: run `stty sane`. Ctrl-C at the prompt cancels and restores the terminal.
+- **Stopping**: there is no 503 during shutdown. The server stops accepting connections, finishes the requests in progress and exits. A connection that does not finish, such as a client that stalled while sending its headers, keeps it running until Docker's stop timeout ends (10 s by default on Docker Engine, 3 s measured on Docker Desktop 29.10) and the container is killed; committed data is safe in the WAL.
+
+All differences, including edge cases with a damaged database or a hand-crafted file, are listed in [docs/server-0.2-differences.md](docs/server-0.2-differences.md) (Korean).
 
 ## Permissions
 
@@ -144,21 +159,21 @@ Deleting a Schema or Database requires typing its name, and removes every versio
 
 | Package | Role |
 |---|---|
-| `packages/core` | Parser, printer, diff, DDL generator, ALTER apply: the Rust core built to WebAssembly and embedded, with TypeScript types and wrappers (zero runtime dependencies, shared by server and browser) — [README](packages/core/README.md) |
+| `packages/core` | Parser, printer, diff, DDL generator, ALTER apply: the Rust core built to WebAssembly and embedded, with TypeScript types and wrappers (zero runtime dependencies, used by the web app) — [README](packages/core/README.md) |
 | `crates/` | Rust core (`tdm-core`) and its WebAssembly binding (`tdm-core-wasm`); `npm run build:wasm` embeds it in `packages/core` |
-| `apps/server` | Fastify + node:sqlite API, auth, uploads, serves the built web app — [README](apps/server/README.md) |
+| `crates/tdm-server` | Rust API server (axum + SQLite): auth, uploads, serves the built web app; calls `tdm-core` directly — [README](crates/tdm-server/README.md) |
 | `apps/web` | React UI (tree, GitHub-style diff, DDL, upload, history, accounts) |
 | `docker/` | Dockerfile, compose.yaml |
 
 ## Development
 
 ```bash
-npm run dev:server   # API (127.0.0.1:3000, HTTP dev cookies)
+COOKIE_SECURE=false cargo run -p tdm-server -- serve   # API (127.0.0.1:3000, HTTP dev cookies)
 npm run dev:web      # Vite (http://localhost:5173, proxies /api to 3000)
 npm test             # all workspace tests (Rust tests: cargo test below)
 npm run typecheck
 npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). The scripts above run it first; run it yourself before -w scripts
-cargo test --workspace            # Rust core tests (CI also runs cargo fmt --check and cargo clippy)
+cargo test --workspace            # Rust tests: core, and the server with its golden comparisons against 0.1.x (CI also runs cargo fmt --check and cargo clippy)
 npm run test:mysql -w @tdm/core   # applies generated DDL and ALTER-apply scripts on MySQL 8.0/8.4 containers (requires Docker)
                                   #   (override ports with MYSQL80_PORT / MYSQL84_PORT, default 33080 / 33084)
 ```

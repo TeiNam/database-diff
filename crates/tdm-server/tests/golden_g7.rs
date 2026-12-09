@@ -4,18 +4,18 @@
 //! 나머지 헤더는 값이 같아야 한다. 가린 값(`<TOKEN>`·`<RESET>`·`<REQ_ID>`)은 모양을 보고 바꿔 비교한다.
 //! 재생에 필요한 것: 생성 스크립트(makeWebDist)와 같은 WEB_DIST 파일 6개·mtime, 세션 연장·만료 레코드 앞의 DB 수정(README:186)
 mod common;
+#[path = "golden/replay.rs"]
+mod replay;
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
-use std::time::{Duration, UNIX_EPOCH};
 
 use common::{TestApp, test_app_with, test_config};
+use replay::make_web_dist;
 use serde_json::Value;
 use tdm_server::config::Config;
 use tdm_server::time::{iso_from_ms, now_ms};
 
-/// 2026-01-01T00:00:00Z (golden-capture.mjs WEB_MTIME)
-const WEB_MTIME_MS: u64 = 1_767_225_600_000;
 const EXCLUDED: [&str; 5] = [
     "connection",
     "keep-alive",
@@ -36,38 +36,6 @@ fn golden() -> Value {
     );
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     serde_json::from_str(&text).expect("g7-headers.json")
-}
-
-fn unhex(hex: &str) -> Vec<u8> {
-    common::kat::unhex(hex)
-}
-
-/// golden-capture.mjs `makeWebDist`
-fn make_web_dist(root: &Path) {
-    let index = "<!doctype html>\n<html lang=\"ko\"><head><meta charset=\"utf-8\"><title>tdm golden</title><link rel=\"stylesheet\" href=\"/assets/app.css\"><script type=\"module\" src=\"/assets/app.js\"></script></head><body><div id=\"app\"></div></body></html>\n";
-    let files: [(&str, Vec<u8>); 6] = [
-        ("index.html", index.into()),
-        ("assets/app.js", "console.log('tdm golden');\n".into()),
-        ("assets/app.css", "body { margin: 0; }\n".into()),
-        (
-            "assets/icon.svg",
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>\n".into(),
-        ),
-        ("assets/font.woff", unhex("774f4646000100000000")),
-        ("assets/font.woff2", unhex("774f4632000100000000")),
-    ];
-    let mtime = UNIX_EPOCH + Duration::from_millis(WEB_MTIME_MS);
-    for (name, content) in files {
-        let path = root.join(name);
-        fs::create_dir_all(path.parent().expect("부모 폴더")).unwrap();
-        fs::write(&path, content).unwrap();
-        File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
-    }
 }
 
 /// 빈 DB + admin/golden-admin-1 (seedAdmin)

@@ -49,8 +49,7 @@ ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
     CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
     CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
-# 마이그레이션 SQL 은 include_str! 로 실행 파일에 들어간다 (crates/tdm-server/src/db/connection.rs)
-COPY apps/server/src/db/migrations apps/server/src/db/migrations
+# 마이그레이션 SQL(crates/tdm-server/migrations)은 include_str! 로 실행 파일에 들어간다. 파일은 0) 단계의 COPY crates 로 이미 들어와 있다
 RUN target="$(cat /rust-target)" \
     && cargo build --locked --release --target "${target}" -p tdm-server \
     && install -D -m 0755 "target/${target}/release/tdm-server" /out/tdm-server \
@@ -61,7 +60,6 @@ FROM --platform=$BUILDPLATFORM node:26-trixie-slim AS web
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/core/package.json packages/core/
-COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci
 COPY packages/core packages/core

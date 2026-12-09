@@ -1,8 +1,9 @@
 # 골든 호환 자료 (Node 서버 → Rust 서버)
 
-2단계에서 Node 서버(`apps/server`)를 Rust 서버로 옮긴다. 이 폴더는 Node 서버를 지우기 전에 Node 서버에서 뜬 기준 자료다. Rust 서버가 같은 동작을 하는지 이 자료와 비교한다. 무엇을 어떻게 판정하는지는 정찰(`.superpowers/sdd/rust-port-recon/server-api.md`) §9.2 의 G1–G8 표를 따른다.
+2단계에서 Node 서버(`apps/server`)를 Rust 서버로 옮겼다(0.2). 이 폴더는 Node 서버를 지우기 전에 Node 서버에서 뜬 기준 자료다. Rust 서버가 같은 동작을 하는지 이 자료와 비교한다. 무엇을 어떻게 판정하는지는 정찰(`.superpowers/sdd/rust-port-recon/server-api.md`) §9.2 의 G1–G8 표를 따른다.
 
-- 손으로 고치지 않는다. 다시 만들 때는 `scripts/golden-capture.mjs` 를 돌린다. Node 서버와 이 스크립트는 Task 14 에서 지운다.
+- 손으로 고치지 않는다. Node 서버(0.1.x)를 지우기 전에 그 서버에서 뜬 자료라 이제는 다시 만들 수 없는 고정 기준 자료다. 생성 스크립트(`scripts/golden-capture.mjs`)는 0.2 에서 Node 서버와 함께 지웠다(git 이력에 있다). 아래 "생성 스크립트" 는 그 스크립트다.
+- Rust 쪽 대조는 `crates/tdm-server/tests/golden.rs`(G1·G2·G3·G8), `golden_g4.rs`, `golden_g7.rs` 이고, 기록을 다시 보내는 재생기는 `tests/golden/replay.rs` 다.
 - 계약은 `docs/superpowers/plans/2026-12-08-rust-server.md` 의 공통 규칙이다.
   - 같아야 하는 것: 상태 코드, 오류 문구, 헤더 값, 쿠키 문자열, DB 에 저장되는 바이트, 해시, `.tdm` 형식
   - 응답 JSON 은 값만 같으면 된다. 키 순서와 숫자 표기는 계약이 아니다.
@@ -22,20 +23,13 @@
 
 이 README 를 빼면 1,976,408 바이트다. G5(Rust 가 만든 `.tdm` → Node)는 Task 13 에서 확인한다.
 
-## 다시 만들기
+## 만든 방법 (기록)
 
-```bash
-npm install
-npm run build:wasm
-node scripts/golden-capture.mjs             # 기본 출력은 testdata/golden
-node scripts/golden-capture.mjs /tmp/out    # 다른 폴더에 만들어 비교할 때
-```
+- 생성 스크립트는 Node 서버를 띄워 요청을 보내고 응답을 기록했다. 10–15초 걸렸다.
+- JSON 다섯 개(g2·g3·g4-transfer·g6·g7)는 다시 떠도 바이트가 같았다. rate limit 키마다 요청이 60초 창 안에 끝났기 때문이다(`x-ratelimit-remaining`).
+- `g1-tdm.sqlite` 와 `.tdm` 두 개는 시각·uid·salt·IV 가 실행마다 달라 바이트가 바뀐다. 세 파일은 같은 실행에서 나온 것끼리 uid 가 맞는다.
 
-- 10–15초 걸린다. 끝나면 판 정보, G1 요약, 라우트별 기록 수, 파일 크기를 찍는다.
-- JSON 다섯 개(g2·g3·g4-transfer·g6·g7)는 다시 만들어도 바이트가 같다. 단, rate limit 키마다 요청이 60초 창 안에 끝나야 한다(`x-ratelimit-remaining`). 지금은 서버 하나의 요청이 모두 몇 초 안에 끝난다.
-- `g1-tdm.sqlite` 와 `.tdm` 두 개는 시각·uid·salt·IV 가 실행마다 달라서 바이트가 바뀐다. 이것은 정상이다. 세 파일은 같은 실행에서 나온 것끼리 uid 가 맞으므로, 다시 만들면 폴더 전체를 함께 바꾼다.
-
-스크립트는 다음 경우에 멈춘다(자체 검사):
+스크립트는 다음 경우에 멈췄다(자체 검사):
 - 요청의 상태 코드가 기대와 다를 때
 - 정찰 §4 의 값이 재현되지 않을 때
 - G1 으로 기동해 읽은 뒤 표 내용이 바뀌었을 때(backfill no-op 검사, sessions 표는 뺀다)
@@ -44,7 +38,7 @@ node scripts/golden-capture.mjs /tmp/out    # 다른 폴더에 만들어 비교�
 
 ### 서버를 띄운 방법
 
-- 실행 명령은 `node --import tsx src/server.ts`(cwd `apps/server`)다.
+- 실행 명령은 `node --import tsx src/server.ts`(cwd `apps/server`)였다.
   - `HOST=127.0.0.1` 로만 띄운다.
   - 포트는 빈 포트를 고르고 8000 은 피한다.
 - 환경변수는 `PATH`, `TMPDIR`, `HOST`, `PORT`, `DATA_DIR`, `WEB_DIST` 만 넘긴다. 사용자 환경변수는 넘기지 않는다.
@@ -301,7 +295,7 @@ G2 의 대표 오류:
 |---|---|
 | G5(Rust `.tdm` → Node) | Rust 서버가 있어야 만든다. Task 13 에서 확인한다 |
 | 로그(정찰 §2.12) | 판정 S6 대로 필드 이름·level·가림 항목만 계약이다. 서버 stdout 은 버렸다 |
-| `judge-rev.snapshot.json` | `apps/server/test/` 에 그대로 있다. 복사하지 않았다 |
+| `judge-rev.snapshot.json` | `crates/tdm-server/tests/` 에 있다(Node 서버의 `apps/server/test/` 에서 옮겼다). 복사하지 않았다 |
 | DMS·rename 비교 키(정찰 §4.3) | 저장도 응답도 되지 않는 내부 값이다. G4 가져오기 보고서(`addedRefs`·`dropped`)로 간접 비교한다 |
 | canonicalJson 의 `undefined` 입력(정찰 §4.3) | JSON 으로 적을 수 없다 |
 | WAL 상태의 DB | `backup` 이 VACUUM INTO 라 G1 은 journal_mode delete 다. `-wal` 파일이 남은 DB 를 여는 경우는 담지 않았다 |

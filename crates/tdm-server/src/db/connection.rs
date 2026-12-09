@@ -15,13 +15,10 @@ use crate::services::evidence_backfill::backfill_evidence;
 /// DB 계층의 오류. 문구(`Display`)가 Node 의 `e.message` 자리다. SQLite 엔진 문구는 계약이 아니다 (판정 S2)
 pub type DbError = Box<dyn Error + Send + Sync>;
 
-/// `migrations/NNN_*.sql` 의 파일 바이트 그대로 (Task 14 에서 crates/tdm-server/migrations/ 로 옮긴다)
+/// `crates/tdm-server/migrations/NNN_*.sql` 의 파일 바이트 그대로 (0.1.x Node 서버의 `apps/server/src/db/migrations` 에서 바이트를 바꾸지 않고 옮겼다)
 macro_rules! migration {
     ($version:literal, $file:literal) => {
-        (
-            $version,
-            include_str!(concat!("../../../../apps/server/src/db/migrations/", $file)),
-        )
+        ($version, include_str!(concat!("../../migrations/", $file)))
     };
 }
 
@@ -232,7 +229,7 @@ mod tests {
     /// 파일 이름에서 읽던 번호를 손으로 옮겼으므로, 폴더의 `NNN_*.sql` 과 번호·내용이 같은지 본다
     #[test]
     fn migrations_match_directory() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/server/src/db/migrations");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         let mut files: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())

@@ -3,7 +3,7 @@
 //! - 결과가 스냅샷과 다른데 판이 같으면 실패 → JUDGE_REV 를 올린다
 //! - 판이 스냅샷과 다르면 실패 → UPDATE_JUDGE_SNAPSHOT=1 로 다시 만든다 (판을 올렸거나 새 픽스처만 늘었을 때만 다시 쓴다)
 //!
-//! 스냅샷은 Node 테스트와 같은 파일(apps/server/test/judge-rev.snapshot.json)을 그대로 쓴다
+//! 스냅샷은 Node 테스트가 쓰던 파일(0.1.x 의 apps/server/test/judge-rev.snapshot.json)을 바이트 그대로 옮긴 tests/judge-rev.snapshot.json 이다
 use std::fs;
 use std::path::Path;
 
@@ -17,10 +17,7 @@ const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../packages/core/test/fixtures"
 );
-const SNAPSHOT: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../apps/server/test/judge-rev.snapshot.json"
-);
+const SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/judge-rev.snapshot.json");
 /// 실출력 디렉터리와 손으로 만든 MD (모든 .sql·.md)
 const DIRS: [&str; 6] = [
     "td-export-0115",
@@ -136,7 +133,7 @@ fn judge_rev_must_rise_when_parser_or_judgement_changes() {
     assert_eq!(
         changed,
         Vec::<&String>::new(),
-        "판정 결과가 스냅샷과 다릅니다 — apps/server/src/repos/evidence.ts·crates/tdm-server/src/repos/evidence.rs 의 JUDGE_REV 를 올리고 UPDATE_JUDGE_SNAPSHOT=1 로 스냅샷을 다시 만드세요"
+        "판정 결과가 스냅샷과 다릅니다 — crates/tdm-server/src/repos/evidence.rs 의 JUDGE_REV 를 올리고 UPDATE_JUDGE_SNAPSHOT=1 로 스냅샷을 다시 만드세요"
     );
     assert_eq!(
         added,
