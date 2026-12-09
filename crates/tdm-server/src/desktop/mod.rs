@@ -10,7 +10,7 @@ pub(crate) mod routes;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use config_file::DesktopConfig;
 use lan::LanServer;
@@ -37,6 +37,9 @@ pub struct DesktopState {
     config_path: PathBuf,
     lan_ip: IpAddr,
     lan: Mutex<Lan>,
+    /// 아직 도는 LAN 서빙 작업 수. 멈춘 뒤 연결을 끝내는 중인 것도 센다 ([`Self::wait_lan_closed`])
+    lan_tasks: Mutex<usize>,
+    lan_task_ended: Condvar,
     on_lan_change: OnLanChange,
 }
 
@@ -67,6 +70,8 @@ impl DesktopState {
                 server: None,
                 config,
             }),
+            lan_tasks: Mutex::new(0),
+            lan_task_ended: Condvar::new(),
             on_lan_change,
         }
     }

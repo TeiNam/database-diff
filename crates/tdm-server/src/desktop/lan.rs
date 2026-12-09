@@ -2,7 +2,8 @@
 //! 켜고 끄기는 [`DesktopState::start_lan`]·[`DesktopState::stop_lan`] 이 한다 (`PUT /api/desktop/server`·트레이·앱 종료)
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -52,9 +53,13 @@ impl LanServer {
         let shutdown = async {
             let _ = stopped.await;
         };
+        *state.lock_lan_tasks() += 1;
         runtime.spawn(async move {
             serve_connections(listener, app, shutdown, HEADER_READ_TIMEOUT).await;
             state.after_lan_closed(&ctx);
+            // 앱 상태를 놓은 뒤에 센다: 앱 종료는 이것을 기다린 뒤 로컬 서버가 DB 를 닫게 한다
+            drop(ctx);
+            state.end_lan_task();
         });
         Ok(LanServer {
             port: address.port(),
@@ -67,7 +72,8 @@ impl LanServer {
         self.port
     }
 
-    /// graceful shutdown 을 시작한다: 새 연결을 받지 않고 포트를 닫으며, 처리 중인 요청은 응답한 뒤 닫는다. 끝을 기다리지 않는다
+    /// graceful shutdown 을 시작한다: 새 연결을 받지 않고 포트를 닫으며, 처리 중인 요청은 응답한 뒤 닫는다.
+    /// 끝을 기다리지 않는다 (앱 종료는 [`DesktopState::wait_lan_closed`] 로 기다린다)
     pub fn stop(self) {
         let _ = self.stop.send(());
     }
@@ -137,6 +143,31 @@ impl DesktopState {
             (self.on_lan_change)(LanStatus { on: false, port });
         }
         deleted
+    }
+
+    /// 앱 종료: 도는 LAN 서빙 작업(멈춘 뒤 연결을 끝내는 중인 것 포함)이 모두 앱 상태를 놓기를 `deadline` 까지 기다린다. 다 끝났으면 true.
+    /// 끊지(abort) 않는다: 끊어도 연결 작업이 앱 상태를 언제 놓는지 알 수 없다. 기한을 넘기면 로컬 서버는 DB 를 닫지 못하고
+    /// 체크포인트만 한다 (`server::run`)
+    pub fn wait_lan_closed(&self, deadline: Instant) -> bool {
+        let tasks = self.lock_lan_tasks();
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (tasks, _) = self
+            .lan_task_ended
+            .wait_timeout_while(tasks, left, |tasks| *tasks > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *tasks == 0
+    }
+
+    fn lock_lan_tasks(&self) -> MutexGuard<'_, usize> {
+        self.lan_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// LAN 서빙 작업 하나가 앱 상태를 놓고 끝났다
+    fn end_lan_task(&self) {
+        *self.lock_lan_tasks() -= 1;
+        self.lan_task_ended.notify_all();
     }
 
     /// 멈춘 LAN 리스너가 연결을 모두 끝낸 뒤 부른다. 끄는 순간 처리 중이던 로그인은 끈 뒤에 세션을 만들 수 있으니,

@@ -12,7 +12,7 @@ use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tauri::{App, AppHandle, Manager, RunEvent};
@@ -33,8 +33,11 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 /// 남기는 로그 파일 수 (UTC 날짜마다 하나)
 const LOG_FILES: usize = 7;
-/// 앱이 끝날 때 로컬 서버가 처리 중인 요청을 마치고 DB 를 닫기를 기다리는 한도
+/// 앱이 끝날 때 기다리는 한도. LAN 작업이 앱 상태를 놓기를 먼저 기다리고, 남은 시간 동안 로컬 서버가 처리 중인 요청을
+/// 마치고 DB 를 닫기를 기다린다
 const EXIT_WAIT: Duration = Duration::from_secs(5);
+/// 그 가운데 LAN 을 기다리는 몫. LAN 이 늦어도 로컬 서버가 체크포인트(`server::run`)를 마칠 시간을 남긴다
+const LAN_EXIT_WAIT: Duration = Duration::from_secs(4);
 const START_FAILED: &str = "앱을 시작하지 못했습니다";
 
 /// 창이 닫히거나 트레이로 서버를 끈 뒤의 차례
@@ -80,9 +83,13 @@ impl Shell {
         }
     }
 
-    /// `RunEvent::Exit`: LAN 을 멈추고 세션을 지운 뒤 로컬 서버를 닫는다. 이 차례여야 로컬 서버가 DB 를 닫을 수 있다 (Task 2 리뷰 M5)
+    /// `RunEvent::Exit`: LAN 을 멈추고 세션을 지운 뒤, 멈춘 LAN 작업이 모두 앱 상태를 놓기를 기다렸다가 로컬 서버를 닫는다.
+    /// 그래야 로컬 서버가 DB 를 닫는다. LAN 이 [`LAN_EXIT_WAIT`] 안에 끝나지 않으면 로컬 서버는 DB 를 닫지 못하고 WAL 을 체크포인트한다
+    /// (최종 리뷰 Important 1)
     fn shutdown(&self) {
+        let started = Instant::now();
         self.stop_lan();
+        self.state.wait_lan_closed(started + LAN_EXIT_WAIT);
         let local = self
             .local
             .lock()
@@ -91,7 +98,8 @@ impl Shell {
         if let Some(LocalServer { stop, done }) = local {
             let _ = stop.send(());
             // 한도를 넘으면 기다리지 않고 끝낸다. WAL 이라 커밋된 것은 남는다
-            let _ = done.recv_timeout(EXIT_WAIT);
+            let _ =
+                done.recv_timeout((started + EXIT_WAIT).saturating_duration_since(Instant::now()));
         }
     }
 }

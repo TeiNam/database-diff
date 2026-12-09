@@ -144,7 +144,7 @@ Windows 앱에는 Microsoft Edge WebView2 런타임이 필요합니다. Windows 
 | macOS | `~/Library/Application Support/io.github.teinam.database-diff-manager/` |
 | Windows | `%LOCALAPPDATA%\io.github.teinam.database-diff-manager\` |
 
-폴더에는 데이터베이스(`tdm.db`), 설정(`desktop.json`: 서버 포트와 로컬 포트), 로그(`logs/`)가 있습니다. `tdm.db`를 복사하려면 먼저 앱을 끝내세요. 실행 중에는 최근 변경이 `tdm.db-wal`에 남아 있을 수 있습니다([백업](#백업) 참고).
+폴더에는 데이터베이스(`tdm.db`), 설정(`desktop.json`: 서버 포트와 로컬 포트), 로그(`logs/`)가 있습니다. 데이터를 백업하려면 앱을 끝낸 뒤 `tdm.db`를 복사하고, `tdm.db-wal`·`tdm.db-shm`이 있으면 함께 복사하세요. 최근 변경이 `tdm.db-wal`에 남아 있을 수 있습니다. 데스크톱 앱에는 백업 명령이 없습니다.
 
 앱이 뜨지 않으면 `<데이터 폴더>/logs/tdm.<UTC 날짜>.log`를 보세요. 로그 파일 날짜는 UTC입니다. 날마다 UTC 0시에 새 파일을 만들고 최근 7개만 남깁니다.
 

@@ -144,7 +144,7 @@ Until you turn the server on, only this PC can reach the app. To share it on the
 | macOS | `~/Library/Application Support/io.github.teinam.database-diff-manager/` |
 | Windows | `%LOCALAPPDATA%\io.github.teinam.database-diff-manager\` |
 
-The folder holds the database (`tdm.db`), the settings (`desktop.json`: server port and local port) and the logs (`logs/`). Quit the app before copying `tdm.db`: while it runs, recent changes can still be in `tdm.db-wal` (see [Backup](#backup)).
+The folder holds the database (`tdm.db`), the settings (`desktop.json`: server port and local port) and the logs (`logs/`). To back up the data, quit the app, then copy `tdm.db` together with `tdm.db-wal` and `tdm.db-shm` if they exist: recent changes can still be in `tdm.db-wal`. The desktop app has no backup command.
 
 If the app does not start, see `<data folder>/logs/tdm.<UTC date>.log`. Log file dates are in UTC: a new file starts each day at 00:00 UTC, and the last 7 files are kept.
 

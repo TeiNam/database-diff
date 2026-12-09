@@ -3,26 +3,41 @@
 //! 실제 소켓은 127.0.0.1 에만 연다
 mod common;
 
-use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::fs;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use common::desktop::{
     LOCAL_PORT, LOOPBACK, connect, desktop, desktop_with, free_port, http, read_all, wait_closed,
     wait_until,
 };
-use common::{PASSWORD, test_app, test_config};
+use common::{Buf, PASSWORD, test_app, test_config};
 use serde_json::{Value, json};
-use tdm_server::app::ApiError;
+use tdm_server::app::{ApiError, AppContext, Listener, build_app_for};
 use tdm_server::auth::password::dummy_hash;
 use tdm_server::auth::session::create_session;
 use tdm_server::config::{Config, TrustProxy};
-use tdm_server::desktop::LanStatus;
+use tdm_server::db::connection::{DbError, open_db};
+use tdm_server::desktop::config_file::DesktopConfig;
 use tdm_server::desktop::lan::LanServer;
+use tdm_server::desktop::local_user::ensure_local_user;
+use tdm_server::desktop::{DesktopState, LanStatus};
+use tdm_server::limits::HEADER_READ_TIMEOUT;
 use tdm_server::routes::auth::login_user;
+use tdm_server::server::{Logger, run};
 use tdm_server::time::now_ms;
+use tempfile::TempDir;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 const LOGIN_FAILED: &str = "사용자명 또는 비밀번호가 올바르지 않습니다";
+/// 앱 종료 시험에서 끝나지 않을 LAN 작업을 기다리는 한도 (셸은 `LAN_EXIT_WAIT` 4 s)
+const SHORT: Duration = Duration::from_millis(300);
+/// 끝나야 하는 일을 기다리는 한도
+const GENEROUS: Duration = Duration::from_secs(10);
+const ME: &[u8] = b"GET /api/auth/me HTTP/1.1\r\nHost: t\r\n\r\n";
 
 /// Host 를 로컬 리스너로 속이고 실행 토큰 쿠키를 보내도 LAN 에서는 익명이다
 #[tokio::test]
@@ -295,4 +310,150 @@ async fn a_login_in_flight_when_lan_turns_off_leaves_no_session() {
         d.sessions() == 0
     })
     .await;
+}
+
+/// 앱 종료 시험의 앱: 파일 DB, 실제 소켓의 로컬 서버(`server::run`), 켠 LAN.
+/// 시험은 셸처럼 앱 상태를 Weak 으로만 쥔다 (쥐고 있으면 로컬 서버가 DB 를 닫지 못한다)
+struct Quitting {
+    ctx: Weak<AppContext>,
+    state: Arc<DesktopState>,
+    lan_port: u16,
+    stop_local: oneshot::Sender<()>,
+    local: JoinHandle<Result<(), DbError>>,
+    log: Buf,
+    dir: TempDir,
+}
+
+async fn quitting() -> Quitting {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_db(dir.path().join("tdm.db")).unwrap();
+    let local_id = ensure_local_user(&db.lock(), None).unwrap();
+    let log = Buf::default();
+    let ctx = Arc::new(AppContext::new(db, test_config(), Logger::new(log.clone())));
+    let state = Arc::new(DesktopState::new(
+        LOCAL_PORT,
+        local_id,
+        dir.path().join("desktop.json"),
+        DesktopConfig::default(),
+        LOOPBACK,
+        Arc::new(|_| {}),
+    ));
+    let app = build_app_for(Arc::clone(&ctx), Listener::DesktopLocal(Arc::clone(&state))).unwrap();
+    let listener = tokio::net::TcpListener::bind((LOOPBACK, 0)).await.unwrap();
+    state.start_lan(&ctx, Some(free_port())).unwrap();
+    let lan_port = state.lan_status().port;
+    let (stop_local, stopped) = oneshot::channel::<()>();
+    let shutdown = async move {
+        let _ = stopped.await;
+    };
+    let weak = Arc::downgrade(&ctx);
+    let local = tokio::spawn(run(ctx, app, listener, shutdown, HEADER_READ_TIMEOUT));
+    Quitting {
+        ctx: weak,
+        state,
+        lan_port,
+        stop_local,
+        local,
+        log,
+        dir,
+    }
+}
+
+/// 종료 순서를 마친 뒤
+struct Quit {
+    /// LAN 작업이 기한 안에 끝났는지
+    lan_closed: bool,
+    log: String,
+    /// `server::run` 이 끝난 뒤 `tdm.db-wal` 의 크기 (없으면 None)
+    wal: Option<u64>,
+}
+
+fn wal_len(dir: &TempDir) -> Option<u64> {
+    fs::metadata(dir.path().join("tdm.db-wal"))
+        .ok()
+        .map(|meta| meta.len())
+}
+
+impl Quitting {
+    /// 셸의 종료 순서 (apps/desktop `Shell::shutdown`): LAN 을 끄고 세션을 지운 뒤 LAN 작업을 `lan_wait` 까지 기다리고,
+    /// 로컬 서버를 멈춘다. 셸처럼 런타임 밖(blocking 스레드)에서 기다린다. 시험은 `server::run` 이 끝날 때까지 기다린다
+    async fn quit(self, lan_wait: Duration) -> Quit {
+        let Quitting {
+            ctx,
+            state,
+            stop_local,
+            local,
+            log,
+            dir,
+            ..
+        } = self;
+        let lan_closed = tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + lan_wait;
+            state.stop_lan(&ctx.upgrade().expect("앱 상태").db).unwrap();
+            state.wait_lan_closed(deadline)
+        })
+        .await
+        .unwrap();
+        stop_local.send(()).unwrap();
+        tokio::time::timeout(GENEROUS, local)
+            .await
+            .expect("로컬 서버가 끝나지 않았다")
+            .unwrap()
+            .unwrap();
+        Quit {
+            lan_closed,
+            log: log.text(),
+            wal: wal_len(&dir),
+        }
+    }
+}
+
+/// LAN 을 켠 채 끝내면 LAN 작업이 앱 상태를 놓기를 기다리므로 로컬 서버가 DB 를 닫는다 (최종 리뷰 Important 1).
+/// 첫 요청을 보내지 않은 연결과 응답 뒤 쉬는 keep-alive 연결은 멈출 때 hyper 가 바로 닫는다 (hyper 1.13.1 `Dispatcher::disable_keep_alive`)
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_with_lan_on_waits_for_the_lan_and_closes_the_db() {
+    let q = quitting().await;
+    let port = q.lan_port;
+    let streams = tokio::task::spawn_blocking(move || {
+        let silent = connect(port);
+        // 뒤 연결이 응답을 받았으면 앞 연결도 받아들여졌다 (accept 는 들어온 순서다)
+        let mut idle = connect(port);
+        idle.write_all(ME).unwrap();
+        let mut status = [0; 12];
+        idle.read_exact(&mut status).unwrap();
+        assert_eq!(&status, b"HTTP/1.1 401");
+        (silent, idle)
+    })
+    .await
+    .unwrap();
+    let quit = q.quit(GENEROUS).await;
+    assert!(quit.lan_closed);
+    assert!(!quit.log.contains(r#""level":40"#), "{}", quit.log);
+    // close_db 가 마지막 연결을 닫아 SQLite 가 WAL 을 지웠다
+    assert_eq!(quit.wal, None);
+    drop(streams);
+}
+
+/// LAN 요청이 끝나지 않아 LAN 작업이 기한을 넘겨도 WAL 이 비어 있다: 로컬 서버는 DB 를 닫지 못하지만 체크포인트를 한다
+/// (최종 리뷰 Important 1). 본문을 기다리는 요청은 hyper 가 멈출 때 닫지 않는다
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_while_a_lan_request_is_unfinished_leaves_an_empty_wal() {
+    let q = quitting().await;
+    let mut stream = connect(q.lan_port);
+    stream
+        .write_all(b"POST /api/auth/login HTTP/1.1\r\nHost: t\r\nX-Requested-With: tdm\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n")
+        .unwrap();
+    // 요청 기록이 남으면 서버는 본문을 기다리는 중이다
+    let arrived = r#""url":"/api/auth/login""#;
+    wait_until("로그인 요청이 닿지 않았다", async || {
+        q.log.text().contains(arrived)
+    })
+    .await;
+    assert!(wal_len(&q.dir).is_some_and(|len| len > 0));
+    let quit = q.quit(SHORT).await;
+    assert!(!quit.lan_closed);
+    // DB 를 닫지 못한 갈래 (DB_STILL_IN_USE)
+    assert!(quit.log.contains(r#""level":40"#), "{}", quit.log);
+    assert_eq!(quit.wal, Some(0), "WAL 이 남았다");
+    drop(stream);
 }
