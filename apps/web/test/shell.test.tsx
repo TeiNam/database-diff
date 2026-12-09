@@ -32,8 +32,8 @@ describe('인증 흐름', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login'));
     expect(screen.getByRole('heading', { name: 'Database Diff' })).toBeInTheDocument();
     expect(screen.getByText('MySQL ver.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/TeiNam');
-    expect(screen.getByText(/Database Diff v\d+\.\d+\.\d+/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/TeiNam/database-diff');
+    expect(screen.getByText(/^v\d+\.\d+\.\d+/)).toBeInTheDocument();
   });
 
   it('로그인 성공 → 홈, 실패 → 서버 메시지 표시', async () => {

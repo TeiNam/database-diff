@@ -4,6 +4,7 @@ import type userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { vi } from 'vitest';
+import { AboutHost } from '../src/features/desktop/AboutDialog';
 import { DialogHost } from '../src/layout/DialogHost';
 
 type Handler = unknown | ((init: RequestInit, url: string) => unknown);
@@ -46,6 +47,7 @@ export function renderWithProviders(ui: ReactElement, { route = '/', path = '*' 
           <Route path={path} element={<>{ui}<LocationProbe /></>} />
         </Routes>
         <DialogHost />
+        <AboutHost />
       </MemoryRouter>
     </QueryClientProvider>,
   );

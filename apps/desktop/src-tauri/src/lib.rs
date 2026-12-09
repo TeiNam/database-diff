@@ -2,7 +2,9 @@
 //! 셸은 데이터 폴더·창·트레이·앱 수명을 맡는다. 창은 로컬 리스너(127.0.0.1)만 열고, LAN 리스너는 사용자가 웹 화면에서 켤 때만 열린다
 #![forbid(unsafe_code)]
 
+mod menu;
 mod tray;
+mod update;
 mod window;
 
 use std::fmt::Display;
@@ -10,7 +12,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -61,6 +64,10 @@ struct Shell {
     state: Arc<DesktopState>,
     /// 끝낼 때 한 번 꺼낸다
     local: Mutex<Option<LocalServer>>,
+    /// 창이 없을 때 "정보"를 눌렀다. 새 창이 다 불러온 뒤 한 번 알린다
+    about_pending: AtomicBool,
+    /// 시작할 때 찾은 새 데스크톱 버전 (X.Y.Z). 창을 새로 불러올 때마다 다시 알린다
+    update: OnceLock<String>,
 }
 
 /// 떠 있는 로컬 리스너 서버
@@ -71,6 +78,22 @@ struct LocalServer {
 }
 
 impl Shell {
+    fn set_about_pending(&self) {
+        self.about_pending.store(true, Ordering::Relaxed);
+    }
+
+    fn take_about_pending(&self) -> bool {
+        self.about_pending.swap(false, Ordering::Relaxed)
+    }
+
+    fn set_update(&self, version: String) {
+        let _ = self.update.set(version);
+    }
+
+    fn update(&self) -> Option<&str> {
+        self.update.get().map(String::as_str)
+    }
+
     /// LAN 끄기 (트레이 "서버 끄기"·앱 종료): 리스너를 멈추고 세션을 모두 지운다. 켜져 있었으면 트레이가 알림으로 사라진다
     fn stop_lan(&self) {
         let Some(ctx) = self.ctx.upgrade() else {
@@ -112,8 +135,12 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::open_in_background(app);
         }))
-        // 트레이 메뉴 처리기는 여기서 한 번만 단다. TrayIconBuilder::on_menu_event 는 트레이를 만들 때마다 처리기를 더 쌓는다
-        .on_menu_event(tray::on_menu_event)
+        .menu(menu::build)
+        // 메뉴 막대·트레이 메뉴 처리기는 여기서 한 번만 단다. TrayIconBuilder::on_menu_event 는 트레이를 만들 때마다 처리기를 더 쌓는다
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            menu::ABOUT => menu::show_about(app),
+            _ => tray::on_menu_event(app, event),
+        })
         // setup 이 Err 를 내면 Tauri 가 panic 한다. 까닭을 남기고 종료 코드 1 로 끝낸다
         .setup(|app| {
             if let Err(message) = start(app) {
@@ -160,7 +187,10 @@ fn start(app: &mut App) -> Result<(), String> {
         ctx: Arc::downgrade(&ctx),
         state,
         local: Mutex::new(Some(local)),
+        about_pending: AtomicBool::new(false),
+        update: OnceLock::new(),
     });
+    update::check_in_background(app.handle());
     window::open(app.handle())
 }
 

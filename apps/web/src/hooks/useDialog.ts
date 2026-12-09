@@ -11,7 +11,13 @@ export function useDialogFocus(dialogRef: RefObject<HTMLElement | null>, onClose
   }, [dialogRef]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    // 모달이 겹치면(업로드 창 위의 정보 창 등) 맨 위(문서에서 마지막) 것만 닫는다
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const modals = document.querySelectorAll('[aria-modal="true"]');
+      const top = modals[modals.length - 1];
+      if (!top || top === dialogRef.current) onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);

@@ -24,6 +24,9 @@ tdm-server = { path = "../../../crates/tdm-server" }
 tokio = { version = "1.54.1", features = ["net", "sync"] }
 # 서버 로거의 출력 대상: <데이터 폴더>/logs 의 일 단위 파일 7개
 tracing-appender = "0.2.5"
+# 업데이트 확인 (GitHub 릴리즈 API 한 번)
+# TLS 는 OS 것(macOS Security.framework·Windows SChannel)을 쓴다. 기본 rustls 는 aws-lc-sys(C 빌드)를 끌어온다
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
 
 # 루트 Cargo.toml 의 release 와 같다. 데스크톱만 strip 을 더한다 (판정 D12)
 [profile.release]

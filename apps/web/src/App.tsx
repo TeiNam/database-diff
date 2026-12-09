@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router';
+import { AboutHost } from './features/desktop/AboutDialog';
 import { AppShell } from './layout/AppShell';
 import { DialogHost } from './layout/DialogHost';
 import { HistoryPage } from './pages/HistoryPage';
@@ -25,6 +26,8 @@ export function App() {
       </Routes>
       {/* askConfirm·askText·notify 의 모달. 주소가 바뀌면 남은 요청은 취소로 닫힌다 */}
       <DialogHost />
+      {/* 데스크톱 메뉴 "정보". 다른 모달 위에 뜨도록 DialogHost 뒤에 둔다 (Escape 는 맨 위 모달만 닫는다) */}
+      <AboutHost />
     </>
   );
 }
