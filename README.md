@@ -131,7 +131,7 @@ The Windows app needs the Microsoft Edge WebView2 Runtime. Windows 11 and most u
 
 Until you turn the server on, only this PC can reach the app. To share it on the network, click **서버** (Server) in the header, set the port (3000 by default) and click **켜기** (Turn on); the dialog then lists an address for each network interface. Others sign in with accounts you create under **계정 관리** (Manage accounts), which appears in the header only while the server is on. An admin account cannot be created there, and admin cannot sign in over the network.
 
-> **Risk**: the server uses plain HTTP. Anyone on the same network can reach the sign-in screen, and passwords, session cookies and DDL travel unencrypted, so others on the network can see them. Turn it on only on a network you trust.
+> **Risk**: the server uses plain HTTP. Anyone on the same network can reach the sign-in screen, and sign-in passwords, session cookies, `.tdm` passphrases and DDL travel unencrypted, so others on the network can see them. Turn it on only on a network you trust.
 
 - The app always starts with the server off. Turning it off, or quitting the app, closes the port and signs everyone out.
 - While the server is on, closing the window keeps the app running in the menu bar (macOS) or the notification area (Windows), with **열기** (Open), **서버 끄기** (Turn server off) and **종료** (Quit). With the server off, closing the window quits the app; if no window is open, **서버 끄기** quits it too.

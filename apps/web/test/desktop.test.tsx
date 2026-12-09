@@ -6,7 +6,7 @@ import { AppShell } from '../src/layout/AppShell';
 import { UsersPage } from '../src/pages/UsersPage';
 import { json, mockApi, renderWithProviders } from './render';
 
-const RISK_NOTICE = '서버를 켜면 같은 네트워크의 누구나 로그인 화면에 접속할 수 있습니다. 암호와 세션, DDL 은 암호화되지 않은 HTTP 로 오갑니다. 믿을 수 있는 네트워크에서만 켜세요.';
+const RISK_NOTICE = '서버를 켜면 같은 네트워크의 누구나 로그인 화면에 접속할 수 있습니다. 로그인 비밀번호·세션 쿠키·.tdm 파일 암호·DDL 은 암호화되지 않은 HTTP 로 오갑니다. 믿을 수 있는 네트워크에서만 켜세요.';
 const LOCAL_USER = { id: 1, username: 'teinam', role: 'admin' };
 const addressOf = (port: number) => ({ name: 'en0', url: `http://192.168.0.10:${port}` });
 
@@ -79,6 +79,13 @@ describe('데스크톱 상단바와 서버 설정', () => {
     await user.click(copy);
     expect(writeText).toHaveBeenCalledWith('http://192.168.0.10:3000');
     await waitFor(() => expect(copy).toHaveTextContent('복사됨'));
+  });
+
+  it('대화상자의 설명은 위험 안내다: 로그인 비밀번호·세션 쿠키·.tdm 파일 암호·DDL 이 평문 HTTP 로 오간다', async () => {
+    mockDesktop({ on: false, port: 3000 });
+    renderWithProviders(<AppShell />);
+    const dialog = await openServerDialog(userEvent.setup(), '서버');
+    expect(dialog).toHaveAccessibleDescription(RISK_NOTICE);
   });
 
   it('켜지 못하면 서버 문구(409)를 그대로 보여 준다', async () => {

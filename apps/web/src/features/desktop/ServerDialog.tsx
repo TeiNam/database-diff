@@ -9,7 +9,7 @@ import u from '../upload/UploadDialog.module.css';
 
 const DEFAULT_PORT = 3000;
 const PORT_INVALID = '포트는 1–65535 사이의 정수입니다';
-const RISK_NOTICE = '서버를 켜면 같은 네트워크의 누구나 로그인 화면에 접속할 수 있습니다. 암호와 세션, DDL 은 암호화되지 않은 HTTP 로 오갑니다. 믿을 수 있는 네트워크에서만 켜세요.';
+const RISK_NOTICE = '서버를 켜면 같은 네트워크의 누구나 로그인 화면에 접속할 수 있습니다. 로그인 비밀번호·세션 쿠키·.tdm 파일 암호·DDL 은 암호화되지 않은 HTTP 로 오갑니다. 믿을 수 있는 네트워크에서만 켜세요.';
 
 // 데스크톱 앱의 LAN 서버를 켜고 끈다. 켜져 있으면 같은 네트워크에서 접속할 주소를 보여 준다
 export function ServerDialog({ onClose }: { onClose: () => void }) {
