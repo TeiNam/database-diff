@@ -43,14 +43,14 @@ impl<'c> ColumnLookup<'c> {
     /// shortcut: 표를 만든 뒤 같은 이름 컬럼이 앞에 더 생기면(MySQL 1060 이라 모델에 없다) 뒤의 것을 준다, 중복 컬럼을 받게 되면 늘 다시 만든다
     pub fn position(&mut self, name: &str) -> Option<usize> {
         let key = lower(name);
-        if let Some(at) = self.cached(&key) {
+        if let Some(at) = self.cached(name, &key) {
             return Some(at);
         }
         if self.is_fresh {
             return None;
         }
         self.rebuild();
-        self.cached(&key)
+        self.cached(name, &key)
     }
 
     pub fn get(&mut self, name: &str) -> Option<&'c Column> {
@@ -58,11 +58,11 @@ impl<'c> ColumnLookup<'c> {
         self.columns.get(at)
     }
 
-    /// 표의 자리에 그 이름의 컬럼이 그대로 있을 때만 믿는다 (컬럼을 더하거나 지우면 자리가 밀린다)
-    fn cached(&self, key: &str) -> Option<usize> {
+    /// 표의 자리에 그 이름의 컬럼이 그대로 있을 때만 믿는다 (컬럼을 더하거나 지우면 자리가 밀린다). 찾는 이름(name)과 글자까지 같으면 소문자로 바꿔 보지 않는다
+    fn cached(&self, name: &str, key: &str) -> Option<usize> {
         let at = *self.positions.as_ref()?.get(key)?;
         let column = self.columns.get(at)?;
-        (lower(&column.name) == key).then_some(at)
+        (column.name == name || lower(&column.name) == key).then_some(at)
     }
 
     fn rebuild(&mut self) {

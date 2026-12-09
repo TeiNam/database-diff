@@ -213,6 +213,10 @@ fn first_loser(
 /// DROP COLUMN 이 파트를 지운 기존 인덱스(소문자 이름): before 의 같은 인덱스(이름을 바꿨으면 옛 이름)보다 파트가 줄었다.
 /// 컬럼 이름 변경·인덱스 이름 변경만으로는 줄어든 것이 아니다
 pub fn shrunk_indexes(before: &Table, t: &Table, renames: &[IndexRename]) -> IndexSet<String> {
+    // 견줄 키가 없다 (지운 컬럼이 없는 ALTER 는 키를 옮겨 before.indexes 가 비었다 — alter_table::reads_old_keys)
+    if before.indexes.is_empty() {
+        return IndexSet::new();
+    }
     // 소문자 이름 → 처음 것
     let mut old_name: HashMap<String, String> = HashMap::new();
     for r in renames {

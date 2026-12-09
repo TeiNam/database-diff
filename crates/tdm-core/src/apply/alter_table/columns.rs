@@ -18,9 +18,11 @@ use crate::apply::types::{ColumnSpec, DefaultSpec, Position, RE_EXPORT, fail};
 use crate::error::CoreError;
 use crate::model::{Column, Table};
 
-/// 컬럼 절을 적용한 결과. columns: 새 컬럼 목록 (None: 컬럼 절이 없어 문장 앞 그대로), dropped: 지운 컬럼 (소문자), renamed: 문장 전 이름(소문자) → 새 이름
+/// 컬럼 절을 적용한 결과. columns: 새 컬럼 목록 (None: 문장 앞 목록에 patches 만 덮어쓴다), dropped: 지운 컬럼 (소문자), renamed: 문장 전 이름(소문자) → 새 이름
 pub(super) struct ColumnChange {
     pub columns: Option<Vec<Column>>,
+    /// columns 가 None 일 때 문장 앞 목록에서 바꿀 (자리, 새 컬럼): 기본값·가시성만 바꾸는 ALTER COLUMN
+    pub patches: Vec<(usize, Column)>,
     pub dropped: IndexSet<String>,
     pub renamed: IndexMap<String, String>,
 }
@@ -60,12 +62,27 @@ pub(super) fn apply_column_clauses(
         let renamed = IndexMap::new();
         return Ok(ColumnChange {
             columns: None,
+            patches: Vec::new(),
             dropped,
             renamed,
         });
     }
     let keeps_names = clauses.iter().all(Clause::keeps_column_names);
     let charset = table_charset(&before.options, &st.defaults)?;
+    // 기본값·가시성만 바꾸는 문장은 목록을 다시 만들지 않는다 — 이름·자리·타입·NULL 허용이 그대로라 키 단계가 보는 것이 같다 (넓은 테이블에서 문장마다 컬럼을 모두 복사했다)
+    let only_sets = clauses
+        .iter()
+        .filter(|x| x.is_column())
+        .all(|x| matches!(x, Clause::AlterColumn { .. }));
+    if only_sets {
+        let patches = alter_column_patches(st, before, clauses, &charset)?;
+        return Ok(ColumnChange {
+            columns: None,
+            patches,
+            dropped,
+            renamed: IndexMap::new(),
+        });
+    }
     let entries = arrange_columns(st, before, clauses, &charset, &dropped)?;
     if !keeps_names {
         assert_unique_columns(&entries)?;
@@ -84,9 +101,41 @@ pub(super) fn apply_column_clauses(
     let columns = entries.into_iter().map(|e| e.col).collect();
     Ok(ColumnChange {
         columns: Some(columns),
+        patches: Vec::new(),
         dropped,
         renamed,
     })
+}
+
+/// ALTER COLUMN 절만 있는 문장: change_columns 와 같은 차례·검사로 바꿀 컬럼의 (자리, 새 컬럼). 지우거나 이름을 바꾸는 컬럼이 없어 의존 검사도 없다
+fn alter_column_patches(
+    st: &State,
+    before: &Table,
+    clauses: &[Clause],
+    charset: &TableCharset,
+) -> Result<Vec<(usize, Column)>, CoreError> {
+    let mut patches: Vec<(usize, Column)> = Vec::new();
+    for x in clauses {
+        let Clause::AlterColumn { old, set } = x else {
+            continue;
+        };
+        let key = old.to_lowercase();
+        let found = before
+            .columns
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.name.to_lowercase() == key);
+        let Some((at, col)) = found else {
+            return fail(format!("컬럼 `{old}` 이 없습니다 (MySQL 1054)"));
+        };
+        if patches.iter().any(|(k, _)| *k == at) {
+            return fail(format!(
+                "한 문장에서 컬럼 `{old}` 을 두 번 바꿀 수 없습니다 (MySQL 1054)"
+            ));
+        }
+        patches.push((at, set_column(st, col, set, charset)?));
+    }
+    Ok(patches)
 }
 
 /// 지우는 컬럼 (소문자 이름). 같은 컬럼을 두 번 지우면 MySQL 은 1091 (대소문자 무시, 실측)

@@ -117,6 +117,7 @@ fn apply_clauses(
 ) -> Result<(Table, IndexMap<String, String>), CoreError> {
     let ColumnChange {
         columns,
+        patches,
         dropped,
         renamed,
     } = apply_column_clauses(st, &before, clauses)?; // 1) ~ 4)
@@ -134,9 +135,17 @@ fn apply_clauses(
         .collect();
     let known = st.origins.provenance.get(&before.name);
     let flagged = without_names(&classify_fk_indexes(&before, known)?, &touched);
-    let (columns, shares) = take_columns(&mut before, columns, clauses);
+    let (columns, shares) = take_columns(&mut before, columns, patches, clauses);
+    let keeps_old_keys = reads_old_keys(&before, clauses, &dropped);
     // 5) 키 삭제 → 컬럼 변화 반영 (지우는 컬럼만 쓰는 CHECK 도 함께) → 인덱스 이름 변경·가시성
-    let t = keep_keys(&mut before, columns, clauses, &dropped, &renamed)?;
+    let t = keep_keys(
+        &mut before,
+        columns,
+        keeps_old_keys,
+        clauses,
+        &dropped,
+        &renamed,
+    )?;
     let before = &before;
     let t = rename_indexes(st, drop_sole_column_checks(t, &dropped), &renames)?;
     let (t, targets) = set_visibility(t, clauses)?;
@@ -153,22 +162,41 @@ fn apply_clauses(
     Ok((t, renamed))
 }
 
-/// 새 테이블의 컬럼 (columns: 컬럼 절이 만든 목록, None 이면 문장 앞 그대로). 컬럼 절이 없고 PRIMARY KEY 가 컬럼을 NOT NULL 로 바꾸지 않으면
+/// 새 테이블의 컬럼 (columns: 컬럼 절이 만든 목록, None 이면 문장 앞 목록에 patches 를 덮어쓴다). 그 목록이 None 이고 PRIMARY KEY 가 컬럼을 NOT NULL 로 바꾸지 않으면
 /// (PRIMARY KEY 를 더하지 않고, 있는 PRIMARY KEY 컬럼이 모두 NOT NULL) 문장 앞 컬럼을 옮겨 쓴다 — TS 는 같은 배열을 나눠 써 문장마다 컬럼을 복사하지 않는다
-/// (리뷰 4회차 M-2). 둘째 값: 옮겨 썼는가 — 키 단계가 컬럼을 바꾸지 않아 문장 앞 컬럼은 t 의 컬럼이다 (before.columns 는 비었다, check_keys)
+/// (리뷰 4회차 M-2). 둘째 값: 옮겨 썼는가 — 키 단계가 컬럼을 바꾸지 않아 문장 앞 컬럼은 t 의 컬럼이다 (before.columns 는 비었다, check_keys).
+/// patches 는 기본값·가시성만 바꿔 뒤 단계가 문장 앞 컬럼에서 읽는 것(이름·타입·NULL 허용·생성 컬럼)은 그대로다
 fn take_columns(
     before: &mut Table,
     columns: Option<Vec<Column>>,
+    patches: Vec<(usize, Column)>,
     clauses: &[Clause],
 ) -> (Vec<Column>, bool) {
     let shares =
         columns.is_none() && !adds_primary_key(clauses) && !primary_key_has_nullable(before);
-    let columns = match columns {
+    let mut columns = match columns {
         Some(columns) => columns,
         None if shares => std::mem::take(&mut before.columns),
         None => before.columns.clone(),
     };
+    for (at, col) in patches {
+        if let Some(slot) = columns.get_mut(at) {
+            *slot = col;
+        }
+    }
     (columns, shares)
+}
+
+/// 키 단계 뒤가 문장 앞 키(before.indexes)를 읽는가. 읽지 않으면 키를 복사하지 않고 옮긴다 (넓은 테이블에서 문장마다 키 파트를 모두 복사했다):
+/// 지운 컬럼이 키 파트를 줄였는지 (shrunk_indexes — 지운 컬럼이 없으면 줄어든 키도 없다), 이 문장에서 더한 자기 참조 FK 의 문장 앞 인덱스 (1215),
+/// 함수 식 파트가 든 UNIQUE 키의 원래 순서 (index_order — 문장 앞 키나 이 문장에서 더한 키에만 있다)
+fn reads_old_keys(before: &Table, clauses: &[Clause], dropped: &IndexSet<String>) -> bool {
+    !dropped.is_empty()
+        || clauses.iter().any(|x| matches!(x, Clause::Key(_)))
+        || before
+            .indexes
+            .iter()
+            .any(|i| i.parts.iter().any(|p| p.column.is_none()))
 }
 
 /// RENAME INDEX (쓴 차례): 인덱스 이름 추적과 출처도 옮긴다
@@ -199,6 +227,7 @@ fn set_visibility(t: Table, clauses: &[Clause]) -> Result<(Table, Vec<&str>), Co
 fn keep_keys(
     before: &mut Table,
     columns: Vec<Column>,
+    keeps_old_keys: bool,
     clauses: &[Clause],
     dropped: &IndexSet<String>,
     renamed: &IndexMap<String, String>,
@@ -220,7 +249,10 @@ fn keep_keys(
         .filter(|n| !readded.contains(*n))
         .cloned()
         .collect();
-    let t = drop_keys(with_columns(before, columns), &key_drops(clauses))?;
+    let t = drop_keys(
+        with_columns(before, columns, keeps_old_keys),
+        &key_drops(clauses),
+    )?;
     let t = remap_keys(t, &gone, renamed);
     assert_readded_keys_fit(before, &t, &readded)?;
     let modified = clauses.iter().filter_map(|x| match x {
@@ -232,13 +264,18 @@ fn keep_keys(
 }
 
 /// TS `{ ...before, columns }`: 컬럼만 바꾼 테이블. 뒤 단계가 문장 앞 테이블에서 읽는 것(이름·컬럼·키·FK)만 복사하고 나머지(CHECK·옵션·파티션 …)는
-/// 옮긴다 — TS 는 나눠 써서 문장마다 CHECK 식·파티션 정의를 복사하지 않는다 (Task 14: 파티션 8,192개 × 작은 ALTER 많이가 14.5 초였다)
-fn with_columns(before: &mut Table, columns: Vec<Column>) -> Table {
+/// 옮긴다 — TS 는 나눠 써서 문장마다 CHECK 식·파티션 정의를 복사하지 않는다 (Task 14: 파티션 8,192개 × 작은 ALTER 많이가 14.5 초였다).
+/// 키도 뒤 단계가 읽지 않으면 옮긴다 (keeps_old_keys — reads_old_keys, before.indexes 는 빈다)
+fn with_columns(before: &mut Table, columns: Vec<Column>, keeps_old_keys: bool) -> Table {
+    let indexes = match keeps_old_keys {
+        true => before.indexes.clone(),
+        false => std::mem::take(&mut before.indexes),
+    };
     Table {
         kind: before.kind,
         name: before.name.clone(),
         columns,
-        indexes: before.indexes.clone(),
+        indexes,
         foreign_keys: before.foreign_keys.clone(),
         checks: std::mem::take(&mut before.checks),
         options: std::mem::take(&mut before.options),
