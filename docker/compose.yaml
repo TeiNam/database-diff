@@ -4,7 +4,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: ghcr.io/teinam/database-diff-manager:latest
+    image: ghcr.io/teinam/database-diff:latest
     ports:
       # 기본은 이 호스트에서만 접속한다(127.0.0.1). LAN 에 열 때는 앞의 127.0.0.1: 을 지우기보다
       # HTTPS 리버스 프록시를 앞에 두고, 아래 COOKIE_SECURE 줄을 지워 Secure 쿠키를 쓰기를 권장한다
