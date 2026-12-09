@@ -2,6 +2,7 @@
 //! 문장이 이어지면 문장마다 컬럼을 다시 훑지 않는다, 리뷰 4회차 M-2). Rust 모델에는 배열의 정체성이 없어 테이블 이름마다 자리 표를 두고, 찾을 때마다 그 자리
 //! 컬럼의 이름을 견줘 표가 맞는지 본다. 맞지 않거나 없으면 이 조회에서 한 번만 다시 만든다 (다시 만든 뒤의 없음은 정말 없다).
 //! 컬럼이 그대로인 문장은 조회마다 O(1), 컬럼을 바꾼 문장만 O(컬럼) 한 번이다 (판정 12. state::columns_by_name 은 부를 때마다 만든다)
+//! 표는 apply_script 호출마다 처음에 비운다 (clear_positions): 앞 호출 — 서버에서는 다른 사용자의 요청 — 의 표가 다음 호출의 결과를 바꾸지 않게 한다 (최종 리뷰 M-1)
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -94,6 +95,11 @@ fn lower(name: &str) -> Cow<'_, str> {
         true => Cow::Owned(name.to_lowercase()),
         false => Cow::Borrowed(name),
     }
+}
+
+/// 자리 표를 모두 비운다. 표는 테이블 이름으로 찾으므로 남아 있으면 같은 이름 컬럼이 둘인 정의(손으로 고친 덤프)에서 고르는 컬럼이 앞 호출에 따라 달라진다
+pub fn clear_positions() {
+    POSITIONS.with(|p| p.borrow_mut().clear());
 }
 
 fn store(table: &str, positions: &Positions) {

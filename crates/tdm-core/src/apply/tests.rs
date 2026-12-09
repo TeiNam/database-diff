@@ -320,3 +320,29 @@ fn hand_edited_fks_end_in_boundary_errors() {
         assert!(matches!(renamed, ApplyResult::Ok { .. }), "{fk}");
     }
 }
+
+/// 최종 리뷰 M-1: 컬럼 자리 표(keys/columns.rs)는 apply_script 호출 사이에 남지 않는다. 앞 호출이 `t.a` 를 둘째 자리로 남겨도, 같은 이름 컬럼이 둘인
+/// 손으로 고친 덤프의 결과는 혼자 돌릴 때와 같다 — TS(컬럼 배열마다 WeakMap)처럼 앞의 `a` 를 PRIMARY KEY 컬럼으로 보아 NOT NULL 로 바꾼다
+#[test]
+fn column_positions_do_not_leak_between_calls() {
+    let table = |columns: &str| {
+        model_of(&format!(
+            "CREATE TABLE `t` (\n{columns},\n  PRIMARY KEY (`a`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;"
+        ))
+    };
+    let dup = table("  `a` int DEFAULT NULL,\n  `a` bigint DEFAULT NULL");
+    let script = "ALTER TABLE t COMMENT = 'c';";
+    let alone = summary(apply_script(&dup, script, &shop()));
+    let nullable = |s: &Value| {
+        let columns = s["tables"][0]["columns"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        columns.iter().map(|c| c[2].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(nullable(&alone), [json!(false), json!(true)], "{alone}");
+    let other = table("  `x` int NOT NULL,\n  `a` int NOT NULL");
+    let left = apply_script(&other, script, &shop());
+    assert!(matches!(left, Ok(ApplyResult::Ok { .. })));
+    assert_eq!(summary(apply_script(&dup, script, &shop())), alone);
+}

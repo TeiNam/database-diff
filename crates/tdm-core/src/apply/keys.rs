@@ -31,6 +31,7 @@ use crate::js::{StoredNum, cmp_utf16, number_to_string, to_number};
 use crate::lexer::quoted_identifiers;
 use crate::model::{Check, Column, ForeignKey, Index, IndexKind, IndexPart, Table};
 use columns::ColumnLookup;
+pub use columns::clear_positions;
 
 /// DROP INDEX·DROP PRIMARY KEY·DROP FOREIGN KEY·DROP CHECK·DROP CONSTRAINT
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

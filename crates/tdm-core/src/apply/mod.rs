@@ -99,6 +99,7 @@ pub fn apply_script(
     script: &str,
     opts: &ApplyOptions,
 ) -> Result<ApplyResult, CoreError> {
+    keys::clear_positions();
     let text = normalize_script(script);
     let (split, defaults, sql_mode) = match prepare(&text, opts) {
         Ok(prepared) => prepared,
