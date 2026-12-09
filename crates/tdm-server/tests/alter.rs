@@ -398,6 +398,22 @@ async fn roles_bad_scripts_no_changes_and_missing_versions() {
         )
         .await;
     assert_eq!(save_missing.status, 404);
+    // DB 를 보지 않는 입력 검사가 먼저다: 지문 없는 저장은 없는 버전이어도 400 이다
+    let save_missing_base = ctx
+        .alter(9999, json!({"script": "ALTER TABLE member ADD x INT;"}))
+        .await;
+    assert_eq!(
+        (save_missing_base.status, save_missing_base.json()),
+        (
+            400,
+            json!({"error": "저장하려면 미리보기가 돌려준 기준 버전 지문(expectedBase)이 필요합니다 — 먼저 미리보기를 실행하세요"})
+        )
+    );
+    let defaults_missing = ctx.get("/api/versions/9999/alter-defaults").await;
+    assert_eq!(
+        (defaults_missing.status, defaults_missing.json()),
+        (404, json!({"error": "버전을 찾을 수 없습니다"}))
+    );
     assert_eq!(
         ctx.alter(ctx.base_id, json!({"script": ""})).await.status,
         400

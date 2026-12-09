@@ -206,6 +206,10 @@ pub fn apply_alter_with(
     input: &AlterInput<'_>,
     print: &Printer,
 ) -> Result<AlterResult, ApiError> {
+    // DB 를 보지 않는 입력 검사가 먼저다 (없는 버전이어도 400)
+    if !input.dry_run && input.expected_base.is_none() {
+        return Err(bad_request(MISSING_EXPECTED_BASE));
+    }
     // PG 버전은 지문·모델(PG 모양)을 보기 전에 가린다 (없는 버전은 404)
     check_mysql_base(&get_version_meta(conn, input.base_id)?)?;
     let (current, latest) = check_expected_base(conn, input)?;
@@ -271,14 +275,12 @@ fn reprint(
 }
 
 /// 기준 버전은 행 ID 로 가리키는데, 가장 큰 ID 의 버전을 지우면 다른 업로드가 그 ID 를 다시 쓴다. 지문이 없으면 미리보기 뒤에 바뀐 버전에
-/// 그대로 적용되므로 저장은 지문을 요구한다 (R4-01). 모델을 읽기 전에 가린다. 지금의 base 와 그 스키마의 최신 SQL 버전을 돌려준다 (없는 버전은 404)
+/// 그대로 적용되므로 저장은 지문을 요구한다 (R4-01 — 지문이 없는 저장은 apply_alter_with 가 맨 앞에서 거부한다). 모델을 읽기 전에 가린다.
+/// 지금의 base 와 그 스키마의 최신 SQL 버전을 돌려준다 (없는 버전은 404)
 fn check_expected_base(
     conn: &Connection,
     input: &AlterInput<'_>,
 ) -> Result<(PreviewBase, VersionRef), ApiError> {
-    if !input.dry_run && input.expected_base.is_none() {
-        return Err(bad_request(MISSING_EXPECTED_BASE));
-    }
     let (current, latest) = current_base(conn, input.base_id)?;
     // 미리보기 뒤에 기준 버전이 바뀌었다 (R4-01·R5-01)
     let expected = input.expected_base.as_ref();
