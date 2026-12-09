@@ -46,12 +46,14 @@ export function AppShell() {
         <SidebarResizer width={sidebar.width} onChange={sidebar.setWidth} onCommit={sidebar.saveWidth} onReset={sidebar.reset} />
         <main className={s.main} id="main">
           {hasDownloadFailed && (
-            <Banner tone="warn" role="alert">
-              <div className={s.notice}>
-                {DOWNLOAD_FAILED_MESSAGE}
-                <button type="button" className={u.btn} onClick={() => setHasDownloadFailed(false)}>닫기</button>
-              </div>
-            </Banner>
+            <div className={s.stickyNotice}>
+              <Banner tone="warn" role="alert">
+                <div className={s.notice}>
+                  {DOWNLOAD_FAILED_MESSAGE}
+                  <button type="button" className={u.btn} onClick={() => setHasDownloadFailed(false)}>닫기</button>
+                </div>
+              </Banner>
+            </div>
           )}
           <Outlet />
         </main>
