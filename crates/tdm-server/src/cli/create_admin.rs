@@ -78,9 +78,11 @@ fn prompt_hidden(question: &str) -> Result<Vec<u16>, String> {
         .write_all(question.as_bytes())
         .and_then(|()| stdout.flush());
     asked.map_err(|e| e.to_string())?;
-    let mode = raw::RawMode::enable().map_err(|e| e.to_string())?;
-    let entered = read_entry(&mut stdin.lock());
-    drop(mode);
+    // raw 모드는 블록이 끝날 때 되돌린다 (unix 밖의 RawMode 는 Drop 이 없어 drop() 을 부르면 clippy::drop_non_drop)
+    let entered = {
+        let _mode = raw::RawMode::enable().map_err(|e| e.to_string())?;
+        read_entry(&mut stdin.lock())
+    };
     let _ = writeln!(stdout);
     entered
 }
@@ -157,6 +159,7 @@ impl Entry {
 }
 
 /// Node `stdin.setRawMode`: libuv `UV_TTY_MODE_RAW` 의 플래그를 그대로 건다(출력 처리는 남긴다). drop 하면 처음 설정으로 되돌린다
+// shortcut: 프롬프트 중 밖에서 온 SIGINT·SIGTERM 으로 끝나면 drop 이 돌지 않아 터미널이 raw 로 남는다(Node 는 ResetStdio 로 되돌린다, 키보드 Ctrl-C 는 입력으로 읽어 되돌린다), 신호 처리기가 필요해지면 다시 본다
 #[cfg(unix)]
 mod raw {
     use std::io;
