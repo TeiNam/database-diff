@@ -5,6 +5,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::Value;
+use tdm_core::dialect::Dialect;
 use tdm_core::diff::RenameMapping;
 use tdm_core::dms_mapping::MAX_DMS_RULES;
 
@@ -50,6 +51,7 @@ fn bad_request(message: impl Into<String>) -> ApiError {
 fn to_manual_renames(
     submitted: Vec<RenameMapping>,
     dms: &[RenameMapping],
+    dialect: Dialect,
 ) -> Result<Vec<RenameMapping>, ApiError> {
     let retargeted = retarget_dms(dms, &submitted);
     let dms_full: HashSet<String> = dms.iter().chain(&retargeted).map(rename_full_key).collect();
@@ -66,13 +68,17 @@ fn to_manual_renames(
     if targets.len() != manual.len() {
         return Err(bad_request("같은 대상에 대한 매핑이 중복되었습니다"));
     }
-    reject_shared_targets(&manual, &retarget_dms(dms, &manual))?;
+    reject_shared_targets(&manual, &retarget_dms(dms, &manual), dialect)?;
     Ok(manual)
 }
 
 /// `rejectSharedTargets`: 같은 이름으로 가는 매핑이 둘 이상이면 diff 는 하나만 적용해, 뒤집은 역방향 매핑과 어긋난다.
 /// 수동 매핑이 낀 경우 저장을 거부한다
-fn reject_shared_targets(manual: &[RenameMapping], dms: &[RenameMapping]) -> Result<(), ApiError> {
+fn reject_shared_targets(
+    manual: &[RenameMapping],
+    dms: &[RenameMapping],
+    dialect: Dialect,
+) -> Result<(), ApiError> {
     let manual_keys: HashSet<String> = manual.iter().map(rename_key).collect();
     let effective = dms
         .iter()
@@ -82,14 +88,18 @@ fn reject_shared_targets(manual: &[RenameMapping], dms: &[RenameMapping]) -> Res
     // 목적지별 묶음. JS Map 처럼 목적지가 처음 나온 차례를 지킨다
     let mut slot_of: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<Vec<(&RenameMapping, bool)>> = Vec::new();
+    // MySQL 컬럼·인덱스 이름은 대소문자를 구분하지 않으므로 목적지는 대소문자를 무시해 비교한다. PG 는 이름 그대로다 (diff 의 매핑 충돌 판정과 같다)
+    let fold = |name: &str| match dialect {
+        Dialect::Mysql => name.to_lowercase(),
+        Dialect::Postgresql => name.to_owned(),
+    };
     for entry in effective {
-        // MySQL 컬럼·인덱스 이름은 대소문자를 구분하지 않으므로 목적지는 대소문자를 무시해 비교한다 (diff 의 매핑 충돌 판정과 같다)
         let (r, _) = entry;
         let key = format!(
             "{}:{}:{}",
             kind_name(r.kind),
-            r.table.as_deref().unwrap_or_default().to_lowercase(),
-            r.to.to_lowercase()
+            fold(r.table.as_deref().unwrap_or_default()),
+            fold(&r.to)
         );
         match slot_of.get(&key).and_then(|&at| groups.get_mut(at)) {
             Some(group) => group.push(entry),
@@ -151,7 +161,7 @@ async fn save_renames(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiErr
     let conn = ctx.db.lock();
     // 버전이 없으면 여기서 404
     let inputs = load_diff_inputs(&conn, &ctx.cache, base, target)?;
-    let manual = to_manual_renames(renames, &inputs.dms)?;
+    let manual = to_manual_renames(renames, &inputs.dms, inputs.base.detail.version.dialect)?;
     replace_renames(&conn, base, target, &manual, user_id)?;
     let result = compute_diff(&conn, &ctx.cache, base, target, Some(inputs))?;
     Ok(json_reply(result.to_json()?))

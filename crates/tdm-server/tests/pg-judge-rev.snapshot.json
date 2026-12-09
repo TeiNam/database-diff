@@ -1,0 +1,197 @@
+{
+  "judgeRev": 1,
+  "results": {
+    "pg13/v1/public(127.0.0.1_55413@shop).sql": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v1/public(127.0.0.1_55413@shop).sql#trimmed": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v1/public(127.0.0.1_55413@shop).sql#half": {
+      "hash": "1b95bc9a7ec3d82fb1b4dc26a825c84dfbdea55f41e75ff05149bb8cefadbf1d",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v1/public(127.0.0.1_55413@shop).sql#trailer": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg13/v1/sales(127.0.0.1_55413@shop).sql": {
+      "hash": "2f55fa39a4964f47d2f53c1bc6f8088fcf8bf4fb6322001122843c461214f4f2",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v1/sales(127.0.0.1_55413@shop).sql#trimmed": {
+      "hash": "2f55fa39a4964f47d2f53c1bc6f8088fcf8bf4fb6322001122843c461214f4f2",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v1/sales(127.0.0.1_55413@shop).sql#half": {
+      "hash": "e990de85b084d0ea07345753fb53bd159c6cb741705e537169dbd994c893186e",
+      "evidence": "{\"level\":\"incomplete\",\"reason\":\"파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 73) — 파일이 잘렸을 수 있습니다\",\"objects\":[\"orders\"]}"
+    },
+    "pg13/v1/sales(127.0.0.1_55413@shop).sql#trailer": {
+      "hash": "2f55fa39a4964f47d2f53c1bc6f8088fcf8bf4fb6322001122843c461214f4f2",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg13/v2/public(127.0.0.1_55413@shop).sql": {
+      "hash": "b1d273fa1dc2128ae2dcc6e87ad5897be10f8adcbb6c6a2678853afbc82e3a65",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v2/public(127.0.0.1_55413@shop).sql#trimmed": {
+      "hash": "b1d273fa1dc2128ae2dcc6e87ad5897be10f8adcbb6c6a2678853afbc82e3a65",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v2/public(127.0.0.1_55413@shop).sql#half": {
+      "hash": "54f2cabdc2e934c96f2afb2be23fc83ab27a2393861eed23885034e6bc11662f",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v2/public(127.0.0.1_55413@shop).sql#trailer": {
+      "hash": "b1d273fa1dc2128ae2dcc6e87ad5897be10f8adcbb6c6a2678853afbc82e3a65",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg13/v2/sales(127.0.0.1_55413@shop).sql": {
+      "hash": "6ed695eafb94b623fb1e80b87e01c0733d3ecc9aa17822e179765433739b7cb1",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v2/sales(127.0.0.1_55413@shop).sql#trimmed": {
+      "hash": "6ed695eafb94b623fb1e80b87e01c0733d3ecc9aa17822e179765433739b7cb1",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg13/v2/sales(127.0.0.1_55413@shop).sql#half": {
+      "hash": "1fc75214e817447743b47f57106cf1bdd3fbe92393c33b919714c82324875ee1",
+      "evidence": "{\"level\":\"incomplete\",\"reason\":\"파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 75) — 파일이 잘렸을 수 있습니다\",\"objects\":[\"orders\"]}"
+    },
+    "pg13/v2/sales(127.0.0.1_55413@shop).sql#trailer": {
+      "hash": "6ed695eafb94b623fb1e80b87e01c0733d3ecc9aa17822e179765433739b7cb1",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg17/v1/public(127.0.0.1_55417@shop).sql": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v1/public(127.0.0.1_55417@shop).sql#trimmed": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v1/public(127.0.0.1_55417@shop).sql#half": {
+      "hash": "1b95bc9a7ec3d82fb1b4dc26a825c84dfbdea55f41e75ff05149bb8cefadbf1d",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v1/public(127.0.0.1_55417@shop).sql#trailer": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg17/v1/sales(127.0.0.1_55417@shop).sql": {
+      "hash": "49a07fb1d1f9f50f9ad101227197116b4a6b095b499a1195e77544e76a89e8a4",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v1/sales(127.0.0.1_55417@shop).sql#trimmed": {
+      "hash": "49a07fb1d1f9f50f9ad101227197116b4a6b095b499a1195e77544e76a89e8a4",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v1/sales(127.0.0.1_55417@shop).sql#half": {
+      "hash": "39cbb91868cd7f0828ea980fabe4d07aa55ab444ee6bb309ccf194b1dee33258",
+      "evidence": "{\"level\":\"incomplete\",\"reason\":\"파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 73) — 파일이 잘렸을 수 있습니다\",\"objects\":[\"orders\"]}"
+    },
+    "pg17/v1/sales(127.0.0.1_55417@shop).sql#trailer": {
+      "hash": "49a07fb1d1f9f50f9ad101227197116b4a6b095b499a1195e77544e76a89e8a4",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg17/v2/public(127.0.0.1_55417@shop).sql": {
+      "hash": "b1d273fa1dc2128ae2dcc6e87ad5897be10f8adcbb6c6a2678853afbc82e3a65",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v2/public(127.0.0.1_55417@shop).sql#trimmed": {
+      "hash": "b1d273fa1dc2128ae2dcc6e87ad5897be10f8adcbb6c6a2678853afbc82e3a65",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v2/public(127.0.0.1_55417@shop).sql#half": {
+      "hash": "54f2cabdc2e934c96f2afb2be23fc83ab27a2393861eed23885034e6bc11662f",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v2/public(127.0.0.1_55417@shop).sql#trailer": {
+      "hash": "b1d273fa1dc2128ae2dcc6e87ad5897be10f8adcbb6c6a2678853afbc82e3a65",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg17/v2/sales(127.0.0.1_55417@shop).sql": {
+      "hash": "ea8c782cc4c67e95fad10fffa01298b98be3daa4799aa1f8cfba669f94336161",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v2/sales(127.0.0.1_55417@shop).sql#trimmed": {
+      "hash": "ea8c782cc4c67e95fad10fffa01298b98be3daa4799aa1f8cfba669f94336161",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg17/v2/sales(127.0.0.1_55417@shop).sql#half": {
+      "hash": "523bcec33a91bac5a618b0e09a7b73cb3ee3e86d2cc4044cfd9fad8659c51498",
+      "evidence": "{\"level\":\"incomplete\",\"reason\":\"파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 75) — 파일이 잘렸을 수 있습니다\",\"objects\":[\"orders\"]}"
+    },
+    "pg17/v2/sales(127.0.0.1_55417@shop).sql#trailer": {
+      "hash": "ea8c782cc4c67e95fad10fffa01298b98be3daa4799aa1f8cfba669f94336161",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg18/v1/public(127.0.0.1_55418@shop).sql": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v1/public(127.0.0.1_55418@shop).sql#trimmed": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v1/public(127.0.0.1_55418@shop).sql#half": {
+      "hash": "1b95bc9a7ec3d82fb1b4dc26a825c84dfbdea55f41e75ff05149bb8cefadbf1d",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v1/public(127.0.0.1_55418@shop).sql#trailer": {
+      "hash": "408d7a2fbc1b6d1a0584672d2c6e222c0ddb22b2b7e772bdc1a5ceb6ba2de13c",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg18/v1/sales(127.0.0.1_55418@shop).sql": {
+      "hash": "49a07fb1d1f9f50f9ad101227197116b4a6b095b499a1195e77544e76a89e8a4",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v1/sales(127.0.0.1_55418@shop).sql#trimmed": {
+      "hash": "49a07fb1d1f9f50f9ad101227197116b4a6b095b499a1195e77544e76a89e8a4",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v1/sales(127.0.0.1_55418@shop).sql#half": {
+      "hash": "39cbb91868cd7f0828ea980fabe4d07aa55ab444ee6bb309ccf194b1dee33258",
+      "evidence": "{\"level\":\"incomplete\",\"reason\":\"파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 73) — 파일이 잘렸을 수 있습니다\",\"objects\":[\"orders\"]}"
+    },
+    "pg18/v1/sales(127.0.0.1_55418@shop).sql#trailer": {
+      "hash": "49a07fb1d1f9f50f9ad101227197116b4a6b095b499a1195e77544e76a89e8a4",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg18/v2/public(127.0.0.1_55418@shop).sql": {
+      "hash": "3fcd021452551bb6885da8720708bad61d41e73c9e268a1ee87d9c36c3a2ac73",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v2/public(127.0.0.1_55418@shop).sql#trimmed": {
+      "hash": "3fcd021452551bb6885da8720708bad61d41e73c9e268a1ee87d9c36c3a2ac73",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v2/public(127.0.0.1_55418@shop).sql#half": {
+      "hash": "b0bc588d7168a7ecd66196ac2fbf2149a5aa17a9f8ace96f2c55f6fee55820a4",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v2/public(127.0.0.1_55418@shop).sql#trailer": {
+      "hash": "3fcd021452551bb6885da8720708bad61d41e73c9e268a1ee87d9c36c3a2ac73",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    "pg18/v2/sales(127.0.0.1_55418@shop).sql": {
+      "hash": "ea8c782cc4c67e95fad10fffa01298b98be3daa4799aa1f8cfba669f94336161",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v2/sales(127.0.0.1_55418@shop).sql#trimmed": {
+      "hash": "ea8c782cc4c67e95fad10fffa01298b98be3daa4799aa1f8cfba669f94336161",
+      "evidence": "{\"level\":\"unknown\",\"reason\":\"td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다\",\"objects\":[]}"
+    },
+    "pg18/v2/sales(127.0.0.1_55418@shop).sql#half": {
+      "hash": "523bcec33a91bac5a618b0e09a7b73cb3ee3e86d2cc4044cfd9fad8659c51498",
+      "evidence": "{\"level\":\"incomplete\",\"reason\":\"파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 75) — 파일이 잘렸을 수 있습니다\",\"objects\":[\"orders\"]}"
+    },
+    "pg18/v2/sales(127.0.0.1_55418@shop).sql#trailer": {
+      "hash": "ea8c782cc4c67e95fad10fffa01298b98be3daa4799aa1f8cfba669f94336161",
+      "evidence": "{\"level\":\"complete\",\"objects\":[]}"
+    }
+  }
+}

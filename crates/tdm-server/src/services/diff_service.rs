@@ -7,11 +7,11 @@ use axum::http::StatusCode;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use tdm_core::canonical::canonical_json;
-use tdm_core::ddl::{Statement, generate_ddl, render_ddl};
+use tdm_core::ddl::{Statement, render_ddl};
 use tdm_core::ddl_guard::hold_all_statements;
-use tdm_core::diff::{Op, RenameKind, RenameMapping, SchemaDiff, diff_schemas};
+use tdm_core::dialect::Dialect;
+use tdm_core::diff::{Op, RenameKind, RenameMapping};
 use tdm_core::migration_flow::{RenameDirection, flow_rename_mappings};
-use tdm_core::model::SchemaModel;
 use tdm_core::rename_check::MAPPING_CONFLICT;
 
 use crate::app::ApiError;
@@ -19,9 +19,8 @@ use crate::errors::AppError;
 use crate::repos::renames::{has_saved_renames, kind_name, list_renames};
 use crate::repos::versions::{VersionDetail, VersionMeta, get_version_meta, load_version};
 use crate::services::cache::AppCache;
+use crate::services::diff_dialect::{AnyDiff, CROSS_DIALECT, CoreModel, TableRenames};
 use crate::services::migration_service::{MigrationRef, migration_flow_for, migration_ref_for};
-
-const CROSS_DIALECT: &str = "MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다";
 /// 재업로드는 stale 버전을 고치지 않고 새 버전 번호로 붙는다 (17회차 7)
 const STALE_NOTE: &str = "예전 파서로 저장됐거나 원문과 대조할 수 없는 버전이 낀 비교라 어느 문장도 실행하지 않습니다 — 같은 원문을 다시 올리면 기존 버전을 고치지 않고 새 버전 번호로 추가되니 새 버전끼리 비교하세요";
 
@@ -44,7 +43,7 @@ pub struct DiffResponse {
     /// 저장된 모델 JSON 그대로 (`loadVersion(...).model`)
     pub base_model: Value,
     pub target_model: Value,
-    pub diff: SchemaDiff,
+    pub diff: AnyDiff,
     pub statements: Vec<Statement>,
     pub ddl: String,
     pub renames: Vec<RenameMapping>,
@@ -65,7 +64,7 @@ impl DiffResponse {
             "target": self.target.to_json(),
             "baseModel": self.base_model,
             "targetModel": self.target_model,
-            "diff": serde_json::to_value(&self.diff)?,
+            "diff": self.diff.to_json()?,
             "statements": serde_json::to_value(&self.statements)?,
             "ddl": self.ddl,
             "renames": serde_json::to_value(&self.renames)?,
@@ -78,12 +77,15 @@ impl DiffResponse {
 #[derive(Debug, Clone)]
 pub struct LoadedVersion {
     pub detail: VersionDetail,
-    pub model: SchemaModel,
+    pub model: CoreModel,
 }
 
 impl LoadedVersion {
     fn new(detail: VersionDetail) -> Result<Self, ApiError> {
-        let model = detail.schema_model()?;
+        let model = match detail.version.dialect {
+            Dialect::Mysql => CoreModel::Mysql(detail.schema_model()?),
+            Dialect::Postgresql => CoreModel::Postgresql(detail.pg_schema_model()?),
+        };
         Ok(Self { detail, model })
     }
 }
@@ -273,17 +275,24 @@ fn dms_renames_for(
         RenameDirection::Forward => (base, target),
         RenameDirection::Reverse => (target, base),
     };
+    // 전환 매핑은 MySQL 쌍에만 있다 (ref_for 는 PG 쌍에서 매핑을 찾지 않는다)
+    let (CoreModel::Mysql(as_is_model), CoreModel::Mysql(to_be_model)) =
+        (&as_is.model, &to_be.model)
+    else {
+        return Ok(Vec::new());
+    };
     let flow = migration_flow_for(
         conn,
         cache,
         migration.id,
         (as_is.detail.version.id, to_be.detail.version.id),
-        Some((&as_is.model, &to_be.model)),
+        Some((as_is_model, to_be_model)),
     )?;
     Ok(flow_rename_mappings(&flow, migration.direction)?)
 }
 
-/// `refFor`: 버전이 없으면 404, 두 버전의 dialect 가 다르면 400 이다 (diff 와 rename 저장이 모두 여기를 지난다)
+/// `refFor`: 버전이 없으면 404, 두 버전의 dialect 가 다르면 400 이다 (diff 와 rename 저장이 모두 여기를 지난다).
+/// PG 는 전환 매핑이 없고, 정의 글의 스키마 한정자를 다시 쓰지 않으므로 이름이 같은 스키마끼리만 비교한다
 fn ref_for(
     conn: &Connection,
     base_id: i64,
@@ -294,7 +303,17 @@ fn ref_for(
     if base.dialect != target.dialect {
         return Err(AppError::new(StatusCode::BAD_REQUEST, CROSS_DIALECT).into());
     }
-    migration_ref_for(conn, &base, &target)
+    match base.dialect {
+        Dialect::Mysql => migration_ref_for(conn, &base, &target),
+        Dialect::Postgresql if base.schema_name == target.schema_name => Ok(None),
+        Dialect::Postgresql => {
+            let message = format!(
+                "PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({} ↔ {})",
+                base.schema_name, target.schema_name
+            );
+            Err(AppError::new(StatusCode::BAD_REQUEST, message).into())
+        }
+    }
 }
 
 /// `loadDiffInputs(db, cache, baseId, targetId)`: 버전이 없으면 404
@@ -345,7 +364,7 @@ fn forward_applied(
     let forward = compute_diff(conn, cache, base_id, target_id, None)?;
     let conflicted: Vec<String> = forward
         .diff
-        .ignored_renames
+        .ignored_renames()
         .iter()
         .filter(|r| r.reason == MAPPING_CONFLICT)
         .map(|r| rename_full_key(&r.mapping))
@@ -361,53 +380,38 @@ fn forward_applied(
 }
 
 /// `forwardKeyOf`: 이 방향 매핑을 뒤집은 정방향 매핑의 키. column/index 의 table(이 방향 TARGET = 정방향 BASE 이름)은 정방향 TARGET 이름으로 바꾼다
-fn forward_key_of(r: &RenameMapping, forward: &SchemaDiff) -> String {
+fn forward_key_of(r: &RenameMapping, forward: &[TableRenames<'_>]) -> String {
     if r.kind == RenameKind::Table {
         return full_key(RenameKind::Table, None, &r.to, &r.from);
     }
     // TS `t.oldName === r.table`: 둘 다 없음(undefined)도 같다
     let table = forward
-        .tables
         .iter()
-        .find(|t| t.old_name == r.table)
-        .map(|t| t.name.as_str())
+        .find(|t| t.old_name == r.table.as_deref())
+        .map(|t| t.name)
         .or(r.table.as_deref());
     full_key(r.kind, table, &r.to, &r.from)
 }
 
-/// rename op 의 옛 이름. core 는 rename 에 늘 oldName 을 채운다 (TS `oldName!`)
-fn old_name(name: &Option<String>) -> &str {
-    name.as_deref().unwrap_or_default()
-}
-
 /// `appliedRenameKeys`: diff 결과의 rename op (renameFullKey 형식)
-fn applied_rename_keys(diff: &SchemaDiff) -> HashSet<String> {
-    let tables = diff
-        .tables
-        .iter()
-        .filter(|t| t.op == Op::Rename)
-        .map(|t| full_key(RenameKind::Table, None, old_name(&t.old_name), &t.name));
-    let columns = diff.tables.iter().flat_map(|t| {
-        t.columns.iter().filter(|c| c.op == Op::Rename).map(|c| {
-            full_key(
-                RenameKind::Column,
-                Some(&t.name),
-                old_name(&c.old_name),
-                &c.name,
-            )
-        })
+fn applied_rename_keys(diff: &AnyDiff) -> HashSet<String> {
+    let tables = diff.table_renames();
+    let renamed_tables = (tables.iter()).filter(|t| t.op == Op::Rename).map(|t| {
+        full_key(
+            RenameKind::Table,
+            None,
+            t.old_name.unwrap_or_default(),
+            t.name,
+        )
     });
-    let indexes = diff.tables.iter().flat_map(|t| {
-        t.indexes.iter().filter(|i| i.op == Op::Rename).map(|i| {
-            full_key(
-                RenameKind::Index,
-                Some(&t.name),
-                old_name(&i.old_name),
-                &i.name,
-            )
-        })
+    let members = tables.iter().flat_map(|t| {
+        let columns = (t.columns.iter()).map(|(from, to)| (RenameKind::Column, *from, *to));
+        let indexes = (t.indexes.iter()).map(|(from, to)| (RenameKind::Index, *from, *to));
+        columns
+            .chain(indexes)
+            .map(|(kind, from, to)| full_key(kind, Some(t.name), from, to))
     });
-    tables.chain(columns).chain(indexes).collect()
+    renamed_tables.chain(members).collect()
 }
 
 /// `reversedRenames`: 역쌍 수동 매핑을 뒤집어 쓰는 경우. 역쌍(정방향) diff 에서 최종 적용된(DMS·수동을 합친 결과의) rename 만 뒤집는다.
@@ -423,14 +427,10 @@ fn reversed_renames(
         .cloned()
         .collect();
     let manual = invert_renames(&applied, dms);
+    let forward_tables = forward.diff.diff.table_renames();
     merge_renames(dms, &manual, true)
         .into_iter()
-        .filter(|r| {
-            !is_dms(r)
-                || forward
-                    .keys
-                    .contains(&forward_key_of(r, &forward.diff.diff))
-        })
+        .filter(|r| !is_dms(r) || forward.keys.contains(&forward_key_of(r, &forward_tables)))
         .collect()
 }
 
@@ -516,14 +516,14 @@ pub fn compute_diff(
         }
         None => merge_renames(&dms, &forward, false),
     };
-    let diff = diff_schemas(&base.model, &target.model, &renames);
+    let diff = AnyDiff::of(&base.model, &target.model, &renames)?;
     let stale_models = stale_models_of(&base.detail, &target.detail);
-    let generated = generate_ddl(&diff)?;
+    let generated = diff.statements()?;
     let statements = match hold_reason(&stale_models) {
         Some(reason) => hold_all_statements(generated, &reason, STALE_NOTE),
         None => generated,
     };
-    let ddl = render_ddl(&statements, diff.partial);
+    let ddl = render_ddl(&statements, diff.partial());
     let result = Arc::new(DiffResponse {
         base: base.detail.version,
         target: target.detail.version,

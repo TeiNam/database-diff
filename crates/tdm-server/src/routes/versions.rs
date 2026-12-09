@@ -189,8 +189,12 @@ async fn derivation(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError
 /// /derivation 은 ALTER 로 만든 버전에만 있어(그 밖은 404) 아직 ALTER 를 적용한 적 없는 스키마의 기준 버전에는 쓸 수 없다
 async fn alter_defaults(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
     let id = parse_id(&req.params)?;
-    let detail = load_version(&ctx.db.lock(), id)?;
-    check_mysql_base(&detail.version)?;
+    let detail = {
+        let conn = ctx.db.lock();
+        // PG 버전은 모델(PG 모양)을 읽기 전에 가린다 (없는 버전은 404)
+        check_mysql_base(&get_version_meta(&conn, id)?)?;
+        load_version(&conn, id)?
+    };
     let defaults = suggest_alter_defaults(&detail.schema_model()?.tables)?;
     Ok(json_reply(
         json!({"defaults": serde_json::to_value(defaults)?}),
