@@ -17,7 +17,7 @@
 ### 비목표 (YAGNI)
 
 - DDL을 DB에 직접 실행하거나 DB에 접속해 스키마를 수집하는 기능 (수집은 td-export가 담당)
-- PostgreSQL. `core`의 dialect 경계만 열어 두고 구현하지 않는다.
+- PostgreSQL. `core`의 dialect 경계만 열어 두고 구현하지 않는다. (2026-12-10 개정: dialect 경계가 생겼고 PostgreSQL 은 별도 설계로 지원한다 — `2026-12-10-postgresql-support-design.md`)
 - 트리거·이벤트. 사용자 결정으로 범위 밖이다(td-export 출력에도 없다). (2026-10-11 개정: 함수·프로시저는 td-export 0.1.52 SQL 출력부터 지원한다 — 4.1·4.2·4.5·4.6 참고)
 - Excel(.xlsx) 업로드
 - SSO/OIDC

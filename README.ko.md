@@ -1,4 +1,4 @@
-# Database Diff (MySQL ver.)
+# Database Diff
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
@@ -8,6 +8,7 @@
 ![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13%20%7C%2017%20%7C%2018-4169E1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
@@ -16,7 +17,7 @@
 
 [English](README.md) | 한국어
 
-[td-export](https://github.com/TeiNam/table-define-exporter)로 추출한 MySQL 스키마 정의서(`.sql`/`.md`)를 버전으로 쌓아 두고 관리하는 팀용 웹 도구입니다. 두 버전 사이에 무엇이 바뀌었는지 보여 주고, 그 변경을 만드는 MySQL 8.0/8.4 DDL을 생성합니다. DDL은 화면에 보여 주고 복사·다운로드만 하며, DB에 직접 실행하지 않습니다.
+[td-export](https://github.com/TeiNam/table-define-exporter)로 추출한 MySQL·PostgreSQL 스키마 정의서(`.sql`/`.md`, PostgreSQL 은 `.sql` 만)를 버전으로 쌓아 두고 관리하는 팀용 웹 도구입니다. 두 버전 사이에 무엇이 바뀌었는지 보여 주고, 그 변경을 만드는 MySQL 8.0/8.4 또는 PostgreSQL DDL을 생성합니다. DDL은 화면에 보여 주고 복사·다운로드만 하며, DB에 직접 실행하지 않습니다. PostgreSQL 지원과 한계는 [PostgreSQL](#postgresql)을 참고하세요. 아래 절은 따로 적지 않으면 MySQL 기준입니다.
 
 ## 주요 기능
 
@@ -41,6 +42,30 @@
 | DMS 매핑 | AWS DMS table-mapping JSON: `selection` include/exclude(`%` 와일드카드), `transformation` 의 schema·table·column rename, `remove-column`. 그 밖의 action 은 경고로만 보여 주고 반영하지 않습니다. 룰 20,000개·20MB 까지 |
 
 td-export 사용법은 [table-define-exporter](https://github.com/TeiNam/table-define-exporter)를 참고하세요.
+
+## PostgreSQL
+
+PostgreSQL 스키마도 MySQL 과 같게 저장·비교하고 DDL 을 만듭니다. MySQL 동작과 응답은 바뀌지 않습니다.
+
+| 항목 | 내용 |
+|---|---|
+| 내보내기 | td-export 0.1.54+ 가 PostgreSQL `.sql` 을 스키마별 파일로 냅니다. 0.1.53 이하 출력은 거부합니다: 0.1.54 이상으로 다시 내보내세요 |
+| 받는 파일 | 스키마 `.sql` 만 받습니다. PostgreSQL `.md`(CHECK·타입·시퀀스·함수·파티션이 없음)와 `.cross-schema-fk.sql` 은 이유와 함께 거부합니다 |
+| 비교 객체 | 테이블(파티션 부모·하위 파티션·외부 테이블 포함), 컬럼, 제약(PK·UNIQUE·CHECK·EXCLUDE·FK), 인덱스, 코멘트, 뷰, 머티리얼라이즈드 뷰, 함수, 프로시저, 시퀀스, 타입(enum·domain·composite·range), 확장. 반대 방향 DDL 과 테이블·컬럼·인덱스 rename 반영은 MySQL 과 같습니다. CI 에서 만든 DDL 을 실제 PostgreSQL 13·17·18 에 실행해 확인합니다 |
+| Database 와 Schema | Database 의 dialect 는 첫 업로드가 정하고 바꿀 수 없습니다. 다른 종류를 올리면 거부합니다. Schema 이름은 파일 머리의 `/* Database : x */` 스키마 이름과 같아야 합니다(정의 글에 스키마 이름이 들어 있기 때문). 이름 제안: `schema(endpoint_port@database).sql` → Database `endpoint:port/database`. 비교는 같은 dialect, 같은 스키마 이름의 버전끼리만 합니다 |
+| 완전성 | TARGET 에 없다는 이유로 나오는 삭제 문장은 TARGET 끝에 `/* PostgreSQL database dump complete */` 가 있을 때만 실행 SQL 입니다. 이 끝 표시는 표시를 쓰는 td-export 릴리스가 씁니다. 끝 표시가 없는 파일(0.1.54 이후에도 표시를 쓰지 않는 릴리스)은 삭제 문장이 `[수동 확인 필요]` 주석으로 나오고 다시 내보내라는 안내가 붙습니다. 잘린 덤프는 완전하다고 보지 않습니다 |
+| 비교하지 않는 것 | 다른 스키마를 참조하는 FK 와 다른 스키마 identity 시퀀스를 쓰는 기본값(`.cross-schema-fk.sql`), 컬럼 순서(PostgreSQL 은 순서를 바꿀 수 없어 새 컬럼은 끝에 붙입니다), td-export 가 내지 않는 것: 트리거·RLS 정책·권한·OWNER·집계 함수·연산자·캐스트·UNLOGGED·저장 파라미터·TABLESPACE·INHERITS·시퀀스 현재값·확장 VERSION·릴레이션 밖 객체의 코멘트. 다른 스키마와의 의존은 확인하지 않아, 다른 스키마의 뷰가 쓰는 컬럼을 바꾸는 DDL 은 PostgreSQL 이 오류로 멈춥니다 |
+| 수동 확인 | 안전하게 만들 수 없는 변경은 이유를 쓴 `[수동 확인 필요]` 주석으로 남깁니다: enum 값 삭제·순서 변경, domain·composite·range 변경, serial ↔ identity, 파티션 키 변경, 테이블 종류 전환, 외부 테이블 서버·옵션 변경, TARGET 이 완전하지 않은 DROP |
+| MySQL 전용 | ALTER 적용, DMS 전환 매핑과 전환 탭. MySQL 버전과 PostgreSQL 버전의 비교는 지원하지 않습니다 |
+
+이 경우 서버는 400 으로 답합니다:
+
+- `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`
+- `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`
+- `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`
+- `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`
+- `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`
+- `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`
 
 ## ALTER 적용
 

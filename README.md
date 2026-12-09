@@ -1,4 +1,4 @@
-# Database Diff (MySQL ver.)
+# Database Diff
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
@@ -8,6 +8,7 @@
 ![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13%20%7C%2017%20%7C%2018-4169E1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
@@ -16,7 +17,7 @@
 
 English | [한국어](README.ko.md)
 
-A team web tool for managing MySQL schema definitions exported with [td-export](https://github.com/TeiNam/table-define-exporter) (`.sql` / `.md`) as versions. It shows what changed between two versions and generates the MySQL 8.0/8.4 DDL that produces the change. The DDL is only displayed, copied, or downloaded — never executed against a database.
+A team web tool for managing MySQL and PostgreSQL schema definitions exported with [td-export](https://github.com/TeiNam/table-define-exporter) (`.sql` / `.md`; PostgreSQL: `.sql` only) as versions. It shows what changed between two versions and generates the MySQL 8.0/8.4 or PostgreSQL DDL that produces the change. PostgreSQL support and its limits: [PostgreSQL](#postgresql). The sections below describe MySQL unless they say otherwise. The DDL is only displayed, copied, or downloaded — never executed against a database.
 
 ## Features
 
@@ -41,6 +42,30 @@ A team web tool for managing MySQL schema definitions exported with [td-export](
 | DMS mapping | AWS DMS table-mapping JSON: `selection` include/exclude (`%` wildcard), `transformation` rename of schema/table/column, and `remove-column`. Other actions are listed as warnings and not applied. Up to 20,000 rules, 20MB |
 
 See [table-define-exporter](https://github.com/TeiNam/table-define-exporter) for how to run td-export.
+
+## PostgreSQL
+
+PostgreSQL schemas are stored, compared, and turned into DDL like MySQL ones. The MySQL behavior and responses do not change.
+
+| Item | Details |
+|---|---|
+| Export | td-export 0.1.54+ writes PostgreSQL `.sql` (one file per schema). Output from 0.1.53 or earlier is rejected: re-export with 0.1.54 or later |
+| Files accepted | The schema `.sql` only. A PostgreSQL `.md` (no CHECK, types, sequences, functions, partitions) and `.cross-schema-fk.sql` are rejected with the reason |
+| Objects compared | Tables (partitioned, partitions, foreign tables), columns, constraints (PK, UNIQUE, CHECK, EXCLUDE, FK), indexes, comments, views, materialized views, functions, procedures, sequences, types (enum, domain, composite, range), extensions. DDL for the reverse direction and for table, column, and index renames is generated as for MySQL. CI runs the generated DDL on real PostgreSQL 13, 17, and 18 |
+| Database and Schema | The dialect is set by the first upload to a Database and cannot change; uploading the other kind to it is rejected. A Schema name must equal the schema name in the file's `/* Database : x */` header, because definitions embed it. Suggested name: `schema(endpoint_port@database).sql` → Database `endpoint:port/database`. Comparison is only between versions of the same dialect and the same schema name |
+| Completeness | Drop statements for objects absent from TARGET are runnable SQL only when TARGET ends with `/* PostgreSQL database dump complete */`, written by a td-export release that writes the trailer. Files without it (td-export 0.1.54 and later releases that lack it) get those DROP statements as `[수동 확인 필요]` (manual check needed) comments, with a note to re-export. A truncated dump is never treated as complete |
+| Not compared | Foreign keys to another schema and defaults that use another schema's identity sequence (`.cross-schema-fk.sql`); column order (PostgreSQL cannot reorder columns, a new column is added at the end); what td-export does not output: triggers, RLS policies, privileges and OWNER, aggregates, operators, casts, UNLOGGED, storage parameters, TABLESPACE, INHERITS, sequence current values, extension VERSION, comments on non-relation objects. Dependencies across schemas are not checked: DDL that changes a column another schema's view uses stops with a PostgreSQL error |
+| Manual check | Statements that cannot be generated safely stay as `[수동 확인 필요]` comments with the reason: removing or reordering enum values, domain, composite, or range changes, serial ↔ identity, partition key changes, table kind changes, foreign table server or options, DROPs without a complete TARGET |
+| MySQL only | Apply ALTER scripts and the DMS migration mapping and Migration tab. Comparing a MySQL version with a PostgreSQL version is not supported |
+
+Errors the server returns (400) for these cases:
+
+- `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`
+- `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`
+- `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`
+- `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`
+- `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`
+- `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`
 
 ## Apply ALTER scripts
 
