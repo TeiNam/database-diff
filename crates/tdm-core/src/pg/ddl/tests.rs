@@ -6,15 +6,15 @@ use std::fs;
 use super::generate_pg_ddl;
 use crate::ddl::{Kind, Statement, render_ddl, statement_header};
 use crate::diff::{Change, Op, RenameMapping};
-use crate::pg::diff::{PgTableDiff, diff_pg_schemas};
-use crate::pg::model::PgSchemaModel;
+use crate::pg::diff::{PgSchemaDiff, PgTableDiff, diff_pg_schemas};
+use crate::pg::model::{PgRoutine, PgSchemaModel};
 use crate::pg::parse::parse_pg_dump;
 
 const ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../packages/core/test/fixtures/pg-scenarios"
 );
-const SCENARIO_COUNT: usize = 27;
+const SCENARIO_COUNT: usize = 33;
 const MANUAL_HEAD: &str = "-- [수동 확인 필요] ";
 
 fn read(name: &str, file: &str) -> Option<String> {
@@ -218,7 +218,7 @@ fn no_inherit_change_is_manual() {
         indexes: vec![],
         partitions: vec![],
     }];
-    let stmts = generate_pg_ddl(&crate::pg::diff::PgSchemaDiff { tables, ..diff });
+    let stmts = generate_pg_ddl(&PgSchemaDiff { tables, ..diff });
     let held: Vec<&Statement> = stmts.iter().filter(|st| is_manual(st)).collect();
     assert_eq!(held.len(), 1, "{stmts:#?}");
     assert!(
@@ -230,4 +230,83 @@ fn no_inherit_change_is_manual() {
         held[0]
     );
     assert_eq!(held[0].object, "t");
+}
+
+fn position(stmts: &[Statement], sql: &str) -> usize {
+    (stmts.iter())
+        .position(|st| st.body.sql.contains(sql))
+        .unwrap_or_else(|| panic!("{sql} 없음: {stmts:#?}"))
+}
+
+/// 일반 컬럼 → 생성 컬럼은 컬럼을 지워야 해서 값을 잃으므로 수동이다 (수정 1차 I1)
+#[test]
+fn plain_to_generated_column_is_manual() {
+    let stmts = statements("generated-from-plain-manual");
+    assert_eq!(stmts.len(), 1, "{stmts:#?}");
+    assert!(is_manual(&stmts[0]), "{stmts:#?}");
+    assert!(
+        (stmts[0].body.sql).contains(
+            "일반 컬럼을 생성 컬럼으로 바꾸려면 컬럼을 지우고 다시 만들어야 해 지금 값이 사라집니다"
+        ),
+        "{}",
+        stmts[0].body.sql
+    );
+}
+
+/// PG 가 받아들이는 순서 (수정 1차 I2·I3)
+#[test]
+fn statements_come_in_an_order_pg_accepts() {
+    // 소유를 먼저 풀어야 DROP COLUMN 이 시퀀스를 함께 지우지 않는다
+    let s = statements("sequence-owner-moves");
+    assert!(position(&s, "OWNED BY NONE") < position(&s, "DROP COLUMN \"old_id\""));
+    assert!(position(&s, "ADD COLUMN \"id2\"") < position(&s, "OWNED BY \"s\".\"t\".\"id2\""));
+    // 맨 앞 새 라벨은 남아 있는 첫 라벨 앞에 둔다
+    let s = statements("enum-add-front-values");
+    assert!(position(&s, "ADD VALUE 'w' BEFORE 'a'") < position(&s, "ADD VALUE 'v' AFTER 'w'"));
+    // 새 생성식이 쓰는 컬럼을 먼저 더한다
+    let s = statements("generated-uses-new-column");
+    assert!(position(&s, "ADD COLUMN \"c\"") < position(&s, "DROP COLUMN \"total\""));
+    // identity 컬럼의 DROP NOT NULL 은 거부되므로 DROP IDENTITY 가 먼저다
+    let s = statements("identity-drop-allows-null");
+    assert!(position(&s, "DROP IDENTITY") < position(&s, "DROP NOT NULL"));
+}
+
+/// 끝 표시가 없으면 가드 전에 이미 수동인 부재 기반 문장(확장 지우기)에도 evidenceHold 를 단다 (수정 1차 M1)
+#[test]
+fn held_absence_drop_keeps_evidence_flag() {
+    let text = read("extension-add", "target.sql").unwrap();
+    let target = parse_pg_dump(&text.replace("/* PostgreSQL database dump complete */", ""));
+    let diff = diff_pg_schemas(&model("extension-add", "base.sql"), &target.model, &[]);
+    let stmts = generate_pg_ddl(&diff);
+    let st = find(&stmts, "DROP EXTENSION \"pg_trgm\"");
+    assert!(is_manual(st), "{st:#?}");
+    assert_eq!(st.evidence_hold, Some(true), "{st:#?}");
+}
+
+/// 원문을 다 읽지 못한 루틴은 안전 검사가 아니라 그 이유로 수동이다 (수정 1차 M2)
+#[test]
+fn unread_routine_shows_why() {
+    let name = "function-body-replace";
+    let diff = diff_pg_schemas(&model(name, "base.sql"), &model(name, "target.sql"), &[]);
+    let unread = |r: PgRoutine| PgRoutine {
+        parse_error: Some("x".to_owned()),
+        raw_ddl: Some(r.def.clone()),
+        ..r
+    };
+    let routines = (diff.routines.iter())
+        .map(|c| Change {
+            to: c.to.clone().map(unread),
+            ..c.clone()
+        })
+        .collect();
+    let stmts = generate_pg_ddl(&PgSchemaDiff { routines, ..diff });
+    let st = find(&stmts, "CREATE OR REPLACE FUNCTION s.f(p integer)");
+    assert!(is_manual(st), "{st:#?}");
+    assert!(
+        st.body
+            .sql
+            .contains("td-export 원문을 모델로 다 읽지 못한 객체"),
+        "{}",
+        st.body.sql
+    );
 }

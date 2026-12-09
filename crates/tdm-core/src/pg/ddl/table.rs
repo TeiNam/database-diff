@@ -388,8 +388,8 @@ pub(super) fn new_tables(ctx: &Ctx) -> Vec<Draft> {
         .collect()
 }
 
-/// §8.1-8: 있는 테이블 바꾸기. 제약 지우기 → 인덱스 지우기 → 컬럼 지우기·바꾸기·더하기 → 하위 파티션 → 제약 더하기 →
-/// 인덱스 만들기 → 코멘트
+/// §8.1-8: 있는 테이블 바꾸기. 제약 지우기 → 인덱스 지우기 → 컬럼 지우기·바꾸기·더하기 → 생성식 다시 만들기 → 하위 파티션 →
+/// 제약 더하기 → 인덱스 만들기 → 코멘트
 pub(super) fn alter_tables(ctx: &Ctx) -> Vec<Draft> {
     (paired(ctx).iter())
         .flat_map(|t| {
@@ -398,8 +398,9 @@ pub(super) fn alter_tables(ctx: &Ctx) -> Vec<Draft> {
                 constraint_drops(t),
                 index_drops(t),
                 columns::drops(t),
-                columns::changes(t),
+                columns::changes(t, false),
                 columns::adds(t),
+                columns::changes(t, true),
                 partitions(t),
                 constraint_adds(t, false),
                 index_adds(t),

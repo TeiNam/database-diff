@@ -60,7 +60,8 @@ fn modify(ctx: &Ctx, c: &Change<PgType>, a: &PgType, b: &PgType) -> Vec<Draft> {
     }
 }
 
-/// BASE 라벨이 TARGET 라벨 안에 같은 순서로 다 있으면 새 라벨을 TARGET 순서로 더한다 (앞 라벨 뒤, 맨 앞이면 다음 라벨 앞)
+/// BASE 라벨이 TARGET 라벨 안에 같은 순서로 다 있으면 새 라벨을 TARGET 순서로 더한다 (앞 라벨 뒤, 맨 앞이면 남아 있는 첫 라벨 앞 —
+/// 다음 라벨도 새것일 수 있다)
 fn enum_values(
     c: &Change<PgType>,
     target: &str,
@@ -74,12 +75,9 @@ fn enum_values(
     let added = (labels.iter().enumerate())
         .filter(|(_, l)| !base.contains(l))
         .map(|(i, l)| {
-            let place = match (
-                i.checked_sub(1).and_then(|p| labels.get(p)),
-                labels.get(i + 1),
-            ) {
+            let place = match (i.checked_sub(1).and_then(|p| labels.get(p)), kept.first()) {
                 (Some(prev), _) => format!(" AFTER {}", quote_literal(prev)),
-                (None, Some(next)) => format!(" BEFORE {}", quote_literal(next)),
+                (None, Some(first)) => format!(" BEFORE {}", quote_literal(first)),
                 (None, None) => String::new(),
             };
             let sql = format!("ALTER TYPE {target} ADD VALUE {}{place}", quote_literal(l));

@@ -161,9 +161,10 @@ fn lex(s: &str) -> (Vec<Token>, bool) {
             }
             (TokenKind::Space, j)
         } else if b[i..].starts_with(b"--") {
+            // PG·psql 처럼 `\r` 에서도 끝난다 (non_newline [^\n\r])
             let j = b[i..]
                 .iter()
-                .position(|&x| x == b'\n')
+                .position(|&x| x == b'\n' || x == b'\r')
                 .map_or(b.len(), |p| i + p);
             (TokenKind::Comment, j)
         } else if b[i..].starts_with(b"/*") {

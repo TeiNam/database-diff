@@ -1,4 +1,4 @@
-//! 실행 문장 가드 (설계 §5·§8.3). 순서: 증거 가드 → 안전 검사 → 원문을 다 읽지 못한 객체 → 묶음 넓히기.
+//! 실행 문장 가드 (설계 §5·§8.3). 순서: 증거 가드 → 원문을 다 읽지 못한 객체 → 안전 검사 → 묶음 넓히기.
 //! 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 psql 메타명령이나 다른 문장을 끼워 넣지 못하게 한다
 use std::collections::HashSet;
 
@@ -22,8 +22,9 @@ pub(super) const ROUTINE_HEAD: &str = "SET check_function_bodies = false;";
 pub(super) fn finish(drafts: Vec<Draft>, evidence: &SchemaEvidence) -> Vec<Statement> {
     let checked: Vec<Draft> = (drafts.into_iter())
         .map(|d| hold_without_evidence(d, evidence))
-        .map(hold_unsafe)
+        // 다 읽지 못한 원문은 안전 검사 전에 그 이유로 돌린다 (원문 글이 검사를 어겨도 이유는 이것이다)
         .map(|d| if d.unread { d.held(UNREAD_REASON) } else { d })
+        .map(hold_unsafe)
         .collect();
     let held_bundles: HashSet<String> = (checked.iter())
         .filter(|d| is_manual(&d.st.body))
@@ -41,7 +42,8 @@ pub(super) fn finish(drafts: Vec<Draft>, evidence: &SchemaEvidence) -> Vec<State
 fn hold_without_evidence(d: Draft, evidence: &SchemaEvidence) -> Draft {
     let suspect = evidence.objects.contains(&d.st.object);
     let holds = (d.absent && holds_absence_drops(evidence)) || suspect;
-    if !holds || d.st.body.comment {
+    // 이미 수동인 부재 기반 문장(확장 지우기 등)은 글은 두고 표시만 단다 (held 는 주석 문장을 바꾸지 않는다)
+    if !holds {
         return d;
     }
     let why = evidence.reason.as_deref().unwrap_or(UNKNOWN_REASON);
@@ -64,7 +66,8 @@ fn hold_unsafe(d: Draft) -> Draft {
 }
 
 /// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,
-/// 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없다. 문자열은 standard_conforming_strings = on 으로 읽는다
+/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없다.
+/// 문자열은 standard_conforming_strings = on 으로 읽는다
 pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
     let text = format!("{sql};");
     let s = scan(&text);
@@ -76,7 +79,14 @@ pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
         [head, _] => routine && head.text == ROUTINE_HEAD,
         _ => false,
     };
-    shape && !has_stray_backslash(&text)
+    shape && !has_control_char(&text) && !has_stray_backslash(&text)
+}
+
+/// 탭·줄바꿈 밖의 제어 문자(U+0000–U+001F, U+007F). td-export 출력에는 없다 — PG·psql 이 `\r` 로 주석을 끝내고
+/// psql 이 줄의 NUL 뒤를 버려, 읽는 쪽마다 문장 경계가 달라진다
+fn has_control_char(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_ascii_control() && c != '\t' && c != '\n')
 }
 
 fn has_stray_backslash(text: &str) -> bool {
@@ -120,6 +130,27 @@ mod tests {
             "ALTER TABLE t ALTER COLUMN c SET DEFAULT E'a\\'b'",
             false
         ));
+    }
+
+    /// 수정 1차 C1: PG·psql 은 `--` 주석을 `\r` 에서도 끝내고, psql 은 줄의 NUL 뒤를 버린다. 제어 문자는 탭·줄바꿈만 된다
+    #[test]
+    fn control_characters_never_execute() {
+        let view = |body: &str| format!("CREATE VIEW \"s\".\"v\" AS\n{body}");
+        assert!(!is_safe(
+            &view(" SELECT 2 AS z -- note\r; DROP TABLE s.t; --\n"),
+            false
+        ));
+        assert!(!is_safe(
+            &view(" SELECT 1 AS y -- note\r\\! echo pwned\n"),
+            false
+        ));
+        assert!(!is_safe(
+            &view(" SELECT 'a' AS y, \0'\n\\! echo pwned\n' AS z"),
+            false
+        ));
+        assert!(!is_safe("COMMENT ON TABLE t IS 'a\x0bb'", false));
+        assert!(!is_safe("COMMENT ON TABLE t IS 'a\x7fb'", false));
+        assert!(is_safe("COMMENT ON TABLE t IS 'a\tb\nc'", false));
     }
 
     #[test]

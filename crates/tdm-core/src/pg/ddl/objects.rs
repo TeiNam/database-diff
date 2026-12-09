@@ -328,8 +328,9 @@ fn sequence(ctx: &Ctx, c: &Change<PgSequence>) -> Vec<Draft> {
                     options.join(" ")
                 ))
             });
-            // 지울 테이블·컬럼이 시퀀스를 함께 지우기 전에 소유를 푼다
-            let disown = (a.owned_by.is_some() && b.owned_by.is_none()).then(|| {
+            // 소유가 바뀌면 먼저 푼다: 8단계의 DROP COLUMN·DROP TABLE 이 옛 소유 시퀀스를 함께 지우기 때문이다.
+            // 새 소유는 sequence_owners 가 테이블 변경 뒤에 단다
+            let disown = (a.owned_by.is_some() && a.owned_by != b.owned_by).then(|| {
                 draft(format!(
                     "ALTER SEQUENCE {} OWNED BY NONE",
                     ctx.name(&b.name)

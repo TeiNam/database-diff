@@ -16,6 +16,8 @@ const SERIAL_REASON: &str = "serial(기본값 시퀀스) ↔ identity 전환은 
 const IDENTITY_REASON: &str = "identity 시퀀스 이름·옵션 글을 읽지 못해 자동으로 만들지 않습니다";
 const VIRTUAL_REASON: &str =
     "VIRTUAL 생성 컬럼을 일반 컬럼으로 바꾸면 값을 잃으므로 자동으로 만들지 않습니다";
+const TO_GENERATED_REASON: &str =
+    "일반 컬럼을 생성 컬럼으로 바꾸려면 컬럼을 지우고 다시 만들어야 해 지금 값이 사라집니다";
 /// identity 시퀀스 옵션 (td-export 출력 순서)
 const SEQUENCE_OPTIONS: [&str; 5] = [
     "START WITH",
@@ -63,10 +65,10 @@ enum Generated {
     Same,
     /// STORED 생성 컬럼을 일반 컬럼으로 (값을 지킨다, PG13+)
     DropExpression,
-    /// 지웠다가 다시 더한다 (계산 값이라 잃는 데이터가 없다)
+    /// 생성 컬럼끼리: 지웠다가 다시 더한다 (계산 값이라 잃는 데이터가 없다)
     Recreate,
-    /// VIRTUAL → 일반: 값이 없다
-    Manual,
+    /// 값을 잃으므로 수동 (VIRTUAL → 일반, 일반 → 생성)
+    Manual(&'static str),
 }
 
 fn generated(c: &Change<PgColumn>) -> Generated {
@@ -78,14 +80,18 @@ fn generated(c: &Change<PgColumn>) -> Generated {
     }
     match (&x.generated, &y.generated) {
         (Some(g), None) if g.stored => Generated::DropExpression,
-        (Some(_), None) => Generated::Manual,
-        _ => Generated::Recreate,
+        (Some(_), None) => Generated::Manual(VIRTUAL_REASON),
+        (None, Some(_)) => Generated::Manual(TO_GENERATED_REASON),
+        (Some(_), Some(_)) => Generated::Recreate,
+        (None, None) => Generated::Same,
     }
 }
 
-pub(super) fn changes(t: &Table) -> Vec<Draft> {
+/// 바뀐 컬럼. `regenerated` 면 생성식을 다시 만드는 컬럼만 낸다 — 새 식이 이번에 더하는 컬럼을 쓸 수 있어 컬럼 더하기 뒤에 온다
+pub(super) fn changes(t: &Table, regenerated: bool) -> Vec<Draft> {
     (t.d.columns.iter())
         .filter(|c| matches!(c.op, Op::Modify | Op::Rename) && !c.fields.is_empty())
+        .filter(|c| (generated(c) == Generated::Recreate) == regenerated)
         .flat_map(|c| change(t, c))
         .collect()
 }
@@ -108,16 +114,24 @@ fn change(t: &Table, c: &Change<PgColumn>) -> Vec<Draft> {
         || (x.identity.is_some() && y.identity.is_none() && y.default.is_some());
     let body = match generated(c) {
         _ if serial && has(c, "identity") => vec![hint(SERIAL_REASON)],
-        Generated::Manual => vec![hint(VIRTUAL_REASON)],
+        Generated::Manual(reason) => vec![hint(reason)],
         Generated::Recreate => recreate(t, c, y),
         plan => {
             let drop_expression =
                 (plan == Generated::DropExpression).then(|| t.draft(alter("DROP EXPRESSION")));
-            drop_expression
-                .into_iter()
+            // identity 를 빼면 DROP IDENTITY 가 DROP NOT NULL 보다 먼저다 (PG 는 identity 컬럼의 DROP NOT NULL 을 거부한다).
+            // 더할 때는 SET NOT NULL 이 먼저다
+            let identity = identity(c, x, y, &alter, t, &hint);
+            let (early, late) = if y.identity.is_none() {
+                (identity, vec![])
+            } else {
+                (vec![], identity)
+            };
+            (drop_expression.into_iter())
+                .chain(early)
                 .chain(retype(t, c, x, y, &alter))
                 .chain(not_null(t, c, x, y, &alter))
-                .chain(identity(c, x, y, &alter, t, &hint))
+                .chain(late)
                 .collect()
         }
     };
