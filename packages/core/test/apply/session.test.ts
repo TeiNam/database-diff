@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src/apply';
+import { applyScript, type ApplyResult } from '../../src';
 import { applySet } from '../../src/apply/session';
 import { initialState, type State } from '../../src/apply/state';
 import { ApplyFailure, DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT } from '../../src/apply/types';

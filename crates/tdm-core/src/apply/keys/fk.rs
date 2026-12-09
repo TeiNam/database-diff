@@ -14,7 +14,7 @@ use crate::apply::limits::{assert_foreign_key_count, assert_key_count};
 use crate::apply::normalize_mysql::{
     base_type, effective_collation, is_charset_type, is_int_type, table_charset,
 };
-use crate::apply::state::{IndexProvenance, State, find_column, find_table};
+use crate::apply::state::{IndexProvenance, State, find_column, find_table, need_column};
 use crate::apply::types::{ConstraintItem, FkItem, RE_EXPORT, fail};
 use crate::apply::unknown_session::fail_fk_check;
 use crate::error::CoreError;
@@ -159,14 +159,26 @@ fn check_set_null(
     if !is_set_null_fk(fk) {
         return Ok(());
     }
-    let not_null = columns
-        .iter()
-        .filter_map(|n| find_column(&t.columns, n))
-        .find(|c| !c.nullable);
-    match not_null {
+    match first_column_where(&t.columns, columns, |c| !c.nullable)? {
         Some(c) => fail(set_null_on_not_null(&c.name, name)),
         None => Ok(()),
     }
+}
+
+/// TS `names.map((n) => findColumn(t, n)!).find(pred)`: 차례대로 보다 맞는 컬럼보다 없는 컬럼을 먼저 만나면 TS 는 TypeError 다 —
+/// 손으로 고친 덤프(없는 컬럼을 가리키는 FK)로만 닿아 경계 오류(kind Error)로 낸다 (Task 11 리뷰 판정)
+fn first_column_where<'c>(
+    columns: &'c [Column],
+    names: &[String],
+    pred: impl Fn(&Column) -> bool,
+) -> Result<Option<&'c Column>, CoreError> {
+    for n in names {
+        let c = need_column(columns, n)?;
+        if pred(c) {
+            return Ok(Some(c));
+        }
+    }
+    Ok(None)
 }
 
 fn set_null_on_not_null(column: &str, fk_name: &str) -> String {
@@ -179,11 +191,9 @@ fn set_null_on_not_null(column: &str, fk_name: &str) -> String {
 /// not_null_before: 이 문장 앞에 이미 NOT NULL 이던 컬럼 (소문자, 이 문장에서 바뀐 이름) — CREATE TABLE 은 비워 둔다
 pub fn check_set_null_fks(t: &Table, not_null_before: &IndexSet<String>) -> Result<(), CoreError> {
     for fk in t.foreign_keys.iter().filter(|f| is_set_null_fk(f)) {
-        let column = fk
-            .columns
-            .iter()
-            .filter_map(|n| find_column(&t.columns, n))
-            .find(|c| !c.nullable && !not_null_before.contains(&c.name.to_lowercase()));
+        let column = first_column_where(&t.columns, &fk.columns, |c| {
+            !c.nullable && !not_null_before.contains(&c.name.to_lowercase())
+        })?;
         if let Some(c) = column {
             return fail(set_null_on_not_null(&c.name, &fk.name));
         }
@@ -191,18 +201,17 @@ pub fn check_set_null_fks(t: &Table, not_null_before: &IndexSet<String>) -> Resu
     Ok(())
 }
 
-/// ALTER TABLE 의 문장 끝 검사: 이 문장에서 NOT NULL 이 된 컬럼과 이 문장이 더한 컬럼을 본다. renamed: 이 문장에서 바뀐 컬럼 이름 (소문자 옛 이름 → 새 이름).
+/// ALTER TABLE 의 문장 끝 검사: 이 문장에서 NOT NULL 이 된 컬럼과 이 문장이 더한 컬럼을 본다. before_columns: 문장 앞 컬럼, renamed: 이 문장에서 바뀐 컬럼 이름 (소문자 옛 이름 → 새 이름).
 /// SET NULL FK 가 없으면 볼 것이 없다 — 컬럼이 많은 테이블에서 문장마다 컬럼을 훑지 않는다 (리뷰 4회차 M-2)
 pub fn check_now_not_null(
-    before: &Table,
+    before_columns: &[Column],
     t: &Table,
     renamed: &IndexMap<String, String>,
 ) -> Result<(), CoreError> {
     if !t.foreign_keys.iter().any(is_set_null_fk) {
         return Ok(());
     }
-    let not_null_before = before
-        .columns
+    let not_null_before = before_columns
         .iter()
         .filter(|c| !c.nullable)
         .map(|c| {
@@ -237,9 +246,7 @@ fn parent_columns(
         return fail("FK 컬럼 수와 참조 컬럼 수가 다릅니다 (MySQL 1239)");
     }
     for (n, b) in columns.iter().zip(&refs) {
-        let Some(a) = find_column(&child.columns, n) else {
-            continue;
-        };
+        let a = need_column(&child.columns, n)?;
         if !fk_compatible(st, child, a, parent, b)? {
             return fail(format!(
                 "FK 컬럼 `{}` 과 참조 컬럼 `{}` 의 타입·문자셋이 맞지 않습니다 (MySQL 3780)",
@@ -436,7 +443,7 @@ pub fn add_keys(
     let mut taken = FkNames::new(st, &t);
     let mut self_refs: Vec<ForeignKey> = Vec::new();
     let mut next = Table {
-        indexes: plan.kept_indexes(&t),
+        indexes: plan.kept_indexes(t.indexes),
         ..t
     };
     for (k, item) in items.iter().enumerate() {

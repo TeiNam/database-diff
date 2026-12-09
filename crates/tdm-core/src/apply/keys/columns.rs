@@ -2,6 +2,7 @@
 //! 문장이 이어지면 문장마다 컬럼을 다시 훑지 않는다, 리뷰 4회차 M-2). Rust 모델에는 배열의 정체성이 없어 테이블 이름마다 자리 표를 두고, 찾을 때마다 그 자리
 //! 컬럼의 이름을 견줘 표가 맞는지 본다. 맞지 않거나 없으면 이 조회에서 한 번만 다시 만든다 (다시 만든 뒤의 없음은 정말 없다).
 //! 컬럼이 그대로인 문장은 조회마다 O(1), 컬럼을 바꾼 문장만 O(컬럼) 한 번이다 (판정 12. state::columns_by_name 은 부를 때마다 만든다)
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -40,7 +41,7 @@ impl<'c> ColumnLookup<'c> {
     /// 이름(대소문자 무시)이 같은 첫 컬럼의 자리.
     /// shortcut: 표를 만든 뒤 같은 이름 컬럼이 앞에 더 생기면(MySQL 1060 이라 모델에 없다) 뒤의 것을 준다, 중복 컬럼을 받게 되면 늘 다시 만든다
     pub fn position(&mut self, name: &str) -> Option<usize> {
-        let key = name.to_lowercase();
+        let key = lower(name);
         if let Some(at) = self.cached(&key) {
             return Some(at);
         }
@@ -60,7 +61,7 @@ impl<'c> ColumnLookup<'c> {
     fn cached(&self, key: &str) -> Option<usize> {
         let at = *self.positions.as_ref()?.get(key)?;
         let column = self.columns.get(at)?;
-        (column.name.to_lowercase() == key).then_some(at)
+        (lower(&column.name) == key).then_some(at)
     }
 
     fn rebuild(&mut self) {
@@ -81,6 +82,17 @@ impl<'c> ColumnLookup<'c> {
         }
         self.positions = Some(positions);
         self.is_fresh = true;
+    }
+}
+
+/// to_lowercase 와 같다. ASCII 대문자가 없는 ASCII 이름은 빌려 쓴다 — 키 파트마다 찾을 때 문자열을 만들지 않는다
+fn lower(name: &str) -> Cow<'_, str> {
+    match name
+        .bytes()
+        .any(|b| !b.is_ascii() || b.is_ascii_uppercase())
+    {
+        true => Cow::Owned(name.to_lowercase()),
+        false => Cow::Borrowed(name),
     }
 }
 

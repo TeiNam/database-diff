@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src/apply';
+import { applyScript, type ApplyResult } from '../../src';
 import { ADJACENT_NATIVE_FUNCTIONS, callsNativeFunction, NATIVE_FUNCTIONS } from '../../src/apply/native-functions';
 import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';

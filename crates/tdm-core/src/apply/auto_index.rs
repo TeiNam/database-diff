@@ -79,19 +79,27 @@ impl<'t> Candidates<'t> {
         }
     }
 
-    /// 후보 인덱스의 자리. FK 컬럼이 비었으면 없다 (TS 는 TypeError — 정의 파서가 빈 목록을 막는다, 판정 2)
-    fn of(&mut self, fk: &ForeignKey) -> Option<usize> {
-        let first = fk.columns.first()?.to_lowercase();
-        let list = self.by_first.get(&first)?;
+    /// 후보 인덱스의 자리. FK 컬럼이 비면 TS 는 TypeError(`fk.columns[0]`) 다 — 손으로 고친 덤프의 `FOREIGN KEY ()` 로 닿으므로
+    /// (parse-table.ts 가 0개로 받는다) 경계 오류(kind Error)로 낸다 (Task 11 리뷰 판정, 판정 2)
+    fn of(&mut self, fk: &ForeignKey) -> Result<Option<usize>, CoreError> {
+        let Some(first) = fk.columns.first() else {
+            return Err(CoreError::error(format!(
+                "FK `{}` 에 컬럼이 없습니다",
+                fk.name
+            )));
+        };
+        let Some(list) = self.by_first.get(&first.to_lowercase()) else {
+            return Ok(None);
+        };
         let exact: Vec<usize> = list
             .iter()
             .copied()
             .filter(|&k| is_plain_key_on(&self.t.indexes[k], &fk.columns))
             .collect();
-        match exact[..] {
+        Ok(match exact[..] {
             [k] if self.sole(k) => Some(k),
             _ => None,
-        }
+        })
     }
 
     fn sole(&mut self, k: usize) -> bool {
@@ -115,7 +123,7 @@ impl<'t> Candidates<'t> {
 pub fn classify_fk_indexes(
     t: &Table,
     known: Option<&IndexMap<String, IndexProvenance>>,
-) -> FkAutoIndexes {
+) -> Result<FkAutoIndexes, CoreError> {
     let provenance = |name: &str| known.and_then(|k| k.get(&name.to_lowercase()).copied());
     let mut generated: IndexSet<String> = t
         .indexes
@@ -124,11 +132,11 @@ pub fn classify_fk_indexes(
         .map(|i| i.name.to_lowercase())
         .collect();
     if t.foreign_keys.is_empty() {
-        return FkAutoIndexes { generated };
+        return Ok(FkAutoIndexes { generated });
     }
     let mut candidates = Candidates::new(t);
     for fk in &t.foreign_keys {
-        let Some(k) = candidates.of(fk) else {
+        let Some(k) = candidates.of(fk)? else {
             continue;
         };
         let name = &t.indexes[k].name;
@@ -136,7 +144,7 @@ pub fn classify_fk_indexes(
             generated.insert(name.to_lowercase());
         }
     }
-    FkAutoIndexes { generated }
+    Ok(FkAutoIndexes { generated })
 }
 
 struct KeyCandidate<'a> {
@@ -250,11 +258,12 @@ pub struct AutoKeyPlan {
 }
 
 impl AutoKeyPlan {
-    /// kept 의 인덱스 (TS `plan.kept`)
-    pub fn kept_indexes(&self, t: &Table) -> Vec<Index> {
+    /// kept 의 인덱스 (TS `plan.kept`). indexes: plan 을 만든 테이블의 인덱스 — 옮겨 담는다 (문장마다 키를 복사하지 않는다)
+    pub fn kept_indexes(&self, indexes: Vec<Index>) -> Vec<Index> {
+        let mut slots: Vec<Option<Index>> = indexes.into_iter().map(Some).collect();
         self.kept
             .iter()
-            .filter_map(|&k| t.indexes.get(k).cloned())
+            .filter_map(|&k| slots.get_mut(k)?.take())
             .collect()
     }
 }
@@ -358,7 +367,12 @@ pub fn rename_provenance(st: &mut State, table: &str, from: &str, to: &str) {
 
 /// 문장이 끝난 테이블(t)의 출처 표를 다시 만든다: 남은 인덱스만 두고, 이 문장이 정한 값이 먼저며, 없으면 문장 시작에 가린 분류(flagged)를 굳힌다.
 /// 그래도 모르는 채 FK 를 받치는 인덱스는 user 로 적는다 (이미 있던 인덱스가 받쳐 자동 키를 만들지 않았다면 FK 가 만든 것으로 오해하지 않게)
-pub fn sync_provenance(st: &mut State, table: &str, t: &Table, flagged: &FkAutoIndexes) {
+pub fn sync_provenance(
+    st: &mut State,
+    table: &str,
+    t: &Table,
+    flagged: &FkAutoIndexes,
+) -> Result<(), CoreError> {
     let current = table_provenance(st, table);
     let mut known: IndexMap<String, IndexProvenance> = IndexMap::new();
     for i in &t.indexes {
@@ -374,7 +388,7 @@ pub fn sync_provenance(st: &mut State, table: &str, t: &Table, flagged: &FkAutoI
     if !t.foreign_keys.is_empty() {
         let mut candidates = Candidates::new(t);
         for fk in &t.foreign_keys {
-            let Some(k) = candidates.of(fk) else {
+            let Some(k) = candidates.of(fk)? else {
                 continue;
             };
             let key = t.indexes[k].name.to_lowercase();
@@ -384,6 +398,7 @@ pub fn sync_provenance(st: &mut State, table: &str, t: &Table, flagged: &FkAutoI
         }
     }
     st.origins.provenance.insert(table.to_owned(), known);
+    Ok(())
 }
 
 #[cfg(test)]

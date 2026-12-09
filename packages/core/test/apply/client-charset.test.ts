@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyOptions, type ApplyResult } from '../../src/apply';
+import { applyScript, type ApplyOptions, type ApplyResult } from '../../src';
 import { RE_EXPORT } from '../../src/apply/types';
 import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';

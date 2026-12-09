@@ -46,6 +46,7 @@ fn order_with_context(keys: &[&str]) -> Result<String, String> {
     let t = model_of(keys);
     let ctx = KeyOrderContext {
         before: &t,
+        before_columns: &t.columns,
         existing: t.indexes.len(),
         renames: &[],
     };
@@ -378,6 +379,7 @@ fn sort_indexes_follows_renames_back() {
     let renames = [rename("ub", "uq"), rename("uq", "uz")];
     let ctx = KeyOrderContext {
         before: &before,
+        before_columns: &before.columns,
         existing: t.indexes.len(),
         renames: &renames,
     };
@@ -402,6 +404,7 @@ fn sort_indexes_refuses_when_expression_columns_changed() {
     let t = retype(&before, "a_nn", "bigint");
     let ctx = KeyOrderContext {
         before: &before,
+        before_columns: &before.columns,
         existing: t.indexes.len(),
         renames: &[],
     };
@@ -417,6 +420,7 @@ fn sort_indexes_treats_keys_after_existing_as_new() {
     let (before, _) = renamed_ub();
     let ctx = KeyOrderContext {
         before: &before,
+        before_columns: &before.columns,
         existing: 1,
         renames: &[],
     };

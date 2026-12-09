@@ -22,7 +22,7 @@ export * from './migration-flow';
 export * from './apply';
 
 // Rust(WASM)로 옮긴 공개 함수: 위 export * 보다 우선한다. 영역마다 한 줄
-export { resolveDefaults } from './rust/apply';
+export { applyScript, resolveDefaults } from './rust/apply';
 export { canonicalJson } from './rust/canonical';
 export { commentLine } from './rust/comment-text';
 export { generateDdl, objectStatements, renderDdl, statementHeader, statementText } from './rust/ddl';

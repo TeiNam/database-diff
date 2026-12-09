@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as core from '../src';
-import { applyScript } from '../src/apply';
+import { applyScript } from '../src';
 import type { Routine, RoutineCharacteristics, SchemaModel } from '../src/model';
 import { diffSchemas, printRoutine } from '../src';
 import { isDefaultCharacteristic, ROUTINE_DEFAULTS } from '../src/routine-defaults';

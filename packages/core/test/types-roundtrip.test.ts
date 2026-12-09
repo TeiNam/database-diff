@@ -1,12 +1,12 @@
 // Rust 경계 타입(crates/tdm-core 의 serde 타입)이 TS 값을 잃지 않는지 본다. TS 구현이 실제 픽스처로 만든 값을 __roundtrip_for_test 로
 // 그 타입으로 읽고 다시 써서, 그림자 비교 기준(sameShadowValue)으로 같아야 한다. TS 구현은 index 의 래퍼가 아니라 모듈 경로로 부른다
-// (Rust 로 옮긴 공개 함수 suggestTarget·diffSchemas·parseSqlDump·parseDmsMapping·buildMigrationFlow·flowRenameMappings·parseMdDump·generateDdl·holdAllStatements 는 '../src' 래퍼로 불러 그림자 비교도 받는다).
+// (Rust 로 옮긴 공개 함수 suggestTarget·diffSchemas·parseSqlDump·parseDmsMapping·buildMigrationFlow·flowRenameMappings·parseMdDump·generateDdl·holdAllStatements·applyScript 는 '../src' 래퍼로 불러 그림자 비교도 받는다).
 // TS 구현을 지우는 Task 14 에서 이 파일도 지운다
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildMigrationFlow, diffSchemas, flowRenameMappings, generateDdl, holdAllStatements, MAPPING_CONFLICT, MAX_DMS_RULES, MYSQL_DEFAULTS, parseDmsMapping, parseMdDump, parseSqlDump, type RenameMapping, suggestTarget, UNIDENTIFIED_NAME, UNVERIFIED_PREFIX } from '../src';
-import { applyScript, type ApplyOptions, type ApplyResult } from '../src/apply';
+import { applyScript, type ApplyOptions, type ApplyResult } from '../src';
 // NaN 경우만 TS 구현을 부른다: TS 메모리의 NaN 이 경계 타입에서 null 이 되는지 보려면 TS 값이 필요하다 (래퍼는 이미 null 을 돌려준다)
 import { parseSqlDump as tsParseSqlDump } from '../src/parse-dump';
 import { callRust } from '../src/rust/runtime';

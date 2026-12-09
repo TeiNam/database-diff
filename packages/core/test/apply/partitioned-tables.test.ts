@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
+import { applyScript } from '../../src';
 import type { SchemaModel } from '../../src/model';
 import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';

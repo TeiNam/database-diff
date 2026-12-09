@@ -1,26 +1,23 @@
-//! 테스트 하네스: apply/index.ts 의 applyScript·applyStatement·applyTokens 가 이 모듈들(version_comment·client_comment·unicode_space·
-//! delimiter_command·object_stmt)을 부르는 차례를 그대로 돈다. 다른 모듈의 검사(assertSameBackslashMode·assertModeIndependentText·assertOneStatement …)와
-//! 처리기(ALTER·SET·CREATE TABLE …)는 빼고, 루틴·뷰 문장만 적용한다 (apply_objects). TS 쪽 같은 하네스는 /tmp/rust-core-t12/probe/harness.ts 다
-use crate::apply::client_comment::{
-    assert_comments_read_as_lexed, assert_hints_read_as_lexed, assert_no_command_in_skipped,
-    hint_command_after_last,
-};
-use crate::apply::delimiter_command::{assert_client_delimiters, assert_commands_read_by_both};
+//! 테스트 하네스: apply/mod.rs 의 apply_script 차례로 문장을 나누고 문장마다 실제 검사(apply::check_statement — TS applyStatement 의 앞부분)를 부른다.
+//! 처리기(ALTER·SET·CREATE TABLE …)는 다른 모듈의 것이라 빼고 루틴·뷰 문장만 적용하며 (apply_objects), 세션 값은 상태(st.sql_mode …)에 바로 둔다.
+//! 실제 apply_script 와 견주는 것은 TS 테스트('../src' 의 그림자 모드)와 apply/tests.rs 의 TS 값 표다
+use crate::apply::client_comment::hint_command_after_last;
 use crate::apply::object_stmt::{create_routine, drop_routine, drop_view, is_create_routine};
 use crate::apply::state::test_support::empty_state;
 use crate::apply::state::{State, initial_state};
 use crate::apply::types::{DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT};
-use crate::apply::unicode_space::{assert_ascii_spaces, assert_leading_spaces};
 use crate::apply::version_comment::{
-    Region, after_previous, assert_no_stray_close, executed_text, hidden_after_last,
-    is_joined_close, is_op, leading_skipped_comments, skipped_comments,
+    Region, hidden_after_last, leading_skipped_comments, skipped_comments,
+};
+use crate::apply::{
+    check_statement as check_real, normalize_script, without_comment_end,
+    without_trailing_semicolons,
 };
 use crate::cursor::{Cursor, line_of};
 use crate::error::CoreError;
-use crate::js::{Pos, js_trim_end};
-use crate::lexer::{Token, tokenize_with};
+use crate::lexer::Token;
 use crate::model::SchemaModel;
-use crate::parse_dump::{ApplyStatement, parse_sql_dump, split_for_apply, string_rules};
+use crate::parse_dump::{ApplyStatement, parse_sql_dump, split_for_apply};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -45,58 +42,24 @@ pub struct Checked {
     pub tokens: Vec<Token>,
 }
 
-/// TS applyStatement 의 앞부분 (이 모듈들의 검사만, 같은 차례)
-pub fn check_statement(script: &str, s: &ApplyStatement) -> Result<Checked, CoreError> {
-    let leading = leading_skipped_comments(script, s)?;
-    assert_commands_read_by_both(script, &s.leading.commands)?;
-    assert_leading_spaces(script, s, &leading)?;
-    assert_client_delimiters(script, &s.leading.commands)?;
-    let after = |at: Pos| after_previous(script, at);
-    let before = |at: Pos| {
-        if at.utf16 < s.offset.utf16 {
-            after_previous(script, at)
-        } else {
-            String::new()
-        }
-    };
-    assert_hints_read_as_lexed(script, &s.leading.notes.hints, after)?;
-    assert_comments_read_as_lexed(script, &s.leading.notes.comments, after)?;
-    let skipped = skipped_comments(script, s)?;
-    assert_hints_read_as_lexed(script, &s.notes.hints, before)?;
-    assert_comments_read_as_lexed(script, &s.notes.comments, before)?;
-    let executed = executed_text(s, &skipped);
-    let nbe = s.statement.no_backslash_escapes;
-    let written = tokenize_with(&s.statement.ddl, string_rules(nbe))?;
-    assert_no_command_in_skipped(script, s, &written, &skipped)?;
-    assert_no_stray_close(s, &written)?;
-    let tokens = if executed == s.statement.ddl {
-        written
-    } else {
-        tokenize_with(&executed, string_rules(nbe))?
-    };
-    assert_ascii_spaces(script, s, &skipped, &tokens)?;
+/// 실제 검사(apply::check_statement)를 부른다. 탐침 표가 보는 건너뛰는 실행 주석 자리는 그 검사를 지난 뒤 다시 구한다 (같은 값이다)
+pub fn check_statement(st: &State, script: &str, s: &ApplyStatement) -> Result<Checked, CoreError> {
+    let checked = check_real(st, script, s)?;
     Ok(Checked {
-        leading,
-        skipped,
-        executed,
-        tokens,
+        leading: leading_skipped_comments(script, s)?,
+        skipped: skipped_comments(script, s)?,
+        executed: checked.executed,
+        tokens: checked.tokens,
     })
 }
 
-/// TS applyScript 의 원문 정리: 맨 앞 BOM 하나를 떼고 CRLF 를 '\n' 으로 읽는다
-pub fn normalize(script: &str) -> String {
-    script
-        .strip_prefix('\u{FEFF}')
-        .unwrap_or(script)
-        .replace("\r\n", "\n")
-}
-
-/// TS applyScript 의 차례: 나누고, 문장마다 검사한 뒤 apply 로 적용하고, 마지막 문장 뒤의 숨은 실패를 본다
+/// apply_script 의 차례: 나누고, 문장마다 검사한 뒤 apply 로 적용하고, 마지막 문장 뒤의 숨은 실패를 본다
 pub fn run_script(
+    st: &mut State,
     script: &str,
-    mut apply: impl FnMut(&ApplyStatement, &Checked) -> Result<(), CoreError>,
+    mut apply: impl FnMut(&mut State, &ApplyStatement, &Checked) -> Result<(), CoreError>,
 ) -> Result<Vec<Checked>, Failure> {
-    let text = normalize(script);
+    let text = normalize_script(script);
     let split = split_for_apply(&text).map_err(|e| Failure {
         index: 0,
         line: 1,
@@ -104,8 +67,8 @@ pub fn run_script(
     })?;
     let mut checked = Vec::with_capacity(split.statements.len());
     for (i, s) in split.statements.iter().enumerate() {
-        let one = check_statement(&text, s)
-            .and_then(|c| apply(s, &c).map(|()| c))
+        let one = check_statement(st, &text, s)
+            .and_then(|c| apply(st, s, &c).map(|()| c))
             .map_err(|e| Failure {
                 index: i + 1,
                 line: s.statement.line,
@@ -131,19 +94,6 @@ pub fn run_script(
     Ok(checked)
 }
 
-/// TS withoutCommentEnd: 문장 끝에 붙은 '*' '/' 는 문장을 감싼 실행 주석의 끝으로 보고 토큰과 원문에서 함께 뗀다
-fn without_comment_end<'a>(statement: &'a str, toks: &'a [Token]) -> (&'a str, &'a [Token]) {
-    if let [rest @ .., star, slash] = toks
-        && is_joined_close(star, slash)
-    {
-        return (
-            js_trim_end(statement.get(..star.bs).unwrap_or_default()),
-            rest,
-        );
-    }
-    (statement, toks)
-}
-
 /// TS applyTokens 의 루틴·뷰 문장 (DROP VIEW·DROP FUNCTION·PROCEDURE·CREATE FUNCTION·PROCEDURE). 다른 문장은 다른 모듈의 처리기라 건너뛴다
 pub fn apply_objects(st: &mut State, s: &ApplyStatement, c: &Checked) -> Result<(), CoreError> {
     if c.tokens.is_empty() {
@@ -154,12 +104,7 @@ pub fn apply_objects(st: &mut State, s: &ApplyStatement, c: &Checked) -> Result<
     if is_create_routine(routine) {
         return create_routine(st, routine, nbe);
     }
-    let end = c
-        .tokens
-        .iter()
-        .rposition(|t| !is_op(t, ";"))
-        .map_or(0, |k| k + 1);
-    let (ddl, toks) = without_comment_end(&c.executed, c.tokens.get(..end).unwrap_or_default());
+    let (ddl, toks) = without_comment_end(&c.executed, without_trailing_semicolons(&c.tokens));
     let mut cur = Cursor::new(toks, ddl);
     if cur.accept_word(&["DROP", "VIEW"]) {
         return drop_view(st, &mut cur);
@@ -187,7 +132,7 @@ pub fn shop_state() -> State {
 
 /// st 에 스크립트를 적용한다 (루틴·뷰 문장만)
 pub fn apply_to(st: &mut State, script: &str) -> Result<Vec<Checked>, Failure> {
-    run_script(script, |s, c| apply_objects(st, s, c))
+    run_script(st, script, apply_objects)
 }
 
 /// 받는 스크립트: 문장마다 MySQL 이 실행하는 글
@@ -250,17 +195,18 @@ fn regions_json(regions: &[Region]) -> Value {
         .collect()
 }
 
-/// TS 탐침(probe/harness.ts probe)과 같은 모양: 나누기 실패, 또는 문장마다(멈추지 않고) 검사 결과와 마지막 문장 뒤의 숨은 실패. 자리는 UTF-16 이다
+/// TS 탐침(probe/harness.ts probe)과 같은 모양: 나누기 실패, 또는 문장마다(멈추지 않고, 빈 스키마의 처음 세션으로) 검사 결과와 마지막 문장 뒤의 숨은 실패. 자리는 UTF-16 이다
 pub fn probe_json(script: &str) -> Value {
-    let text = normalize(script);
+    let text = normalize_script(script);
     let split = match split_for_apply(&text) {
         Ok(split) => split,
         Err(e) => return json!({ "split": [e.kind, e.message] }),
     };
+    let st = empty_state();
     let statements: Vec<Value> = split
         .statements
         .iter()
-        .map(|s| match check_statement(&text, s) {
+        .map(|s| match check_statement(&st, &text, s) {
             Ok(c) => json!({ "ok": {
                 "leading": regions_json(&c.leading),
                 "skipped": regions_json(&c.skipped),

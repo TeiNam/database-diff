@@ -489,6 +489,12 @@ pub fn find_column<'c>(columns: &'c [Column], name: &str) -> Option<&'c Column> 
     columns.iter().find(|c| same_name(&c.name, name))
 }
 
+/// TS `findColumn(t, name)!`: 정의가 가리키는 컬럼이 모델에 없으면 TS 는 TypeError 다. 손으로 고친 덤프로만 닿아 경계 오류(kind Error)로 낸다 (Task 11 리뷰 판정, 판정 2)
+pub fn need_column<'c>(columns: &'c [Column], name: &str) -> Result<&'c Column, CoreError> {
+    find_column(columns, name)
+        .ok_or_else(|| CoreError::error(format!("모델에 컬럼 `{name}` 이 없습니다")))
+}
+
 /// 컬럼 이름(소문자) → 컬럼. 같은 이름이 둘이면 앞의 것 (find_column 과 같다). 키 파트마다 컬럼을 찾는 곳은 이 표를 쓴다.
 /// shortcut: TS 는 같은 컬럼 배열이면 만든 표를 다시 쓰는데(WeakMap) 여기서는 부를 때마다 만든다 — 컬럼은 1017개까지라 문장마다 O(컬럼)이다
 pub fn columns_by_name(columns: &[Column]) -> HashMap<String, &Column> {
@@ -531,19 +537,44 @@ pub fn need_table<'s>(st: &'s State, name: &str) -> Result<&'s Table, CoreError>
     Ok(t)
 }
 
+/// need_table 의 테이블을 꺼낸다 (ALTER·RENAME TABLE 이 고친 뒤 replace_table 로 되돌린다 — 사본을 만들지 않는다, 판정 12). 그 자리에는 이름·종류·FK 만 남긴다:
+/// 꺼낸 동안 st.model 에서 이 테이블을 읽는 것은 이름(table_index)과 옛 FK(FkNames·replace_table 의 개수·자기 참조 FK 의 자식 검사)뿐이다.
+/// 꺼낸 뒤 실패하면 되돌려 놓지 않는다 — apply_script 는 실패한 상태를 통째로 버린다
+pub fn take_table(st: &mut State, name: &str) -> Result<Table, CoreError> {
+    need_table(st, name)?;
+    let Some(slot) = table_index(st, name).and_then(|at| st.model.tables.get_mut(at)) else {
+        return fail(format!("테이블 `{name}` 이 없습니다 (MySQL 1146)"));
+    };
+    let stub = Table {
+        kind: slot.kind,
+        name: slot.name.clone(),
+        columns: Vec::new(),
+        indexes: Vec::new(),
+        foreign_keys: slot.foreign_keys.clone(),
+        checks: Vec::new(),
+        options: Vec::new(),
+        partition: None,
+        fidelity: slot.fidelity,
+        unknown: None,
+        comparable_options: None,
+        parse_error: None,
+        raw_ddl: None,
+    };
+    Ok(std::mem::replace(slot, stub))
+}
+
 /// name 자리의 테이블을 next 로 바꾼다. 이름이 바뀌면 표도 고친다 (RENAME)
 pub fn replace_table(st: &mut State, name: &str, next: Table) {
     let Some(at) = table_index(st, name) else {
         return;
     };
-    // 새 정의를 먼저 센다: 그대로인 FK 는 개수가 0 이 되지 않아 항목을 지웠다 다시 넣지 않는다
-    count_foreign_keys(&mut st.fk_names, &mut st.ref_tables, &next, 1);
-    count_foreign_keys(
-        &mut st.fk_names,
-        &mut st.ref_tables,
-        &st.model.tables[at],
-        -1,
-    );
+    // 이름과 FK 가 그대로면 더하고 빼는 셈이 서로 지워진다 — 건너뛴다 (작은 ALTER 마다 FK 를 다시 세지 않는다)
+    let old = &st.model.tables[at];
+    if next.name != old.name || next.foreign_keys != old.foreign_keys {
+        // 새 정의를 먼저 센다: 그대로인 FK 는 개수가 0 이 되지 않아 항목을 지웠다 다시 넣지 않는다
+        count_foreign_keys(&mut st.fk_names, &mut st.ref_tables, &next, 1);
+        count_foreign_keys(&mut st.fk_names, &mut st.ref_tables, old, -1);
+    }
     let renamed = next.name != name;
     let next_name = next.name.clone();
     st.model.tables[at] = next;

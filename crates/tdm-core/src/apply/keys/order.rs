@@ -22,6 +22,8 @@ use crate::model::{Column, Index, IndexKind, Table};
 pub struct KeyOrderContext<'a> {
     /// 문장 앞 테이블
     pub before: &'a Table,
+    /// 문장 앞 컬럼 (ALTER 는 컬럼 절이 없는 문장에서 컬럼을 옮겨 써 before.columns 가 비어 있다 — alter_table::check_keys)
+    pub before_columns: &'a [Column],
     /// t.indexes 앞에서부터 문장 앞부터 있던 키의 수
     pub existing: usize,
     /// 이 문장의 RENAME INDEX (쓴 차례)
@@ -34,6 +36,25 @@ type KeyRank = [i8; 5];
 
 /// 키를 MySQL 이 저장하는 순서로 (입력 테이블은 그대로다)
 pub fn sort_indexes(t: &Table, ctx: Option<&KeyOrderContext<'_>>) -> Result<Vec<Index>, CoreError> {
+    let at = index_order(t, ctx)?;
+    Ok(at
+        .into_iter()
+        .filter_map(|k| t.indexes.get(k).cloned())
+        .collect())
+}
+
+/// t 의 키를 order(index_order 의 자리) 차례로 옮겨 놓는다 — 문장마다 키를 복사하지 않는다
+pub fn reorder_indexes(t: Table, order: &[usize]) -> Table {
+    let mut slots: Vec<Option<Index>> = t.indexes.into_iter().map(Some).collect();
+    let indexes = order
+        .iter()
+        .filter_map(|&k| slots.get_mut(k)?.take())
+        .collect();
+    Table { indexes, ..t }
+}
+
+/// sort_indexes 의 순서: MySQL 이 저장하는 차례로 놓은 t.indexes 의 자리
+pub fn index_order(t: &Table, ctx: Option<&KeyOrderContext<'_>>) -> Result<Vec<usize>, CoreError> {
     // 키 파트마다 컬럼 목록을 훑지 않는다 (리뷰 4회차 M-2)
     let mut columns = ColumnLookup::new(&t.name, &t.columns);
     let ranks: Vec<KeyRank> = t
@@ -63,7 +84,7 @@ pub fn sort_indexes(t: &Table, ctx: Option<&KeyOrderContext<'_>>) -> Result<Vec<
     v8_sort(&mut at, |a, b| {
         Ok::<bool, CoreError>(keys.order(a, b)? == Ordering::Less)
     })?;
-    Ok(at.into_iter().map(|k| t.indexes[k].clone()).collect())
+    Ok(at)
 }
 
 struct KeyOrder<'a> {
@@ -123,7 +144,7 @@ impl KeyOrder<'_> {
         };
         let before = self
             .before
-            .get_or_insert_with(|| ColumnLookup::new(&ctx.before.name, &ctx.before.columns));
+            .get_or_insert_with(|| ColumnLookup::new(&ctx.before.name, ctx.before_columns));
         order_shape(before, old) == order_shape(&mut self.columns, i)
     }
 }

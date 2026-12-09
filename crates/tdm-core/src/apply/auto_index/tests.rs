@@ -103,6 +103,7 @@ fn known(entries: &[(&str, IndexProvenance)]) -> IndexMap<String, IndexProvenanc
 
 fn classes(t: &Table, known: Option<&IndexMap<String, IndexProvenance>>) -> Vec<String> {
     classify_fk_indexes(t, known)
+        .unwrap()
         .generated
         .into_iter()
         .collect()
@@ -122,13 +123,12 @@ fn shrunk(list: &[&str]) -> IndexSet<String> {
     list.iter().map(|n| (*n).to_owned()).collect()
 }
 
-fn index_names(indexes: &[Index]) -> Vec<&str> {
-    indexes.iter().map(|i| i.name.as_str()).collect()
-}
-
 /// plan.kept 의 인덱스 이름
 fn kept_names(t: &Table, plan: &AutoKeyPlan) -> Vec<String> {
-    plan.kept_indexes(t).into_iter().map(|i| i.name).collect()
+    plan.kept_indexes(t.indexes.clone())
+        .into_iter()
+        .map(|i| i.name)
+        .collect()
 }
 
 fn plan(t: &Table, items: &[ConstraintItem], auto: &FkAutoIndexes, shrunk: &[&str]) -> AutoKeyPlan {
@@ -464,7 +464,8 @@ fn assert_targets_kept_refuses_discarded_auto_indexes() {
         ..child.clone()
     };
     let covering = [idx("ix", IndexKind::Index, &["x0", "x1"], None)];
-    let kept = after(plan(&child, &covering, &auto(&["pid"]), &[]).kept_indexes(&child));
+    let kept =
+        after(plan(&child, &covering, &auto(&["pid"]), &[]).kept_indexes(child.indexes.clone()));
     let e = assert_targets_kept(&kept, &["PID"]).unwrap_err();
     // 대소문자 무시, 입력한 이름으로 알린다
     assert_eq!(
@@ -481,7 +482,8 @@ fn assert_targets_kept_refuses_discarded_auto_indexes() {
     assert_eq!(assert_targets_kept(&after(replaced), &["pid"]), Ok(()));
     // 덮지 못하면 남는다
     let narrow = [idx("ix", IndexKind::Index, &["x1"], None)];
-    let left = after(plan(&child, &narrow, &auto(&["pid"]), &[]).kept_indexes(&child));
+    let left =
+        after(plan(&child, &narrow, &auto(&["pid"]), &[]).kept_indexes(child.indexes.clone()));
     assert_eq!(assert_targets_kept(&left, &["pid"]), Ok(()));
 }
 
@@ -679,7 +681,7 @@ fn sync_provenance_keeps_remaining_indexes_and_fixes_flagged_ones() {
         ],
         vec![],
     );
-    sync_provenance(&mut st, "t", &t, &auto(&["a", "f"]));
+    sync_provenance(&mut st, "t", &t, &auto(&["a", "f"])).unwrap();
     // gone 은 사라지고 c 는 모른다, f 는 이미 user 로 안다
     assert_eq!(
         entries(&st, "t"),
@@ -696,11 +698,11 @@ fn sync_provenance_marks_unknown_fk_candidates_user() {
         vec![plain("x0", &["x0"]), plain("ka", &["x1"])],
         default_fks(),
     );
-    sync_provenance(&mut st, "t", &t, &auto(&[]));
+    sync_provenance(&mut st, "t", &t, &auto(&[])).unwrap();
     // FK 를 받치지 않는 ka 는 모른다
     assert_eq!(entries(&st, "t"), pairs(&[("x0", User)]));
     mark_provenance(&mut st, "t", &["x0"], Auto);
-    sync_provenance(&mut st, "t", &t, &auto(&[]));
+    sync_provenance(&mut st, "t", &t, &auto(&[])).unwrap();
     // 아는 출처가 먼저
     assert_eq!(entries(&st, "t"), pairs(&[("x0", Auto)]));
     // 같은 모양이 둘이면 FK 의 자동 인덱스 후보가 아니다
@@ -708,7 +710,7 @@ fn sync_provenance_marks_unknown_fk_candidates_user() {
         vec![plain("a", &["x0"]), plain("b", &["x0"])],
         default_fks(),
     );
-    sync_provenance(&mut st, "t", &covered, &auto(&[]));
+    sync_provenance(&mut st, "t", &covered, &auto(&[])).unwrap();
     assert!(entries(&st, "t").is_empty());
 }
 
@@ -734,10 +736,16 @@ fn provenance_tables_keep_js_map_insertion_order() {
     assert_eq!(tables, ["u", "t"]);
 }
 
-/// §5.2 FK 컬럼이 비면 후보가 없다 (TS 는 fk.columns[0].toLowerCase() 에서 TypeError — 덤프의 `FOREIGN KEY ()` 만 이렇다)
+/// §5.2 FK 컬럼이 비면 경계 오류(kind Error)다 (TS 는 fk.columns[0].toLowerCase() 에서 TypeError — 손으로 고친 덤프의 `FOREIGN KEY ()` 만 이렇다, Task 11 리뷰 판정)
 #[test]
-fn fks_without_columns_have_no_candidate() {
+fn fks_without_columns_are_boundary_errors() {
     let t = table_of(vec![plain("f", &["x0"])], vec![fk_of("f", &[])]);
-    assert!(classes(&t, None).is_empty());
-    assert_eq!(index_names(&t.indexes), ["f"]);
+    let err = classify_fk_indexes(&t, None).unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        ("Error", "FK `f` 에 컬럼이 없습니다")
+    );
+    let mut st = fresh();
+    let err = sync_provenance(&mut st, "t", &t, &auto(&[])).unwrap_err();
+    assert_eq!(err.kind, "Error");
 }

@@ -1,6 +1,6 @@
 // ALTER TABLE — 생성 컬럼·AUTO_INCREMENT·TEXT 계열 컬럼의 SET DEFAULT, 생성 컬럼 MODIFY, FLOAT AUTO_INCREMENT (MySQL 8.0.46·8.4.11 실측)
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
+import { applyScript } from '../../src';
 import type { SchemaModel, Table } from '../../src/model';
 import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';

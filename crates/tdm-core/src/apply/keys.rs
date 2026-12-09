@@ -15,13 +15,13 @@ pub use fk::{
     FkIndexRequest, add_foreign_key, add_keys, check_now_not_null, check_set_null_fks,
     ensure_fk_indexes,
 };
-pub use order::{KeyOrderContext, sort_indexes};
+pub use order::{KeyOrderContext, index_order, reorder_indexes, sort_indexes};
 
 use crate::apply::def_parser::is_digits;
 use crate::apply::normalize_mysql::{
     TableCharset, base_type, column_maxlen, is_blob_type, table_charset,
 };
-use crate::apply::state::{find_column, same_name};
+use crate::apply::state::{find_column, need_column, same_name};
 use crate::apply::types::{ColumnSpec, DefaultSpec, IndexItem, RE_EXPORT, fail};
 use crate::convert_keys::{key_limit, part_bytes, row_format_of};
 use crate::error::CoreError;
@@ -353,7 +353,8 @@ fn without_innodb_hash(t: &Table, index: Index) -> Index {
 /// MySQL 이 SHOW CREATE 에 찍지 않는 키 파트 길이는 모델에도 남기지 않는다 (8.0.46 실측): FULLTEXT 는 어떤 길이를 받아도 찍지 않고,
 /// char·varchar·binary·varbinary 는 컬럼 길이와 같은 prefix 길이를 전체 컬럼으로 본다. TEXT·BLOB 의 길이는 늘 찍힌다
 fn without_hidden_length(t: &Table, kind: IndexKind, part: &IndexPart) -> IndexPart {
-    let (Some(length), Some(col)) = (part.length, part_column(t, part)) else {
+    // check_key_parts 가 먼저 컬럼을 찾았다
+    let (Some(length), Ok(col)) = (part.length, part_column(t, part)) else {
         return part.clone();
     };
     let is_whole_column =
@@ -367,18 +368,18 @@ fn without_hidden_length(t: &Table, kind: IndexKind, part: &IndexPart) -> IndexP
     }
 }
 
-fn part_column<'t>(t: &'t Table, p: &IndexPart) -> Option<&'t Column> {
-    p.column
-        .as_deref()
-        .and_then(|name| find_column(&t.columns, name))
+/// 키 파트의 컬럼. 식 파트이거나 컬럼이 모델에 없으면 TS 는 TypeError 다 — 경계 오류(kind Error)로 낸다 (Task 11 리뷰 판정, 판정 2)
+fn part_column<'t>(t: &'t Table, p: &IndexPart) -> Result<&'t Column, CoreError> {
+    match p.column.as_deref() {
+        Some(name) => need_column(&t.columns, name),
+        None => Err(CoreError::error("키 파트에 컬럼이 없습니다")),
+    }
 }
 
+/// TS `findColumn(t, p.column!)!`: 컬럼 파트만 닿는다 (add_index 가 컬럼을 이미 찾았다). 없으면 경계 오류다 (Task 11 리뷰 판정)
 fn check_key_parts(t: &Table, index: &Index) -> Result<(), CoreError> {
     for p in &index.parts {
-        let Some(col) = part_column(t, p) else {
-            continue;
-        };
-        check_key_part(col, index.kind, p.length)?;
+        check_key_part(part_column(t, p)?, index.kind, p.length)?;
     }
     Ok(())
 }
@@ -468,15 +469,9 @@ pub fn enforce_primary_key_not_null(
     t: Table,
     explicit_null: &IndexSet<String>,
 ) -> Result<Table, CoreError> {
-    let Some(pk) = t.indexes.iter().find(|i| i.kind == IndexKind::Primary) else {
+    let Some(members) = primary_key_members(&t) else {
         return Ok(t);
     };
-    let mut columns = ColumnLookup::new(&t.name, &t.columns);
-    let members: HashSet<usize> = pk
-        .parts
-        .iter()
-        .filter_map(|p| p.column.as_deref().and_then(|n| columns.position(n)))
-        .collect();
     let is_member = |k: usize| members.contains(&k);
     if !explicit_null.is_empty() {
         let bad = t
@@ -503,6 +498,27 @@ pub fn enforce_primary_key_not_null(
     Ok(Table { columns: next, ..t })
 }
 
+/// PRIMARY KEY 파트 컬럼의 자리 (PRIMARY KEY 가 없으면 None)
+fn primary_key_members(t: &Table) -> Option<HashSet<usize>> {
+    let pk = t.indexes.iter().find(|i| i.kind == IndexKind::Primary)?;
+    let mut columns = ColumnLookup::new(&t.name, &t.columns);
+    let members = pk
+        .parts
+        .iter()
+        .filter_map(|p| p.column.as_deref().and_then(|n| columns.position(n)))
+        .collect();
+    Some(members)
+}
+
+/// enforce_primary_key_not_null 이 컬럼을 바꾸는가: PRIMARY KEY 파트에 NULL 허용 컬럼이 있다
+pub fn primary_key_has_nullable(t: &Table) -> bool {
+    primary_key_members(t).is_some_and(|members| {
+        members
+            .iter()
+            .any(|&k| t.columns.get(k).is_some_and(|c| c.nullable))
+    })
+}
+
 /// 컬럼 정의를 바꾼(MODIFY·CHANGE) 뒤 그 컬럼을 쓰는 기존 키를 새 정의에 맞춘다 (8.0.46·8.4.11 실측, sql_table.cc mysql_prepare_alter_table):
 /// prefix 는 새 타입이 prefix 를 가질 수 없거나 새 길이가 prefix 이하이면 오류 없이 없어지고, 그 뒤 새 타입이 키에 맞는지 다시 본다 (1170·3152·1283).
 /// changed: 정의를 바꾼 컬럼의 새 이름(소문자)
@@ -521,19 +537,17 @@ pub fn refit_key_parts(t: Table, changed: &IndexSet<String>) -> Result<Table, Co
             indexes.push(i.clone());
             continue;
         }
-        let parts: Vec<IndexPart> = i
+        let parts = i
             .parts
             .iter()
-            .map(|p| match (is_changed(p), part_column(&t, p)) {
-                (true, Some(col)) => without_outgrown_length(col, p),
-                _ => p.clone(),
+            .map(|p| match is_changed(p) {
+                true => Ok(without_outgrown_length(part_column(&t, p)?, p)),
+                false => Ok(p.clone()),
             })
-            .collect();
+            .collect::<Result<Vec<IndexPart>, CoreError>>()?;
         // 식 파트(column 없음)는 건너뛴다
         for p in parts.iter().filter(|p| is_changed(p)) {
-            if let Some(col) = part_column(&t, p) {
-                check_key_part(col, i.kind, p.length)?;
-            }
+            check_key_part(part_column(&t, p)?, i.kind, p.length)?;
         }
         indexes.push(Index { parts, ..i.clone() });
     }

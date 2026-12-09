@@ -31,13 +31,16 @@ fn ok(script: &str) -> State {
     ok_on(shop_state(), script)
 }
 
-/// shop 에 적용한 실패 (TS apply 의 error)
-fn failed(script: &str) -> Failure {
-    let mut st = shop_state();
+/// st 에 적용한 실패 (TS apply 의 error)
+fn failed_on(mut st: State, script: &str) -> Failure {
     match apply_to(&mut st, script) {
         Ok(_) => panic!("{script:?} 를 받았다"),
         Err(f) => f,
     }
+}
+
+fn failed(script: &str) -> Failure {
+    failed_on(shop_state(), script)
 }
 
 fn routine<'a>(st: &'a State, name: &str) -> &'a Routine {
@@ -363,9 +366,12 @@ fn names_qualified_by_the_current_schema_are_accepted() {
 #[test]
 fn nbe_session_rejects_backslash_comments_and_reads_nbe_rules() {
     const NBE: &str = "SET sql_mode = 'NO_BACKSLASH_ESCAPES';\n";
-    let f = failed(&format!(
-        "{NBE}CREATE FUNCTION f_b() RETURNS INT DETERMINISTIC COMMENT 'C:\\new' RETURN 1;"
-    ));
+    let f = failed_on(
+        with_mode("NO_BACKSLASH_ESCAPES"),
+        &format!(
+            "{NBE}CREATE FUNCTION f_b() RETURNS INT DETERMINISTIC COMMENT 'C:\\new' RETURN 1;"
+        ),
+    );
     assert_re_export_at(&f, 2, "NO_BACKSLASH_ESCAPES");
     let st = ok_on(
         with_mode("NO_BACKSLASH_ESCAPES"),
@@ -379,9 +385,10 @@ fn nbe_session_rejects_backslash_comments_and_reads_nbe_rules() {
         ),
         (Some("it's"), Some("NO_BACKSLASH_ESCAPES"))
     );
-    let st = ok(&format!(
-        "{NBE}CREATE FUNCTION f_c() RETURNS VARCHAR(9) DETERMINISTIC RETURN 'a\\';"
-    ));
+    let st = ok_on(
+        with_mode("NO_BACKSLASH_ESCAPES"),
+        &format!("{NBE}CREATE FUNCTION f_c() RETURNS VARCHAR(9) DETERMINISTIC RETURN 'a\\';"),
+    );
     assert_eq!(routine(&st, "f_c").body, "RETURN 'a\\'");
     let st = ok("CREATE FUNCTION f_d() RETURNS INT DETERMINISTIC COMMENT 'C:\\new' RETURN 1;");
     assert_eq!(
@@ -602,8 +609,9 @@ fn recreated_dump_routine_with_spelled_defaults_is_no_change() {
 #[test]
 fn nbe_session_accepts_empty_comment_with_backslash_body() {
     let script = "SET sql_mode = 'NO_BACKSLASH_ESCAPES';\nCREATE FUNCTION f_e() RETURNS VARCHAR(9) DETERMINISTIC COMMENT '' RETURN 'a\\';";
+    let st = ok_on(with_mode("NO_BACKSLASH_ESCAPES"), script);
     assert_eq!(
-        characteristics_of(script, "f_e"),
+        serde_json::to_value(&routine(&st, "f_e").characteristics).unwrap(),
         json!({ "deterministic": true })
     );
 }

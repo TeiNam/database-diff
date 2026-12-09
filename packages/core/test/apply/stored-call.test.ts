@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
+import { applyScript } from '../../src';
 import { initialState } from '../../src/apply/state';
 import { storedFunctionCall } from '../../src/apply/stored-call';
 import { DEFAULT_SQL_MODE, MYSQL_DEFAULTS, RE_EXPORT } from '../../src/apply/types';

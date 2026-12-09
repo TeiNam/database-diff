@@ -163,7 +163,7 @@ fn renamed_col(t: &Table, from: &str, to: &str) -> Table {
 fn check_now_not_null_refuses_columns_made_not_null() {
     let before = set_null(&table(&fresh(), "child"), "SET NULL");
     let message = failure(check_now_not_null(
-        &before,
+        &before.columns,
         &not_null(&before, "pid"),
         &no_renames(),
     ));
@@ -173,20 +173,23 @@ fn check_now_not_null_refuses_columns_made_not_null() {
     );
     // FK 밖 컬럼
     assert_eq!(
-        check_now_not_null(&before, &not_null(&before, "name"), &no_renames()),
+        check_now_not_null(&before.columns, &not_null(&before, "name"), &no_renames()),
         Ok(())
     );
     // 바뀐 것 없음
-    assert_eq!(check_now_not_null(&before, &before, &no_renames()), Ok(()));
+    assert_eq!(
+        check_now_not_null(&before.columns, &before, &no_renames()),
+        Ok(())
+    );
     let cascade = set_null(&table(&fresh(), "child"), "CASCADE");
     assert_eq!(
-        check_now_not_null(&cascade, &not_null(&cascade, "pid"), &no_renames()),
+        check_now_not_null(&cascade.columns, &not_null(&cascade, "pid"), &no_renames()),
         Ok(())
     );
     // 기준이 이미 NOT NULL (MySQL 이 만들 수 없는 상태) 이면 이 문장이 바꾼 것이 아니다
     let already_bad = not_null(&before, "pid");
     assert_eq!(
-        check_now_not_null(&already_bad, &already_bad, &no_renames()),
+        check_now_not_null(&already_bad.columns, &already_bad, &no_renames()),
         Ok(())
     );
 }
@@ -204,7 +207,7 @@ fn check_now_not_null_covers_added_columns() {
         on_delete: Some("SET NULL".into()),
         ..fk(true, &["x"], "parent", &["id"], "child_ibfk_2").fk
     });
-    let message = failure(check_now_not_null(&before, &added, &no_renames()));
+    let message = failure(check_now_not_null(&before.columns, &added, &no_renames()));
     assert!(
         message.contains("child_ibfk_2") && message.contains("1830"),
         "{message}"
@@ -221,7 +224,7 @@ fn check_now_not_null_covers_added_columns() {
         ..added.clone()
     };
     assert_eq!(
-        check_now_not_null(&before, &nullable, &no_renames()),
+        check_now_not_null(&before.columns, &nullable, &no_renames()),
         Ok(())
     );
 }
@@ -232,9 +235,13 @@ fn check_now_not_null_follows_renamed_columns() {
     let before = set_null(&table(&fresh(), "child"), "SET NULL");
     let renamed = map(&[("pid", "owner")]);
     let after = not_null(&renamed_col(&before, "pid", "owner"), "owner");
-    assert!(failure(check_now_not_null(&before, &after, &renamed)).contains("owner"));
+    assert!(failure(check_now_not_null(&before.columns, &after, &renamed)).contains("owner"));
     assert_eq!(
-        check_now_not_null(&before, &renamed_col(&before, "pid", "owner"), &renamed),
+        check_now_not_null(
+            &before.columns,
+            &renamed_col(&before, "pid", "owner"),
+            &renamed
+        ),
         Ok(())
     );
 }
@@ -271,6 +278,29 @@ fn check_set_null_fks_refuses_not_null_columns() {
     assert_eq!(check_set_null_fks(&cascade, &IndexSet::new()), Ok(()));
     assert_eq!(check_set_null_fks(&bad, &set(&["pid"])), Ok(()));
     assert!(failure(check_set_null_fks(&bad, &set(&["other"]))).contains("1830"));
+}
+
+/// 손으로 고친 덤프의 SET NULL FK 가 없는 컬럼을 가리키면 TS 는 TypeError(`findColumn(...)!.nullable`) — 경계 오류(kind Error)로 낸다 (Task 11 리뷰 판정).
+/// TS 의 find 처럼 앞 컬럼이 먼저 맞으면 1830 이다
+#[test]
+fn set_null_fks_on_missing_columns_are_boundary_errors() {
+    let bad = not_null(&set_null_base(), "pid");
+    let on = |columns: &[&str]| Table {
+        foreign_keys: vec![ForeignKey {
+            columns: strings(columns),
+            ..bad.foreign_keys[0].clone()
+        }],
+        ..bad.clone()
+    };
+    let err = check_set_null_fks(&on(&["nope", "pid"]), &IndexSet::new()).unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        ("Error", "모델에 컬럼 `nope` 이 없습니다")
+    );
+    assert!(failure(check_set_null_fks(&on(&["pid", "nope"]), &IndexSet::new())).contains("1830"));
+    let before = on(&["nope"]);
+    let err = check_now_not_null(&before.columns, &before, &no_renames()).unwrap_err();
+    assert_eq!(err.kind, "Error");
 }
 
 // ── columnKeyItems — 컬럼 정의 안의 PRIMARY KEY·UNIQUE ──
