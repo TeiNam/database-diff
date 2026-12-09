@@ -4,7 +4,7 @@
 
 - 경로·메서드·상태 코드
 - 오류 문구, 헤더 값, 쿠키 문자열
-- DB 에 저장하는 값(바이트), 해시
+- DB 에 저장하는 값(바이트), 해시. 단 1.8 의 DMS 매핑 원문은 예외입니다
 - `.tdm` 파일 형식
 
 0.1.x 서버에서 뜬 골든 자료(`testdata/golden`)와 대조해 확인합니다(`crates/tdm-server/tests/golden.rs`·`golden_g4.rs`·`golden_g7.rs`).
@@ -69,6 +69,27 @@ Docker 이미지의 `HEALTHCHECK`(`tdm-server healthcheck`)는 `PORT` 를 서버
 - `WEB_DIST`(기본 `<cwd>/../web/dist`): 루트에서는 `WEB_DIST=apps/web/dist` 로 지정합니다.
 
 Docker 이미지는 둘 다 지정하므로 영향이 없습니다(`/data`, `/app/apps/web/dist`).
+
+### 1.7 백업 파일은 0600 으로 만듭니다
+
+백업 파일에는 비밀번호·세션 해시가 들어 있어, unix 에서 `tdm-server backup` 은 소유자만 읽고 쓰는 0600 으로 파일을 만듭니다(0.1.x 는 umask 를 따라 보통 0644). 그 밖의 플랫폼은 그대로입니다.
+
+### 1.8 0.1.x 가 저장한 DMS 매핑 원문 중 읽히지 않는 것이 있습니다
+
+0.1.x 는 DMS 매핑 원문을 받은 그대로 저장했습니다. 0.2 의 파서는 다음 셋을 `DmsParseError` 로 거부합니다.
+
+- 짝이 없는 서로게이트 이스케이프(예: `\ud800`). 0.1.x 는 파싱 결과에 남지 않는 키 안의 이런 이스케이프를 받았습니다.
+- 128 단계를 넘는 중첩
+- 범위를 벗어난 숫자
+
+이런 원문이 저장돼 있으면 읽을 때 두 번 실패해 500 이 됩니다. 그 쌍의 diff(`GET /api/diff`)와 전환 흐름(`GET /api/migration-flow`)이 막히고, 로그에 level 50 으로 `JSON 형식이 아닙니다` 가 남습니다. `GET /api/migrations/:id/source` 는 그대로 200 입니다. 저장 데이터 손상은 로그를 남기고 닫는다는 같은 판단입니다(회귀 시험: `tests/migration_diff.rs`).
+
+- 찾기: DB 에서 아래를 실행합니다.
+  ```sql
+  SELECT migration_id FROM migration_mapping_sources WHERE source GLOB '*\[uU][dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]*';
+  ```
+  제대로 짝이 맞는 이스케이프도 걸리므로 나온 행을 하나씩 확인하세요. 깊이와 큰 숫자는 GLOB 으로 찾을 수 없습니다. 실제 DMS 파일에는 들어 있지 않습니다.
+- 고치기: `GET /api/migrations/:id/source` 로 원문을 받아 고친 뒤, 그 매핑을 지우고 다시 올립니다.
 
 ## 2. 응답 표기
 

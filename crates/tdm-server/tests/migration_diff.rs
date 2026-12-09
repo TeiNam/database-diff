@@ -507,3 +507,40 @@ async fn manual_shared_target_rejection_ignores_case() {
         .await;
     assert_eq!(res.status, 400);
 }
+
+/// docs/server-0.2-differences.md 와 두 README 가 운영자에게 알려 주는 GLOB 질의. 문서와 같은 문자열이어야 한다
+const LONE_SURROGATE_QUERY: &str = r"SELECT migration_id FROM migration_mapping_sources WHERE source GLOB '*\[uU][dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]*';";
+
+/// 0.1.x 가 받아 저장한 외짝 서로게이트(`\ud800`) 원문은 0.2 에서 읽을 수 없다: 문서의 GLOB 질의가 그 행을 찾고,
+/// 그 쌍의 diff 는 500 이다(저장 데이터 손상은 로그를 남기고 닫는다). 문서와 코드가 함께 움직이도록 현재 동작을 고정한다
+#[tokio::test]
+async fn stored_lone_surrogate_source_is_found_by_documented_query_and_fails_diff_with_500() {
+    let s = setup().await;
+    let id = s.upload().await;
+    let legacy = dms_fixture("mapping.json").replacen('{', r#"{"note":"\ud800","#, 1);
+    {
+        let conn = s.s.t.ctx.db.lock();
+        conn.execute(
+            "UPDATE migration_mapping_sources SET source = ? WHERE migration_id = ?",
+            rusqlite::params![legacy, id.as_i64().unwrap()],
+        )
+        .unwrap();
+        let mut stmt = conn.prepare(LONE_SURROGATE_QUERY).unwrap();
+        let hits: Vec<i64> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(hits, [id.as_i64().unwrap()]);
+    }
+    // 업로드가 채운 파싱 캐시를 비워 저장된 원문을 다시 읽게 한다
+    s.s.t.ctx.cache.clear();
+    let url = format!(
+        "/api/diff?base={}&target={}",
+        s.as_is.version_id, s.to_be.version_id
+    );
+    assert_eq!(s.get(&url).await.status, 500);
+    // 원문 내려받기는 그대로 200 이라 운영자가 받아 고칠 수 있다
+    let source = s.get(&format!("/api/migrations/{id}/source")).await;
+    assert_eq!(source.status, 200);
+}

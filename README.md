@@ -124,11 +124,11 @@ docker compose -f docker/compose.yaml cp app:/data/backup-$(date +%Y%m%d).db .  
 cargo run --release -p tdm-server -- backup ./backup-$(date +%Y%m%d).db
 ```
 
-The command refuses to overwrite an existing file. To restore, stop the server, replace `tdm.db` with the backup, and delete any leftover `tdm.db-wal`/`tdm.db-shm` files. The server refuses to start on a database created by a newer version (for example after rolling back to an older image) — restore a backup taken with that older version instead.
+The command refuses to overwrite an existing file. The backup file is created owner-only (0600) because it holds password and session hashes. To restore, stop the server, replace `tdm.db` with the backup, and delete any leftover `tdm.db-wal`/`tdm.db-shm` files. The server refuses to start on a database created by a newer version (for example after rolling back to an older image) — restore a backup taken with that older version instead.
 
 ## Upgrading from 0.1.x
 
-0.2 replaces the Node.js server with a Rust server (`tdm-server`). It opens the existing `tdm.db` and accounts as they are, and the API, cookies, stored data and `.tdm` files stay compatible (checked against responses recorded from the 0.1.x server in `testdata/golden`). Take a backup before upgrading. What an operator may notice:
+0.2 replaces the Node.js server with a Rust server (`tdm-server`). It opens the existing `tdm.db` and accounts as they are, and the API, cookies, stored data and `.tdm` files stay compatible, with one exception for stored DMS mapping sources (see the last item; checked against responses recorded from the 0.1.x server in `testdata/golden`). Take a backup before upgrading. What an operator may notice:
 
 - **Local installs**: the server now runs from the repository root, so `DATA_DIR` defaults to `data/` there and `WEB_DIST=apps/web/dist` is needed (see Run locally). 0.1.x kept the data in `apps/server/data`.
 - **Sign-in state is read strictly**: an account whose `disabled` value is anything but 0 counts as disabled, and a session whose expiry time cannot be read counts as expired and is deleted. Values the app writes are not affected; this only matters for a database edited by hand.
@@ -137,6 +137,7 @@ The command refuses to overwrite an existing file. To restore, stop the server, 
 - **Health check**: the image's `HEALTHCHECK` (`tdm-server healthcheck`) reads `PORT` the same way as the server, so values such as `" 80 "` no longer report unhealthy.
 - **create-admin**: the command is `tdm-server create-admin <username>`, and the usage message says so. It works on Unix-like systems only. If the input ends at the password prompt, it prints `취소되었습니다` and exits with 1 (0.1.x exited silently with 0). If the prompt is ended by a signal from outside (`kill`), the terminal stays in raw mode: run `stty sane`. Ctrl-C at the prompt cancels and restores the terminal.
 - **Stopping**: there is no 503 during shutdown. The server stops accepting connections, finishes the requests in progress and exits. A connection that does not finish, such as a client that stalled while sending its headers, keeps it running until Docker's stop timeout ends (10 s by default on Docker Engine, 3 s measured on Docker Desktop 29.10) and the container is killed; committed data is safe in the WAL.
+- **Stored DMS mapping sources**: the 0.2 parser rejects an unpaired surrogate escape (e.g. `\ud800`), nesting deeper than 128, and an out-of-range number. 0.1.x stored such a source as it was received, and on 0.2 reading it fails with a 500: the pair's diff (`GET /api/diff`) and migration flow (`GET /api/migration-flow`) are blocked and the log records `JSON 형식이 아닙니다` at level 50 (`GET /api/migrations/:id/source` still returns 200). Find candidate rows with `SELECT migration_id FROM migration_mapping_sources WHERE source GLOB '*\[uU][dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]*';` (correctly paired escapes match too, so check each hit; the depth and big-number cases cannot be found this way and do not occur in real DMS files). To fix: download the source with `GET /api/migrations/:id/source`, correct it, delete the mapping and upload it again.
 
 All differences, including edge cases with a damaged database or a hand-crafted file, are listed in [docs/server-0.2-differences.md](docs/server-0.2-differences.md) (Korean).
 

@@ -124,11 +124,11 @@ docker compose -f docker/compose.yaml cp app:/data/backup-$(date +%Y%m%d).db .  
 cargo run --release -p tdm-server -- backup ./backup-$(date +%Y%m%d).db
 ```
 
-이미 있는 파일은 덮어쓰지 않습니다. 복원할 때는 서버를 멈추고 `tdm.db` 를 백업 파일로 바꾼 뒤 남아 있는 `tdm.db-wal`·`tdm.db-shm` 을 지웁니다. 더 새 버전이 만든 DB 로는 서버가 기동하지 않습니다(구 버전 이미지로 내려간 경우 등). 그때는 그 구 버전에서 받아 둔 백업으로 복원하세요.
+이미 있는 파일은 덮어쓰지 않습니다. 백업 파일은 비밀번호·세션 해시가 들어 있어 소유자만 읽고 쓰게(0600) 만듭니다. 복원할 때는 서버를 멈추고 `tdm.db` 를 백업 파일로 바꾼 뒤 남아 있는 `tdm.db-wal`·`tdm.db-shm` 을 지웁니다. 더 새 버전이 만든 DB 로는 서버가 기동하지 않습니다(구 버전 이미지로 내려간 경우 등). 그때는 그 구 버전에서 받아 둔 백업으로 복원하세요.
 
 ## 0.1.x에서 올리기
 
-0.2는 Node.js 서버를 Rust 서버(`tdm-server`)로 바꿨습니다. 기존 `tdm.db`와 계정을 그대로 열고, API·쿠키·저장 데이터·`.tdm` 파일도 호환됩니다(0.1.x 서버에서 뜬 응답 `testdata/golden`과 대조해 확인). 올리기 전에 백업하세요. 운영자가 알아차릴 수 있는 차이는 다음과 같습니다.
+0.2는 Node.js 서버를 Rust 서버(`tdm-server`)로 바꿨습니다. 기존 `tdm.db`와 계정을 그대로 열고, API·쿠키·저장 데이터·`.tdm` 파일도 호환됩니다(저장된 DMS 매핑 원문은 예외이니 마지막 항목을 보세요. 0.1.x 서버에서 뜬 응답 `testdata/golden`과 대조해 확인). 올리기 전에 백업하세요. 운영자가 알아차릴 수 있는 차이는 다음과 같습니다.
 
 - **로컬 설치**: 서버를 저장소 루트에서 실행하므로 `DATA_DIR` 기본값이 그 아래 `data/`이고, `WEB_DIST=apps/web/dist`를 지정해야 합니다(로컬 실행 참고). 0.1.x는 데이터를 `apps/server/data`에 두었습니다.
 - **로그인 상태를 엄격하게 읽음**: `disabled` 값이 0이 아닌 계정은 비활성으로 보고, 만료 시각을 읽을 수 없는 세션은 만료로 보고 지웁니다. 앱이 쓰는 값에는 영향이 없고, DB를 손으로 고친 경우에만 해당합니다.
@@ -137,6 +137,7 @@ cargo run --release -p tdm-server -- backup ./backup-$(date +%Y%m%d).db
 - **헬스체크**: 이미지의 `HEALTHCHECK`(`tdm-server healthcheck`)는 `PORT`를 서버와 같은 규칙으로 읽으므로 `" 80 "` 같은 값에서 더는 unhealthy가 되지 않습니다.
 - **create-admin**: 명령은 `tdm-server create-admin <username>`이고 사용법 문구도 그렇게 나옵니다. Unix 계열에서만 동작합니다. 비밀번호 프롬프트에서 입력이 끝나면 `취소되었습니다`를 내고 exit 1입니다(0.1.x는 아무 말 없이 exit 0). 프롬프트가 밖에서 온 신호(`kill`)로 끝나면 터미널이 raw 모드로 남으니 `stty sane`을 실행하세요. 프롬프트에서 Ctrl-C를 누르면 취소하고 터미널을 되돌립니다.
 - **종료**: 종료 중 503이 없습니다. 서버는 새 연결을 받지 않고 처리 중인 요청을 끝낸 뒤 내려갑니다. 헤더를 보내다 멈춘 클라이언트처럼 끝나지 않는 연결이 있으면 Docker의 stop 제한 시간(Docker Engine 기본 10초, Docker Desktop 29.10 실측 3초)이 지나 컨테이너가 강제 종료되고, 커밋된 데이터는 WAL에 남습니다.
+- **저장된 DMS 매핑 원문**: 0.2 파서는 짝이 없는 서로게이트 이스케이프(예: `\ud800`), 128 단계를 넘는 중첩, 범위를 벗어난 숫자를 거부합니다. 0.1.x 는 이런 원문을 받은 그대로 저장했고, 0.2 에서 읽으면 500 으로 실패합니다. 그 쌍의 diff(`GET /api/diff`)와 전환 흐름(`GET /api/migration-flow`)이 막히고 로그에 level 50 으로 `JSON 형식이 아닙니다` 가 남습니다(`GET /api/migrations/:id/source` 는 그대로 200). 해당 행은 `SELECT migration_id FROM migration_mapping_sources WHERE source GLOB '*\[uU][dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]*';` 로 찾습니다(짝이 맞는 이스케이프도 걸리므로 나온 행을 하나씩 확인하세요. 깊이와 큰 숫자는 이렇게 찾을 수 없고 실제 DMS 파일에는 없습니다). 고치려면 `GET /api/migrations/:id/source` 로 원문을 받아 고친 뒤, 매핑을 지우고 다시 올립니다.
 
 손상된 DB·손으로 꾸민 파일 같은 가장자리까지 모든 차이는 [docs/server-0.2-differences.md](docs/server-0.2-differences.md)에 있습니다.
 
