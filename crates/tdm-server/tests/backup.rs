@@ -110,3 +110,16 @@ fn backup_command_messages_and_exit_codes() {
         failed(&format!("백업 파일이 이미 있습니다: {}", snap.display()))
     );
 }
+
+/// 백업 파일에는 비밀번호·세션 해시가 있으므로 소유자만 읽고 쓴다(0600)
+#[cfg(unix)]
+#[test]
+fn backup_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir();
+    let db = open_db(":memory:").unwrap();
+    let target = dir.path().join("private.db");
+    backup_db(&db.lock(), utf8(&target)).unwrap();
+    let mode = fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
