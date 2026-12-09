@@ -186,12 +186,19 @@ export interface PgTableDiff {
   partitions: Change<PgPartition>[];
 }
 
+/** 그대로인(diff 에 없는) 테이블의 FK 가운데 바뀌는 테이블을 참조하는 것 (DDL 문맥, 변경이 아니다) */
+export interface PgReferencingForeignKey {
+  table: string; // FK 가 있는 테이블 (TARGET 이름 — diff 에 없는 테이블이라 BASE 이름과 같다)
+  constraint: PgConstraint; // TARGET 정의
+}
+
 export interface PgSchemaDiff {
   dialect: 'postgresql';
   schema: string; // TARGET 스키마 이름
   tables: PgTableDiff[];
   views: Change<PgView>[];
   unchangedViews?: PgView[]; // 비어 있으면 키 없음
+  referencingForeignKeys?: PgReferencingForeignKey[]; // 비어 있으면 키 없음
   routines: Change<PgRoutine>[];
   sequences: Change<PgSequence>[];
   types: Change<PgType>[];

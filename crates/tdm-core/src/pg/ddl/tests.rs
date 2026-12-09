@@ -14,7 +14,7 @@ const ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../packages/core/test/fixtures/pg-scenarios"
 );
-const SCENARIO_COUNT: usize = 33;
+const SCENARIO_COUNT: usize = 34;
 const MANUAL_HEAD: &str = "-- [수동 확인 필요] ";
 
 fn read(name: &str, file: &str) -> Option<String> {
@@ -308,5 +308,47 @@ fn unread_routine_shows_why() {
             .contains("td-export 원문을 모델로 다 읽지 못한 객체"),
         "{}",
         st.body.sql
+    );
+}
+
+/// 그대로인(diff 에 없는) 테이블의 FK 가 바뀌는 키를 참조하면 1단계에서 지우고 11단계에서 다시 더한다 (§8.1-1, T6b).
+/// 덤프가 어긋나 TARGET 에 참조 키가 없으면 다시 더하는 문장과 그 묶음은 수동이다
+#[test]
+fn fk_of_unchanged_table_is_dropped_before_its_key_changes() {
+    let name = "fk-from-unchanged-table-rekeyed";
+    let s = statements(name);
+    let drop = find(
+        &s,
+        "ALTER TABLE \"s\".\"c\" DROP CONSTRAINT \"c_code_fkey\"",
+    );
+    let add = find(&s, "ALTER TABLE \"s\".\"c\" ADD CONSTRAINT \"c_code_fkey\"");
+    for st in [drop, add] {
+        assert!(!st.body.comment, "{st:#?}");
+        assert_eq!(
+            (st.object.as_str(), st.kind, st.op),
+            ("c", Kind::Table, Op::Modify)
+        );
+    }
+    assert_eq!(drop.fk_drops.as_deref(), Some(&["p".to_owned()][..]));
+    assert_eq!(add.fk_adds.as_deref(), Some(&["p".to_owned()][..]));
+    let key = position(&s, "DROP CONSTRAINT \"p_code_key\"");
+    assert!(position(&s, "DROP CONSTRAINT \"c_code_fkey\"") < key);
+    assert!(key < position(&s, "ADD CONSTRAINT \"c_code_fkey\""));
+    let text = read(name, "target.sql").unwrap();
+    let broken = parse_pg_dump(&text.replace("PRIMARY KEY (code)", "PRIMARY KEY (id)"));
+    let diff = diff_pg_schemas(&model(name, "base.sql"), &broken.model, &[]);
+    let stmts = generate_pg_ddl(&diff);
+    for sql in [
+        "DROP CONSTRAINT \"c_code_fkey\"",
+        "ADD CONSTRAINT \"c_code_fkey\"",
+    ] {
+        assert!(is_manual(find(&stmts, sql)), "{sql}: {stmts:#?}");
+    }
+    assert!(
+        find(&stmts, "ADD CONSTRAINT \"c_code_fkey\"")
+            .body
+            .sql
+            .contains("참조하는 키가 TARGET 에 없어"),
+        "{stmts:#?}"
     );
 }

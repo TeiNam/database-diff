@@ -620,3 +620,39 @@ fn unapplied_renames_keep_mysql_reasons() {
     );
     assert_eq!(table_ops(&d)[4..], ["drop wishlists", "add favorites"]);
 }
+
+/// 그대로인 테이블의 FK 가 바뀌는 테이블을 참조하면 문맥으로 싣는다 — DDL 이 바뀌는 키 앞에서 그 FK 를 지웠다가 다시 더한다.
+/// 변경이 아니므로 `is_empty` 는 이 목록을 보지 않는다
+#[test]
+fn referencing_foreign_keys_of_unchanged_tables() {
+    let c = block(
+        "c",
+        &["CREATE TABLE \"s\".\"c\" (\n    \"id\" integer NOT NULL,\n    \"code\" text\n);"],
+    );
+    let p = |key: &str| {
+        let create = format!(
+            "CREATE TABLE \"s\".\"p\" (\n    \"code\" text NOT NULL,\n    CONSTRAINT \"p_code_key\" {key} (code)\n);"
+        );
+        block("p", &[&create])
+    };
+    let fk = "/* Foreign Keys */\nALTER TABLE \"s\".\"c\" ADD CONSTRAINT \"c_code_fkey\" FOREIGN KEY (code) REFERENCES s.p(code);\n";
+    let base = model(&dump(&format!("{c}{}{fk}", p("UNIQUE"))));
+    let target = model(&dump(&format!("{c}{}{fk}", p("PRIMARY KEY"))));
+    let d = diff_pg_schemas(&base, &target, &[]);
+    assert_eq!(table_ops(&d), [line(Op::Modify, None, "p", &[])]);
+    let refs: Vec<(&str, &str)> = (d.referencing_foreign_keys.iter())
+        .map(|r| (r.table.as_str(), r.constraint.name.as_str()))
+        .collect();
+    assert_eq!(refs, [("c", "c_code_fkey")]);
+    let json = serde_json::to_value(&d).unwrap();
+    assert_eq!(json["referencingForeignKeys"][0]["table"], "c");
+    assert!(is_empty(&PgSchemaDiff {
+        tables: vec![],
+        ..d
+    }));
+    assert!(
+        diff_pg_schemas(&base, &base, &[])
+            .referencing_foreign_keys
+            .is_empty()
+    );
+}

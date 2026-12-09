@@ -3,10 +3,11 @@
 //! `from`·`to` 는 BASE·TARGET 원본의 사본이고, rename 을 반영해 고친 BASE 글은 비교에만 쓴다
 use serde::{Deserialize, Serialize};
 
+use super::ddl::fk_target;
 use super::evidence::pg_target_evidence;
 use super::model::{
-    PgColumn, PgConstraint, PgDialect, PgExtension, PgIndex, PgPartition, PgRoutine, PgSchemaModel,
-    PgSequence, PgTable, PgType, PgView,
+    PgColumn, PgConstraint, PgConstraintKind, PgDialect, PgExtension, PgIndex, PgPartition,
+    PgRoutine, PgSchemaModel, PgSequence, PgTable, PgType, PgView,
 };
 use crate::diff::{
     Change, Named, Op, RenameKind, RenameMapping, candidate, has_text, pair_candidates,
@@ -32,6 +33,10 @@ pub struct PgSchemaDiff {
     /// 바뀌지 않은 뷰·MV (TARGET 정의). 바뀌는 테이블·함수를 읽는 뷰를 DDL 이 지웠다가 다시 만들 때 쓴다 (변경이 아니다)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unchanged_views: Vec<PgView>,
+    /// 그대로인(diff 에 없는) 테이블의 FK 가운데 바뀌는 테이블을 참조하는 것 (TARGET 정의, 같은 스키마). DDL 이 바뀌거나
+    /// 없어질 키를 참조하는 FK 를 먼저 지웠다가 다시 더할 때 쓴다 (§8.1-1, 변경이 아니다)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub referencing_foreign_keys: Vec<PgReferencingForeignKey>,
     /// 함수와 프로시저 (이름 `fname(identity 인자 타입)`)
     pub routines: Vec<Change<PgRoutine>>,
     pub sequences: Vec<Change<PgSequence>>,
@@ -41,6 +46,15 @@ pub struct PgSchemaDiff {
     /// 적용하지 못한 rename 매핑과 이유 (MySQL 과 같은 문구)
     pub ignored_renames: Vec<IgnoredRename>,
     pub target_evidence: SchemaEvidence,
+}
+
+/// 그대로인 테이블의 FK 하나
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PgReferencingForeignKey {
+    /// FK 가 있는 테이블 (TARGET 이름 — diff 에 없는 테이블이라 BASE 이름과 같다)
+    pub table: String,
+    pub constraint: PgConstraint,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,6 +118,7 @@ pub fn diff_pg_schemas(
         dialect: PgDialect::Postgresql,
         schema: target.name.clone(),
         unchanged_views: unchanged_views(&base.views, &target.views, &views),
+        referencing_foreign_keys: referencing_foreign_keys(target, &tables),
         views,
         routines: objects::diff_routines(&base.routines, &target.routines),
         sequences: objects::diff_sequences(&base.sequences, &target.sequences, &applied),
@@ -123,6 +138,26 @@ fn unchanged_views(base: &[PgView], target: &[PgView], changes: &[Change<PgView>
     (target.iter().filter(paired))
         .filter(|v| !changed(v))
         .cloned()
+        .collect()
+}
+
+/// 그대로인(diff 에 없는) TARGET 테이블의 FK 가운데 같은 스키마의 바뀌는 테이블(TARGET 이름)을 참조하는 것
+fn referencing_foreign_keys(
+    target: &PgSchemaModel,
+    tables: &[PgTableDiff],
+) -> Vec<PgReferencingForeignKey> {
+    let in_diff = |name: &str| tables.iter().any(|d| d.name == name);
+    (target.tables.iter())
+        .filter(|t| !in_diff(&t.name))
+        .flat_map(|t| {
+            (t.constraints.iter())
+                .filter(|c| c.kind == PgConstraintKind::Foreign)
+                .filter(|c| fk_target(&target.name, &c.def).is_some_and(|(r, _)| in_diff(&r)))
+                .map(|c| PgReferencingForeignKey {
+                    table: t.name.clone(),
+                    constraint: c.clone(),
+                })
+        })
         .collect()
 }
 
