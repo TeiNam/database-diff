@@ -31,6 +31,15 @@ codegen-units = 1
 opt-level = "s"
 strip = true
 
+# 루트 Cargo.toml 의 dev 와 같다: 별도 workspace 라 루트 프로필이 닿지 않는다.
+# opt-level 0 이면 debug 빌드(tauri dev·테스트)에서 scrypt 한 번이 10초를 넘는다 (Task 4 리뷰 M1)
+[profile.dev.package]
+scrypt = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+aes = { opt-level = 3 }
+ctr = { opt-level = 3 }
+ghash = { opt-level = 3 }
+
 [profile.release.package]
 scrypt = { opt-level = 3 }
 sha2 = { opt-level = 3 }

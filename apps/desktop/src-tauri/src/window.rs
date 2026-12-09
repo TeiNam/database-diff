@@ -7,9 +7,11 @@ use crate::{Shell, in_background, log_failure};
 
 /// 창은 하나다
 pub(crate) const MAIN: &str = "main";
-/// 처음 창 크기 (논리 픽셀). Tauri 기본 800×600 은 사이드바와 비교 화면에 좁다
-const WIDTH: f64 = 1280.0;
-const HEIGHT: f64 = 800.0;
+/// 처음 창 크기 (논리 픽셀). 스키마를 연 상단바의 고정 항목만 약 1,300px 이라 1280 이면 오른쪽이 잘린다 (`.topbar` 는 overflow: hidden)
+const PREFERRED_WIDTH: f64 = 1600.0;
+const PREFERRED_HEIGHT: f64 = 1000.0;
+/// 화면이 작으면 주 모니터 작업 영역의 이 비율까지만 차지한다
+const SCREEN_FRACTION: f64 = 0.95;
 const OPEN_FAILED: &str = "창을 열지 못했습니다";
 
 /// 이벤트 처리기(트레이·single-instance·Reopen)에서 창을 연다. Windows 는 처리기 안에서 창을 만들면 교착하므로
@@ -32,9 +34,12 @@ pub(crate) fn open(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| format!("창 주소가 올바르지 않습니다: {e}"))?;
     let navigating = app.clone();
     let opening = app.clone();
+    let (width, height) = initial_size(primary_work_area(app));
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
         .title(&app.package_info().name)
-        .inner_size(WIDTH, HEIGHT)
+        .inner_size(width, height)
+        // 큰 창이 화면 밖에 걸쳐 열리지 않게 가운데에 둔다
+        .center()
         // 업로드 상자의 HTML5 끌어 놓기를 웹뷰에 남긴다 (정찰 B5)
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
@@ -53,6 +58,27 @@ pub(crate) fn open(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let builder = builder.on_download(|_, _| true);
     builder.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 주 모니터의 작업 영역(메뉴 막대·Dock·작업 표시줄을 뺀 곳) 크기 (논리 픽셀). 알 수 없으면 None 이고 원하는 크기를 그대로 쓴다
+fn primary_work_area(app: &AppHandle) -> Option<(f64, f64)> {
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let size = monitor
+        .work_area()
+        .size
+        .to_logical::<f64>(monitor.scale_factor());
+    Some((size.width, size.height))
+}
+
+/// 처음 창 크기: 원하는 크기를 작업 영역의 [`SCREEN_FRACTION`] 안으로 줄인다. 작업 영역을 모르면 원하는 크기 그대로다
+fn initial_size(work_area: Option<(f64, f64)>) -> (f64, f64) {
+    let Some((width, height)) = work_area else {
+        return (PREFERRED_WIDTH, PREFERRED_HEIGHT);
+    };
+    (
+        PREFERRED_WIDTH.min(width * SCREEN_FRACTION),
+        PREFERRED_HEIGHT.min(height * SCREEN_FRACTION),
+    )
 }
 
 fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
@@ -117,6 +143,8 @@ mod tests {
             "http://127.0.0.2:51234/",
             "http://192.168.0.10:51234/",
             "http://127.0.0.1.example.com:51234/",
+            // userinfo 로 속인 주소다. 호스트는 evil.example 이다
+            "http://127.0.0.1:51234@evil.example/",
             // 포트를 적지 않으면 80 이다
             "http://127.0.0.1/",
             "https://github.com/TeiNam",
@@ -126,6 +154,14 @@ mod tests {
         ] {
             assert!(!is_local_url(&url(text), PORT), "{text}");
         }
+    }
+
+    #[test]
+    fn the_first_window_is_1600_by_1000_unless_the_screen_is_smaller() {
+        assert_eq!(initial_size(None), (1600.0, 1000.0));
+        assert_eq!(initial_size(Some((2560.0, 1440.0))), (1600.0, 1000.0));
+        // 작업 영역의 95%
+        assert_eq!(initial_size(Some((1440.0, 875.0))), (1368.0, 831.25));
     }
 
     #[test]
