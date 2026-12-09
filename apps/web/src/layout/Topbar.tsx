@@ -60,7 +60,7 @@ export function Topbar({ me }: { me: Me }) {
       <button type="button" className={s.iconBtn} onClick={toggle} aria-label={theme === 'dark' ? '라이트 테마로 전환' : '다크 테마로 전환'} title="테마 전환">
         <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
       </button>
-      <span className={s.user}>{me.username}</span>
+      <span className={s.user} title={me.username}>{me.username}</span>
       {/* 데스크톱 창은 늘 로컬 사용자라 로그아웃이 없다 */}
       {!me.desktop && (
         <button type="button" className={s.iconBtn} aria-label="로그아웃" title="로그아웃"

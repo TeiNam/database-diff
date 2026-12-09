@@ -11,12 +11,15 @@
 .primary:hover { background: var(--accent); filter: brightness(1.08); }
 .iconBtn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: var(--radius); border: 0; background: transparent; color: var(--fg-muted); }
 .iconBtn:hover { background: var(--muted); color: var(--fg); }
-.user { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: var(--text-sm); }
-/* 상단바가 모자라면 버전 선택이 먼저 줄어든다 (오른쪽 단추가 밀려 잘리지 않게) */
-.picker { display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--text-sm) var(--mono); }
-.picker label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* 자리가 모자랄 때만 말줄임한다 (전체 이름은 title) */
+.user { min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: var(--text-sm); }
+.picker { display: flex; align-items: center; gap: 6px; font: var(--text-sm) var(--mono); }
+.picker label { display: flex; align-items: center; gap: 6px; }
 .tag { font: 600 10px var(--sans); padding: 1px 5px; border-radius: 3px; background: var(--muted); color: var(--fg-muted); }
-.select { height: 30px; min-width: 7rem; max-width: 220px; padding: 0 var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--card); color: var(--fg); font: var(--text-sm) var(--mono); }
+/* 상단바가 모자라면 버전 선택이 먼저 줄어든다 (오른쪽 단추가 밀려 잘리지 않게). 상자째 함께 줄어 옆 단추와 겹치지 않는다.
+   다른 스키마 고르기 대화상자(grid)의 select 는 그대로 둔다 */
+.picker, .picker label, .picker > label > .select { min-width: 0; }
+.select { height: 30px; max-width: 220px; padding: 0 var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--card); color: var(--fg); font: var(--text-sm) var(--mono); }
 .dialog { position: fixed; top: calc(var(--topbar-h) + 8px); right: var(--space-4); left: auto; margin: 0; z-index: 20; display: grid; gap: var(--space-2); padding: var(--space-4); background: var(--surface); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
 .dialog label { display: grid; gap: 4px; font-size: var(--text-sm); color: var(--fg-muted); }
 .engine { padding: 1px 6px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--fg-muted); font: 500 var(--text-xs) var(--sans); }
