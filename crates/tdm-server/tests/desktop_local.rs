@@ -5,8 +5,12 @@ mod common;
 
 use std::fs;
 use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
-use common::desktop::{Desktop, LOCAL_PORT, LOOPBACK, accepts, desktop, desktop_with, free_port};
+use common::desktop::{
+    Desktop, LOCAL_PORT, LOOPBACK, accepts, desktop, desktop_with, free_port, within_deadline,
+};
 use common::{Buf, inject, test_config};
 use serde_json::{Value, json};
 use tdm_server::auth::session::create_session;
@@ -489,9 +493,87 @@ async fn put_off_stops_the_lan_and_deletes_every_session() {
     );
 }
 
+/// 알림은 LAN 잠금 밖에서 온다: 콜백이 상태를 읽고(다른 스레드가 읽기를 기다려도) LAN 을 꺼도 막히지 않는다.
+/// 그때 다시 읽은 상태는 받은 값과 같다
+#[test]
+fn the_callback_may_read_the_state_and_turn_the_lan_off() {
+    within_deadline(|| async {
+        let d = desktop();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (state, ctx) = (Arc::downgrade(&d.state), Arc::downgrade(&d.lan.ctx));
+        let record = Arc::clone(&seen);
+        *d.hook.lock().unwrap() = Some(Arc::new(move |status: LanStatus| {
+            let (Some(state), Some(ctx)) = (state.upgrade(), ctx.upgrade()) else {
+                return;
+            };
+            // Tauri 트레이 setter 처럼 다른 스레드(main thread)의 일이 끝나기를 기다린다
+            let other = Arc::clone(&state);
+            let there = thread::spawn(move || other.lan_status()).join().unwrap();
+            record
+                .lock()
+                .unwrap()
+                .push((status, state.lan_status(), there));
+            if status.on {
+                state.stop_lan(&ctx.db).unwrap();
+            }
+        }));
+        let port = free_port();
+        let res = d.put_server(json!({"on": true, "port": port})).await;
+        assert_eq!(
+            (res.status, res.json()),
+            (200, json!({"on": false, "port": port, "addresses": []}))
+        );
+        let (on, off) = (LanStatus { on: true, port }, LanStatus { on: false, port });
+        assert_eq!(d.changes(), [on, off]);
+        assert_eq!(*seen.lock().unwrap(), [(on, on, on), (off, off, off)]);
+        common::desktop::wait_closed(port).await;
+    });
+}
+
+/// 끄는 알림 안에서 LAN 을 (다른 포트로) 다시 켜도 막히지 않는다
+#[test]
+fn the_callback_may_turn_the_lan_back_on() {
+    within_deadline(|| async {
+        let d = desktop();
+        let first = free_port();
+        assert_eq!(
+            d.put_server(json!({"on": true, "port": first}))
+                .await
+                .status,
+            200
+        );
+        let second = free_port();
+        let (state, ctx) = (Arc::downgrade(&d.state), Arc::downgrade(&d.lan.ctx));
+        *d.hook.lock().unwrap() = Some(Arc::new(move |status: LanStatus| {
+            let (Some(state), Some(ctx)) = (state.upgrade(), ctx.upgrade()) else {
+                return;
+            };
+            if !status.on {
+                state.start_lan(&ctx, Some(second)).unwrap();
+            }
+        }));
+        let res = d.put_server(json!({"on": false})).await;
+        assert_eq!(res.status, 200, "{}", res.text());
+        assert_eq!(
+            (&res.json()["on"], &res.json()["port"]),
+            (&json!(true), &json!(second))
+        );
+        let on = |port| LanStatus { on: true, port };
+        let off = LanStatus {
+            on: false,
+            port: first,
+        };
+        assert_eq!(d.changes(), [on(first), off, on(second)]);
+        assert!(accepts(second).await);
+        *d.hook.lock().unwrap() = None;
+        d.state.stop_lan(&d.lan.ctx.db).unwrap();
+    });
+}
+
 // desktop.json
 
-/// 없으면(첫 실행) 경고 없이 기본값이다. 깨져 있거나 값이 틀리면 기본값을 쓰고 경고를 남긴다
+/// 없으면(첫 실행) 경고 없이 기본값이다. 깨져 있거나 값이 틀리면(`lanPort: null` 도) 기본값을 쓰고 경고를 남긴다.
+/// 키가 없으면 그 값만 경고 없이 기본값이다
 #[test]
 fn broken_desktop_json_falls_back_to_defaults_with_a_warning() {
     let dir = tempfile::tempdir().unwrap();
@@ -521,6 +603,8 @@ fn broken_desktop_json_falls_back_to_defaults_with_a_warning() {
         r#"{"lanPort":65536}"#,
         r#"{"lanPort":"3000"}"#,
         r#"{"lanPort":3000.5}"#,
+        r#"{"lanPort":null}"#,
+        r#"{"lanPort":null,"localPort":51234}"#,
         r#"{"lanPort":3000,"localPort":-1}"#,
         r#"{"lanPort":3000,"localPort":"x"}"#,
     ] {
@@ -540,6 +624,17 @@ fn broken_desktop_json_falls_back_to_defaults_with_a_warning() {
             DesktopConfig {
                 lan_port: 4000,
                 local_port: None,
+            },
+            false
+        )
+    );
+    fs::write(&path, r#"{"localPort":51234}"#).unwrap();
+    assert_eq!(
+        read(&path),
+        (
+            DesktopConfig {
+                lan_port: 3000,
+                local_port: Some(51234),
             },
             false
         )

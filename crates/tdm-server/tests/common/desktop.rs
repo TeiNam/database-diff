@@ -4,7 +4,9 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -24,8 +26,11 @@ use super::{Buf, Inject, Res, TestApp, inject, test_config};
 pub const LOCAL_PORT: u16 = 47_123;
 /// 시험이 LAN 을 여는 주소. 0.0.0.0 은 열지 않는다
 pub const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
-/// 포트가 닫히기를 기다리는 한도
-const CLOSE_WAIT: Duration = Duration::from_secs(10);
+/// 뒤에서 도는 일(포트 닫힘·세션 정리)과 교착 시험을 기다리는 한도
+const WAIT: Duration = Duration::from_secs(10);
+
+/// `on_lan_change` 가 기록한 뒤 부르는 것. 시험이 상태를 만든 뒤에 건다 (콜백 안에서 DesktopState 를 다시 부르는 시험)
+pub type Hook = Arc<dyn Fn(LanStatus) + Send + Sync>;
 
 /// 데스크톱 앱 하나: 로컬·LAN 라우터와 상태
 pub struct Desktop {
@@ -38,6 +43,8 @@ pub struct Desktop {
     pub token: String,
     /// `on_lan_change` 가 받은 것
     pub changes: Arc<Mutex<Vec<LanStatus>>>,
+    /// `on_lan_change` 가 기록한 뒤 부르는 것 ([`Hook`])
+    pub hook: Arc<Mutex<Option<Hook>>>,
     pub log: Buf,
     pub dir: TempDir,
 }
@@ -54,14 +61,23 @@ pub fn desktop_with(config: Config) -> Desktop {
     let local_id = ensure_local_user(&db.lock(), None).expect("로컬 사용자");
     let ctx = Arc::new(AppContext::new(db, config, Logger::new(log.clone())));
     let changes = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&changes);
+    let hook: Arc<Mutex<Option<Hook>>> = Arc::default();
+    let (seen, react) = (Arc::clone(&changes), Arc::clone(&hook));
+    let on_lan_change = move |status: LanStatus| {
+        seen.lock().unwrap().push(status);
+        // 꺼내서 잠금 밖에서 부른다 (그 안에서 알림이 다시 와도 이 잠금에 막히지 않게)
+        let hook = react.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(status);
+        }
+    };
     let state = Arc::new(DesktopState::new(
         LOCAL_PORT,
         local_id,
         dir.path().join("desktop.json"),
         DesktopConfig::default(),
         LOOPBACK,
-        Arc::new(move |status| seen.lock().unwrap().push(status)),
+        Arc::new(on_lan_change),
     ));
     let local = build_app_for(Arc::clone(&ctx), Listener::DesktopLocal(Arc::clone(&state)))
         .expect("로컬 앱");
@@ -76,6 +92,7 @@ pub fn desktop_with(config: Config) -> Desktop {
         local_id,
         token,
         changes,
+        hook,
         log,
         dir,
     }
@@ -150,27 +167,66 @@ pub async fn accepts(port: u16) -> bool {
         .is_ok()
 }
 
-/// 멈춘 LAN 리스너가 포트를 닫을 때까지 기다린다 (stop 은 끝을 기다리지 않는다)
-pub async fn wait_closed(port: u16) {
-    let deadline = Instant::now() + CLOSE_WAIT;
-    while accepts(port).await {
-        assert!(Instant::now() < deadline, "포트 {port} 이 닫히지 않았다");
+/// `done` 이 참이 될 때까지 기다린다 (뒤에서 도는 LAN 작업). [`WAIT`] 을 넘기면 `what` 으로 실패한다
+pub async fn wait_until(what: &str, mut done: impl AsyncFnMut() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !done().await {
+        assert!(Instant::now() < deadline, "{what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-/// 실제 소켓으로 요청 하나를 보내고 서버가 닫을 때까지 받은 것 (서버 작업은 시험 런타임에서 돈다)
-pub async fn http(port: u16, request: String) -> String {
+/// 멈춘 LAN 리스너가 포트를 닫을 때까지 기다린다 (stop 은 끝을 기다리지 않는다)
+pub async fn wait_closed(port: u16) {
+    let what = format!("포트 {port} 이 닫히지 않았다");
+    wait_until(&what, async || !accepts(port).await).await;
+}
+
+/// 127.0.0.1:port 에 연 소켓 (읽기에 한도를 둔다). 작은 요청은 서버 작업을 기다리지 않고 바로 써진다
+pub fn connect(port: u16) -> TcpStream {
+    let stream = TcpStream::connect((LOOPBACK, port)).expect("연결");
+    stream.set_read_timeout(Some(WAIT)).expect("시간 제한");
+    stream
+}
+
+/// 서버가 닫을 때까지 받은 것 (서버 작업이 시험 런타임에서 돌도록 읽기는 따로 스레드에서 한다)
+pub async fn read_all(mut stream: TcpStream) -> String {
     tokio::task::spawn_blocking(move || {
-        let mut stream = TcpStream::connect((LOOPBACK, port)).expect("연결");
-        stream
-            .set_read_timeout(Some(CLOSE_WAIT))
-            .expect("시간 제한");
-        stream.write_all(request.as_bytes()).expect("보내기");
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).expect("받기");
         String::from_utf8_lossy(&bytes).into_owned()
     })
     .await
-    .expect("요청")
+    .expect("받기")
+}
+
+/// 실제 소켓으로 요청 하나를 보내고 서버가 닫을 때까지 받은 것
+pub async fn http(port: u16, request: String) -> String {
+    let mut stream = connect(port);
+    stream.write_all(request.as_bytes()).expect("보내기");
+    read_all(stream).await
+}
+
+/// 교착하면 매달리지 않고 실패하는 시험: 따로 스레드의 런타임에서 돌리고 [`WAIT`] 까지만 기다린다
+/// (시험 런타임에서 돌리면 교착한 스레드가 시간 제한까지 함께 멈춘다)
+pub fn within_deadline<F, Fut>(test: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
+    let (done, finished) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("런타임");
+        runtime.block_on(test());
+        let _ = done.send(());
+    });
+    if let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(WAIT) {
+        panic!("{WAIT:?} 안에 끝나지 않았다 (교착)");
+    }
+    if let Err(panic) = worker.join() {
+        std::panic::resume_unwind(panic);
+    }
 }

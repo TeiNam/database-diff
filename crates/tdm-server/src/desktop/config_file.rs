@@ -51,17 +51,23 @@ pub fn load(path: &Path, logger: &Logger) -> DesktopConfig {
 fn parse(text: &str) -> Option<DesktopConfig> {
     let value: Value = serde_json::from_str(text).ok()?;
     let object = value.as_object()?;
-    let port = |key: &str| match object.get(key) {
-        None | Some(Value::Null) => Some(None),
-        Some(value) => value
+    let port = |value: &Value| {
+        value
             .as_u64()
             .and_then(|n| u16::try_from(n).ok())
             .filter(|&n| n != 0)
-            .map(Some),
+    };
+    let lan_port = match object.get("lanPort") {
+        None => DEFAULT_LAN_PORT,
+        Some(value) => port(value)?,
+    };
+    let local_port = match object.get("localPort") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(port(value)?),
     };
     Some(DesktopConfig {
-        lan_port: port("lanPort")?.unwrap_or(DEFAULT_LAN_PORT),
-        local_port: port("localPort")?,
+        lan_port,
+        local_port,
     })
 }
 

@@ -23,8 +23,8 @@ pub struct LanStatus {
     pub port: u16,
 }
 
-/// LAN 이 켜지거나 꺼지거나 포트가 바뀔 때 부른다 (Tauri 트레이).
-/// LAN 잠금을 쥔 채 부르므로(알림 순서가 실제 순서와 같게) 막히지 말아야 하고, DesktopState 의 LAN 함수를 다시 부르면 안 된다
+/// LAN 이 켜지거나 꺼지거나 포트가 바뀌었다는 신호 (Tauri 트레이). LAN 잠금을 놓은 뒤에 부르므로 안에서 기다리거나
+/// DesktopState 를 다시 불러도 된다. 거의 동시에 바뀌면 알림 순서가 실제 순서와 다를 수 있으니, 지금 상태는 `lan_status()` 로 다시 읽는다
 pub type OnLanChange = Arc<dyn Fn(LanStatus) + Send + Sync>;
 
 /// 두 리스너가 함께 보는 데스크톱 상태. 실행 토큰을 담으므로 Debug 를 두지 않는다

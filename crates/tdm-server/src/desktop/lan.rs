@@ -37,7 +37,7 @@ impl LanServer {
         port: u16,
     ) -> io::Result<LanServer> {
         let runtime = Handle::try_current().map_err(io::Error::other)?;
-        let app = build_app_for(Arc::clone(&ctx), Listener::DesktopLan(state))
+        let app = build_app_for(Arc::clone(&ctx), Listener::DesktopLan(Arc::clone(&state)))
             .map_err(io::Error::other)?;
         let listener = std::net::TcpListener::bind((ip, port))?;
         listener.set_nonblocking(true)?;
@@ -52,12 +52,10 @@ impl LanServer {
         let shutdown = async {
             let _ = stopped.await;
         };
-        runtime.spawn(serve_connections(
-            listener,
-            app,
-            shutdown,
-            HEADER_READ_TIMEOUT,
-        ));
+        runtime.spawn(async move {
+            serve_connections(listener, app, shutdown, HEADER_READ_TIMEOUT).await;
+            state.after_lan_closed(&ctx);
+        });
         Ok(LanServer {
             port: address.port(),
             stop,
@@ -122,20 +120,39 @@ impl DesktopState {
         if let Some(old) = lan.server.replace(server) {
             old.stop();
         }
+        drop(lan);
         (self.on_lan_change)(status);
         Ok(())
     }
 
-    /// LAN 끄기 (`PUT {on:false}`·트레이 "서버 끄기"·앱 종료): 리스너를 멈추고(켜져 있었으면 알린다) 세션을 모두 지운다
+    /// LAN 끄기 (`PUT {on:false}`·트레이 "서버 끄기"·앱 종료): 리스너를 멈추고 세션을 모두 지운다. 켜져 있었으면 알린다.
+    /// 끄는 순간 처리 중이던 로그인이 남긴 세션은 리스너가 연결을 모두 끝낸 뒤에 지운다 ([`Self::after_lan_closed`])
     pub fn stop_lan(&self, db: &Db) -> rusqlite::Result<()> {
         let mut lan = self.lock_lan();
-        if let Some(server) = lan.server.take() {
-            server.stop();
-            (self.on_lan_change)(LanStatus {
-                on: false,
-                port: lan.config.lan_port,
-            });
+        let port = lan.config.lan_port;
+        let stopped = lan.server.take().map(LanServer::stop);
+        let deleted = delete_all_sessions(&db.lock());
+        drop(lan);
+        if stopped.is_some() {
+            (self.on_lan_change)(LanStatus { on: false, port });
         }
-        delete_all_sessions(&db.lock())
+        deleted
+    }
+
+    /// 멈춘 LAN 리스너가 연결을 모두 끝낸 뒤 부른다. 끄는 순간 처리 중이던 로그인은 끈 뒤에 세션을 만들 수 있으니,
+    /// 아직 꺼져 있으면 세션을 한 번 더 지운다 (포트만 바뀌어 켜져 있으면 그대로 둔다)
+    fn after_lan_closed(&self, ctx: &AppContext) {
+        let lan = self.lock_lan();
+        if lan.server.is_some() {
+            return;
+        }
+        if let Err(e) = delete_all_sessions(&ctx.db.lock()) {
+            let fields = json!({"err": e.to_string()});
+            ctx.logger.log(
+                Level::Error,
+                "LAN 을 끈 뒤 세션을 지우지 못했습니다",
+                fields,
+            );
+        }
     }
 }

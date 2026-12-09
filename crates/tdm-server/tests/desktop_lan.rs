@@ -3,10 +3,14 @@
 //! 실제 소켓은 127.0.0.1 에만 연다
 mod common;
 
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use common::desktop::{LOCAL_PORT, LOOPBACK, desktop, desktop_with, free_port, http, wait_closed};
+use common::desktop::{
+    LOCAL_PORT, LOOPBACK, connect, desktop, desktop_with, free_port, http, read_all, wait_closed,
+    wait_until,
+};
 use common::{PASSWORD, test_app, test_config};
 use serde_json::{Value, json};
 use tdm_server::app::ApiError;
@@ -257,4 +261,38 @@ async fn turning_lan_off_closes_the_port_and_leaves_no_session() {
     );
     let me: Value = d.local("GET", "/api/auth/me").send().await.json();
     assert_eq!(me["desktop"], json!({"lanOn": false}));
+}
+
+/// 끄는 순간 처리 중이던 로그인은 끈 뒤에 세션을 만든다. 멈춘 리스너가 연결을 모두 끝내면 LAN 이 꺼져 있으니 그 세션도 지운다
+#[tokio::test]
+async fn a_login_in_flight_when_lan_turns_off_leaves_no_session() {
+    let d = desktop();
+    d.lan.seed_user("dba", "dba");
+    let port = free_port();
+    assert_eq!(
+        d.put_server(json!({"on": true, "port": port})).await.status,
+        200
+    );
+    let body = json!({"username": "dba", "password": PASSWORD}).to_string();
+    let head = format!(
+        "POST /api/auth/login HTTP/1.1\r\nHost: t\r\nX-Requested-With: tdm\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    // 머리만 보낸다. 요청 기록이 남으면 서버는 본문을 기다리는 중이다
+    let mut stream = connect(port);
+    stream.write_all(head.as_bytes()).unwrap();
+    let arrived = r#""url":"/api/auth/login""#;
+    wait_until("로그인 요청이 닿지 않았다", async || {
+        d.log.text().contains(arrived)
+    })
+    .await;
+    assert_eq!(d.put_server(json!({"on": false})).await.status, 200);
+    assert_eq!(d.sessions(), 0);
+    stream.write_all(body.as_bytes()).unwrap();
+    let response = read_all(stream).await;
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    wait_until("끈 뒤에 만든 세션이 남았다", async || {
+        d.sessions() == 0
+    })
+    .await;
 }
