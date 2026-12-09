@@ -251,3 +251,27 @@ fn multibyte_utf8_splits_and_roundtrips() {
         assert_eq!(texts(s).concat(), s);
     }
 }
+
+#[test]
+fn begin_atomic_body_is_one_statement() {
+    // pg_get_functiondef 의 SQL 표준 본문 (PG14+). 본문 안 `;`·CASE … END 에서 끊지 않는다
+    let routine = "CREATE OR REPLACE FUNCTION s.f(a integer)\n RETURNS integer\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT CASE WHEN (a > 0) THEN 1 ELSE 0 END AS c;\n SELECT (a + 1);\nEND;";
+    let procedure = "CREATE OR REPLACE PROCEDURE s.p()\n LANGUAGE sql\nBEGIN ATOMIC\n INSERT INTO s.t VALUES (1);\nEND;";
+    let sc = scan(&format!("{routine}\n{procedure}\nSELECT 1;"));
+    let statements: Vec<&str> = sc.items.iter().map(|i| i.text.as_str()).collect();
+    assert_eq!(statements, [routine, procedure, "SELECT 1;"]);
+    assert!(!sc.cut && !sc.unterminated);
+    // 함수 이름·인자·본문의 `begin` 단어는 BEGIN ATOMIC 이 아니다
+    for sql in [
+        "CREATE OR REPLACE FUNCTION s.begin(begin integer)\n RETURNS integer\n LANGUAGE sql\nAS $function$ SELECT 1 $function$;",
+        "CREATE OR REPLACE FUNCTION s.g()\n RETURNS integer\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT begin FROM s.t;\nEND;",
+    ] {
+        let sc = scan(&format!("{sql}\nSELECT 1;"));
+        assert_eq!(sc.items.len(), 2, "{sql}");
+        assert_eq!(sc.items[0].text, sql);
+    }
+    // 함수가 아닌 문장의 BEGIN 은 세지 않는다
+    assert_eq!(scan("BEGIN ATOMIC; SELECT 1;").items.len(), 2);
+    // 닫히지 않은 BEGIN ATOMIC 은 끊긴 문장이다
+    assert!(scan("CREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT 1;").cut);
+}

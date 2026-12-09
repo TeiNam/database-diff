@@ -41,7 +41,7 @@ pub fn holds_absence_drops(e: &SchemaEvidence) -> bool {
     e.level != EvidenceLevel::Complete
 }
 
-fn complete() -> SchemaEvidence {
+pub(crate) fn complete() -> SchemaEvidence {
     SchemaEvidence {
         level: EvidenceLevel::Complete,
         reason: None,
@@ -49,7 +49,7 @@ fn complete() -> SchemaEvidence {
     }
 }
 
-fn incomplete(reason: impl Into<String>, objects: Vec<String>) -> SchemaEvidence {
+pub(crate) fn incomplete(reason: impl Into<String>, objects: Vec<String>) -> SchemaEvidence {
     SchemaEvidence {
         level: EvidenceLevel::Incomplete,
         reason: Some(reason.into()),
@@ -57,7 +57,7 @@ fn incomplete(reason: impl Into<String>, objects: Vec<String>) -> SchemaEvidence
     }
 }
 
-fn unknown(reason: impl Into<String>) -> SchemaEvidence {
+pub(crate) fn unknown(reason: impl Into<String>) -> SchemaEvidence {
     SchemaEvidence {
         level: EvidenceLevel::Unknown,
         reason: Some(reason.into()),
@@ -68,34 +68,39 @@ fn unknown(reason: impl Into<String>) -> SchemaEvidence {
 /// diff·DDL 가드가 보는 TARGET 판정. 식별 불가 파싱 실패 문장·객체 0개는 원문 판정과 무관하게 incomplete (어떤 정의를 잃었는지
 /// 모르거나 잘못된 파일일 수 있다). 원문 판정이 없는 모델(직접 만든 모델·옛 JSON)은 unknown
 pub fn target_evidence(model: &SchemaModel) -> SchemaEvidence {
-    let objects = || {
-        model
-            .evidence
-            .as_ref()
-            .map_or_else(Vec::new, |e| e.objects.clone())
-    };
     let tables = model.tables.iter().map(|t| (&t.name, &t.parse_error));
     let views = model.views.iter().map(|v| (&v.name, &v.parse_error));
-    if tables
+    let unidentified = tables
         .chain(views)
-        .any(|(name, error)| is_unidentified(name, error.as_deref()))
-    {
+        .any(|(name, error)| is_unidentified(name, error.as_deref()));
+    let empty = model.tables.is_empty() && model.views.is_empty() && model.routines.is_empty();
+    judge_target(model.evidence.as_ref(), unidentified, empty)
+}
+
+/// TARGET 판정 규칙 (MySQL·PostgreSQL 공통): 식별 불가 파싱 실패 → incomplete, 원문 판정 incomplete → 그대로,
+/// 객체 0개 → incomplete, 그 밖은 원문 판정 (없으면 unknown)
+pub(crate) fn judge_target(
+    evidence: Option<&SchemaEvidence>,
+    unidentified: bool,
+    empty: bool,
+) -> SchemaEvidence {
+    let objects = || evidence.map_or_else(Vec::new, |e| e.objects.clone());
+    if unidentified {
         return incomplete(
             "TARGET 에 식별할 수 없는 파싱 실패 문장이 있습니다",
             objects(),
         );
     }
-    if let Some(e) = &model.evidence
+    if let Some(e) = evidence
         && e.level == EvidenceLevel::Incomplete
     {
         return e.clone();
     }
-    if model.tables.is_empty() && model.views.is_empty() && model.routines.is_empty() {
+    if empty {
         return incomplete("TARGET 에 객체가 없습니다", objects());
     }
-    model
-        .evidence
-        .clone()
+    evidence
+        .cloned()
         .unwrap_or_else(|| unknown("원문 판정이 없는 모델입니다 (판정 전에 저장한 버전 등)"))
 }
 
@@ -183,32 +188,44 @@ pub struct SqlFacts {
     pub trail: SqlTrail,
 }
 
-/// SQL 증거. 음성 증거(비스키마 > 끊김 > 트레일러 없음)가 먼저, 헤더(메타 주석·SET)가 없으면 unknown, 헤더·트레일러가 모두 있으면 complete
-pub fn sql_evidence(f: &SqlFacts) -> SchemaEvidence {
+/// SQL 덤프 공통 음성 증거 (앞 규칙이 먼저): 비스키마 문장 > 구분자 없이 끊긴 끝 문장 > 문자열·주석 안에서 끝남.
+/// objects 는 끊긴 문장의 객체다. 어느 것도 없으면 None
+pub(crate) fn negative_evidence(
+    non_schema_lines: &[usize],
+    cut: Option<&Cut>,
+    truncated: bool,
+) -> Option<SchemaEvidence> {
     let objects = || {
-        let object = f.cut.as_ref().and_then(|c| c.object.clone());
+        let object = cut.and_then(|c| c.object.clone());
         object.into_iter().collect::<Vec<_>>()
     };
-    if !f.non_schema_lines.is_empty() {
-        let lines: Vec<String> = f.non_schema_lines.iter().map(ToString::to_string).collect();
+    if !non_schema_lines.is_empty() {
+        let lines: Vec<String> = non_schema_lines.iter().map(ToString::to_string).collect();
         let reason = format!(
             "스키마 정의가 아닌 문장이 있습니다 (줄 {})",
             lines.join(", ")
         );
-        return incomplete(reason, objects());
+        return Some(incomplete(reason, objects()));
     }
-    if let Some(cut) = &f.cut {
+    if let Some(cut) = cut {
         let reason = format!(
             "파일 끝의 문장이 구분자 없이 끊겼습니다 (줄 {}) — 파일이 잘렸을 수 있습니다",
             cut.line
         );
-        return incomplete(reason, objects());
+        return Some(incomplete(reason, objects()));
     }
-    if f.truncated {
-        return incomplete(
+    truncated.then(|| {
+        incomplete(
             "파일이 문자열·주석 안에서 끝났습니다 — 파일이 잘렸을 수 있습니다",
             objects(),
-        );
+        )
+    })
+}
+
+/// SQL 증거. 음성 증거(비스키마 > 끊김 > 트레일러 없음)가 먼저, 헤더(메타 주석·SET)가 없으면 unknown, 헤더·트레일러가 모두 있으면 complete
+pub fn sql_evidence(f: &SqlFacts) -> SchemaEvidence {
+    if let Some(e) = negative_evidence(&f.non_schema_lines, f.cut.as_ref(), f.truncated) {
+        return e;
     }
     let header = f.trail.header_saves();
     if header.is_empty() {

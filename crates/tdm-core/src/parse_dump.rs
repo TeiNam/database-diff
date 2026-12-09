@@ -42,7 +42,7 @@ pub enum ParseWarningCode {
     Unverified,
 }
 
-/// `ParseWarning.kind`
+/// `ParseWarning.kind`. Sequence·Type·Extension 은 PostgreSQL 덤프만 낸다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ParseWarningKind {
@@ -50,6 +50,9 @@ pub enum ParseWarningKind {
     View,
     Routine,
     Schema,
+    Sequence,
+    Type,
+    Extension,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,7 +72,8 @@ pub struct ParsedDump {
 
 const NON_SCHEMA: &str =
     "스키마 정의가 아닌 문장입니다 (CREATE TABLE·VIEW·FUNCTION·PROCEDURE 만 받습니다)";
-const ROUND_TRIP: &str = "왕복 불일치: 재출력한 DDL이 원문과 다릅니다. 원문 보기로 확인하세요";
+pub(crate) const ROUND_TRIP: &str =
+    "왕복 불일치: 재출력한 DDL이 원문과 다릅니다. 원문 보기로 확인하세요";
 
 // 정규식은 TS 원문을 regex-lite 로 옮긴다 (판정 11): `\s` 는 JS 공백, `\S` 는 그 밖, `.` 은 JS 줄 끝 밖, `[\s\S]` 는 아무 글자,
 // `/i`·`\w`·`\b` 는 ASCII, `$` 는 글 끝이다

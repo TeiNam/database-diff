@@ -259,11 +259,62 @@ impl LineCounter {
     }
 }
 
+/// `CREATE [OR REPLACE] FUNCTION|PROCEDURE` 문장의 SQL 표준 본문(`BEGIN ATOMIC … END`, PG14+) 깊이.
+/// psql 처럼 괄호 밖의 BEGIN·CASE·END 를 세되, 이름·본문의 `begin` 단어와 가르려고 ATOMIC 이 뒤따를 때만 연다.
+/// 깊이가 남아 있으면 `;` 가 문장을 끝내지 않는다
+#[derive(Default)]
+struct AtomicBody {
+    /// 문장 앞 네 단어 (소문자)
+    head: Vec<String>,
+    paren: usize,
+    depth: usize,
+    /// 바로 앞 단어가 괄호 밖 BEGIN 이었다
+    after_begin: bool,
+}
+
+impl AtomicBody {
+    fn is_routine(&self) -> bool {
+        let head: Vec<&str> = self.head.iter().map(String::as_str).collect();
+        matches!(
+            head.as_slice(),
+            ["create", "function" | "procedure", ..]
+                | ["create", "or", "replace", "function" | "procedure", ..]
+        )
+    }
+
+    fn feed(&mut self, kind: TokenKind, piece: &str) {
+        let after_begin = std::mem::take(&mut self.after_begin);
+        match kind {
+            TokenKind::Punct if piece == "(" => self.paren += 1,
+            TokenKind::Punct if piece == ")" => self.paren = self.paren.saturating_sub(1),
+            TokenKind::Word => {
+                let word = piece.to_ascii_lowercase();
+                if self.head.len() < 4 {
+                    self.head.push(word.clone());
+                }
+                if self.paren > 0 || !self.is_routine() {
+                    return;
+                }
+                match word.as_str() {
+                    "begin" => self.after_begin = true,
+                    "atomic" if after_begin => self.depth += 1,
+                    "case" if self.depth > 0 => self.depth += 1,
+                    "end" => self.depth = self.depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            TokenKind::Space | TokenKind::Comment => self.after_begin = after_begin,
+            _ => {}
+        }
+    }
+}
+
 /// 최상위 주석과 `;` 로 끝나는 문장으로 나눈다
 pub fn scan(text: &str) -> Scan {
     let (toks, unterminated) = lex(text);
     let mut items = Vec::new();
     let mut open: Option<usize> = None; // 열린 문장의 시작 바이트
+    let mut body = AtomicBody::default();
     let mut cut = false;
     let mut lines = LineCounter::new();
     for t in &toks {
@@ -280,13 +331,15 @@ pub fn scan(text: &str) -> Scan {
                     items.push(statement(text, t.start, t.end, lines.at(text, t.start)));
                 } else {
                     open = Some(t.start);
+                    body = AtomicBody::default();
+                    body.feed(t.kind, &text[t.start..t.end]);
                 }
             }
-            (Some(start), _) if is_semicolon(text, t) => {
+            (Some(start), _) if is_semicolon(text, t) && body.depth == 0 => {
                 items.push(statement(text, start, t.end, lines.at(text, start)));
                 open = None;
             }
-            (Some(_), _) => {}
+            (Some(_), kind) => body.feed(kind, &text[t.start..t.end]),
         }
     }
     if let Some(start) = open {

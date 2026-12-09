@@ -6,18 +6,10 @@ use std::iter::once;
 use indexmap::IndexMap;
 
 use super::key::object_key;
+// td-export 와 같은 인용 규칙: 식별자는 늘 `"…"`, 문자열은 `'…'` (안의 따옴표는 두 번)
+use super::lexer::{quote_ident, quote_literal};
 use super::model::*;
 use crate::model::literal;
-
-/// td-export 식별자: 늘 `"…"`, 안의 `"` 는 두 번 (identifier.rs quote_pg_identifier)
-fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-/// td-export 문자열 리터럴: `'…'`, 안의 `'` 는 두 번 (standard_conforming_strings = on)
-fn quote_literal(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
-}
 
 fn qualified(schema: &str, name: &str) -> String {
     format!("{}.{}", quote_ident(schema), quote_ident(name))
@@ -335,8 +327,8 @@ pub fn print_extension(e: &PgExtension) -> String {
     )
 }
 
-/// 테이블 블록 + Foreign Keys 문장들
-fn print_table(schema: &str, t: &PgTable, sequences: &[PgSequence]) -> String {
+/// 테이블 블록 + Foreign Keys 문장들 (파서가 테이블 원문과 견주는 글)
+pub fn print_table(schema: &str, t: &PgTable, sequences: &[PgSequence]) -> String {
     let (block, deferred) = print_table_blocks(schema, t, sequences);
     once(block).chain(deferred).collect::<Vec<_>>().join("\n")
 }
