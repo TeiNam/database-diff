@@ -523,3 +523,17 @@ fn rejects_a_crafted_free_list_before_writing() {
     assert_rejected(&vacuum_off, CORRUPT);
     assert_eq!(fs::read(&vacuum_off.path).unwrap(), bytes);
 }
+
+/// SQLite 는 type 을 늘 소문자로 쓰고, 스키마를 읽을 때는 대소문자 없이 맞춰 본다. 'TABLE' 로 적힌 통계 표는 게이트가 거부한다
+#[test]
+fn rejects_a_stat_table_typed_in_capitals() {
+    assert_structure(&edited(|f| {
+        f.execute_batch(&format!(
+            "{SKEWED_STATS}
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET type = 'TABLE' WHERE name = 'sqlite_stat1';
+             PRAGMA writable_schema = OFF;"
+        ))
+        .unwrap()
+    }));
+}

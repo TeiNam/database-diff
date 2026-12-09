@@ -124,13 +124,12 @@ fn open_untrusted(path: &Path) -> Result<Connection, Fail> {
     Ok(conn)
 }
 
-/// 게이트는 통계 표의 DDL 과 크기만 본다. 내용(행 추정값)은 꾸밀 수 있어 받은 사본에서 비운다 (이름은 대소문자를 가리지 않는다)
+/// 게이트는 통계 표의 DDL 과 크기만 본다. 내용(행 추정값)은 꾸밀 수 있어 받은 사본에서 비운다.
+/// SQLite 처럼 이름만 대소문자 없이 본다 (type 은 게이트가 'table' 로 고정한다)
 fn clear_stats(conn: &Connection) -> Result<(), Fail> {
     for table in ["sqlite_stat1", "sqlite_stat4"] {
         let exists = conn
-            .prepare(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE",
-            )?
+            .prepare("SELECT 1 FROM sqlite_schema WHERE name = ? COLLATE NOCASE")?
             .exists([table])?;
         if exists {
             conn.execute_batch(&format!("DELETE FROM {table}"))?;

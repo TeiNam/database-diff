@@ -107,7 +107,7 @@ pub(super) fn judge(file: &[SchemaRow], reference: &[SchemaRow]) -> Verdict {
     }
 }
 
-/// 비교용 행: type·name·tbl_name 은 ASCII 소문자(SQLite 이름은 대소문자를 가리지 않는다), sql 은 토큰
+/// 비교용 행: name·tbl_name 은 ASCII 소문자(SQLite 이름은 대소문자를 가리지 않는다), type 은 그대로, sql 은 토큰
 type NormalRow = (String, String, String, Option<Vec<Token>>);
 
 fn normal_rows(rows: &[SchemaRow]) -> Option<Vec<NormalRow>> {
@@ -121,7 +121,8 @@ fn normal(row: &SchemaRow) -> Option<NormalRow> {
         None => None,
     };
     Some((
-        lower(&row.kind)?,
+        // SQLite 는 type 을 늘 소문자로 쓰고 읽을 때는 대소문자 없이 맞춘다. 다른 꼴은 내보내기가 만들지 않는다
+        row.kind.clone()?,
         lower(&row.name)?,
         lower(&row.table)?,
         sql,
