@@ -6,7 +6,7 @@ use super::order::{dependency_order, ident};
 use super::{Ctx, Draft, columns, split_statements, unreadable};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
-use crate::pg::diff::PgTableDiff;
+use crate::pg::diff::{PgReferencingForeignKey, PgTableDiff};
 use crate::pg::lexer::{TokenKind, find_top_level_keyword, quote_ident, quote_literal, tokens};
 use crate::pg::model::{
     PgConstraint, PgConstraintKind, PgIndex, PgPartition, PgRelkind, PgSequence, PgTable,
@@ -19,6 +19,8 @@ const RELKIND_REASON: &str = "일반·파티션·외부 테이블 사이 전환�
 const FOREIGN_REASON: &str = "외부 테이블의 서버·옵션 변경은 자동으로 만들지 않습니다";
 const PARTITION_PART_REASON: &str =
     "하위 파티션의 파티션 키·외부 서버·옵션·자체 제약 변경은 자동으로 만들지 않습니다";
+const REKEY_REASON: &str =
+    "참조하는 키가 TARGET 에 없어 FK 를 다시 더할 수 없습니다 — 두 덤프가 서로 맞는지 확인하세요";
 
 /// 짝지은(바뀌거나 이름을 바꾼) 테이블 하나
 pub(super) struct Table<'a> {
@@ -116,7 +118,7 @@ fn words(text: &str) -> Vec<(TokenKind, &str)> {
 }
 
 /// FK 정의 `… REFERENCES {schema}.{t}(컬럼) …` 의 (t, 컬럼). 같은 스키마가 아니면 None
-pub(super) fn fk_target(schema: &str, def: &str) -> Option<(String, Vec<String>)> {
+pub(crate) fn fk_target(schema: &str, def: &str) -> Option<(String, Vec<String>)> {
     let w = words(def);
     let at = w
         .iter()
@@ -151,31 +153,62 @@ fn referenced(ctx: &Ctx, c: &PgConstraint, base: bool) -> Vec<String> {
     name.into_iter().collect()
 }
 
-/// 바뀌거나 없어질 PK·UNIQUE·유일 인덱스를 참조하는 그대로인 FK: 먼저 지우고 마지막에 다시 더한다 (§8.1-1).
-/// FK 는 참조 키의 유일 인덱스에 기대므로 남겨 두면 키를 지울 수 없다. diff 에 없는 테이블의 FK 는 보이지 않는다
-fn rekeyed<'a>(
-    tables: &'a [Table<'a>],
-) -> Vec<(&'a Table<'a>, &'a PgConstraint, &'a PgConstraint)> {
-    let changed = |c: &Change<PgConstraint>| matches!(c.op, Op::Drop | Op::Modify);
-    let keys: Vec<(String, Vec<String>)> = (tables.iter())
+/// PK·UNIQUE 제약과 그 테이블(`table`)의 유일 인덱스가 거는 키 (정렬한 컬럼)
+fn keys_of<'a>(
+    constraints: impl Iterator<Item = &'a PgConstraint>,
+    indexes: impl Iterator<Item = &'a PgIndex>,
+    table: &'a str,
+) -> impl Iterator<Item = Vec<String>> {
+    let constraints = constraints
+        .filter(|c| matches!(c.kind, PgConstraintKind::Primary | PgConstraintKind::Unique))
+        .filter_map(|c| key_columns(&c.def));
+    let indexes = indexes
+        .filter(move |i| i.table == table && index_signature(i).0)
+        .filter_map(|i| key_columns(index_signature(i).1));
+    constraints.chain(indexes)
+}
+
+/// 바뀌거나 없어질 키
+struct ChangedKey {
+    base_table: String,
+    target_table: String,
+    columns: Vec<String>,
+}
+
+fn changed_keys(tables: &[Table]) -> Vec<ChangedKey> {
+    let changed = |op: Op| matches!(op, Op::Drop | Op::Modify);
+    (tables.iter())
         .flat_map(|t| {
-            let constraints = (t.d.constraints.iter().filter(|c| changed(c)))
-                .filter_map(|c| c.from.as_ref())
-                .filter(|c| matches!(c.kind, PgConstraintKind::Primary | PgConstraintKind::Unique))
-                .filter_map(|c| key_columns(&c.def));
+            let constraints = (t.d.constraints.iter())
+                .filter(|c| changed(c.op))
+                .filter_map(|c| c.from.as_ref());
             let indexes = (t.d.indexes.iter())
-                .filter(|c| matches!(c.op, Op::Drop | Op::Modify))
-                .filter_map(|c| c.from.as_ref())
-                .filter(|i| i.table == t.from.name && index_signature(i).0)
-                .filter_map(|i| key_columns(index_signature(i).1));
-            let base = t.from.name.clone();
-            constraints
-                .chain(indexes)
-                .map(move |cols| (base.clone(), cols))
+                .filter(|c| changed(c.op))
+                .filter_map(|c| c.from.as_ref());
+            keys_of(constraints, indexes, &t.from.name)
+                .map(|columns| ChangedKey {
+                    base_table: t.from.name.clone(),
+                    target_table: t.d.name.clone(),
+                    columns,
+                })
                 .collect::<Vec<_>>()
         })
-        .collect();
-    let keys = &keys;
+        .collect()
+}
+
+/// FK 정의가 참조하는 (테이블, 정렬한 컬럼)
+fn fk_key(ctx: &Ctx, fk: &PgConstraint) -> Option<(String, Vec<String>)> {
+    let (table, mut columns) = fk_target(ctx.schema(), &fk.def)?;
+    columns.sort();
+    Some((table, columns))
+}
+
+/// 바뀌거나 없어질 PK·UNIQUE·유일 인덱스를 참조하는 그대로인 FK: 먼저 지우고 마지막에 다시 더한다 (§8.1-1).
+/// FK 는 참조 키의 유일 인덱스에 기대므로 남겨 두면 키를 지울 수 없다. 이것은 바뀌는 테이블 안의 FK (BASE 정의)다
+fn rekeyed<'a>(
+    tables: &'a [Table<'a>],
+    keys: &[ChangedKey],
+) -> Vec<(&'a Table<'a>, &'a PgConstraint, &'a PgConstraint)> {
     (tables.iter())
         .flat_map(|t| {
             let touched = |name: &str| {
@@ -186,14 +219,44 @@ fn rekeyed<'a>(
             (t.from.constraints.iter())
                 .filter(move |fk| fk.kind == PgConstraintKind::Foreign && !touched(&fk.name))
                 .filter_map(move |fk| {
-                    let (table, mut cols) = fk_target(t.ctx.schema(), &fk.def)?;
-                    cols.sort();
-                    keys.contains(&(table, cols)).then_some(())?;
+                    let (table, columns) = fk_key(t.ctx, fk)?;
+                    (keys.iter())
+                        .any(|k| k.base_table == table && k.columns == columns)
+                        .then_some(())?;
                     let now = t.to.constraints.iter().find(|c| c.name == fk.name)?;
                     Some((t, fk, now))
                 })
         })
         .collect()
+}
+
+/// 같은 키를 diff 에 없는(그대로인) 테이블의 FK 가 참조하는 것 (TARGET 정의, 그 테이블은 이름이 그대로다)
+fn rekeyed_elsewhere<'a>(ctx: &'a Ctx, keys: &[ChangedKey]) -> Vec<&'a PgReferencingForeignKey> {
+    (ctx.diff.referencing_foreign_keys.iter())
+        .filter(|r| {
+            fk_key(ctx, &r.constraint).is_some_and(|(table, columns)| {
+                (keys.iter()).any(|k| k.target_table == table && k.columns == columns)
+            })
+        })
+        .collect()
+}
+
+/// 그대로인 테이블의 FK 문장 (`DROP CONSTRAINT …`·`ADD CONSTRAINT …`), 다시 더하기와 한 묶음
+fn elsewhere(ctx: &Ctx, r: &PgReferencingForeignKey, clause: &str) -> Draft {
+    let sql = format!("ALTER TABLE {} {clause}", ctx.name(&r.table));
+    let key = format!("constraint:{}.{}", r.table, r.constraint.name);
+    Draft::new(&r.table, Kind::Table, Op::Modify, sql).in_bundle(&key)
+}
+
+/// 키 때문에 지웠던 FK 를 TARGET 정의로 다시 더하는 문장. 참조 키가 TARGET 에 없으면(덤프가 어긋남) 수동이다
+fn readd(ctx: &Ctx, tables: &[Table], d: Draft, fk: &PgConstraint) -> Draft {
+    let d = d.fk_adds(referenced(ctx, fk, false));
+    let found = fk_key(ctx, fk).is_some_and(|(table, columns)| {
+        (tables.iter().filter(|t| t.d.name == table)).any(|t| {
+            keys_of(t.to.constraints.iter(), t.to.indexes.iter(), &t.to.name).any(|k| k == columns)
+        })
+    });
+    if found { d } else { d.held(REKEY_REASON) }
 }
 
 /// §8.1-1: 바뀌거나 없어질 FK 와 바뀔 키를 참조하는 FK 를 지운다 (이름 바꾸기 전이라 BASE 테이블 이름)
@@ -221,9 +284,14 @@ pub(super) fn fk_drops(ctx: &Ctx) -> Vec<Draft> {
             })
             .collect::<Vec<_>>()
     });
-    let keyed = (rekeyed(&tables).into_iter())
+    let keys = changed_keys(&tables);
+    let keyed = (rekeyed(&tables, &keys).into_iter())
         .map(|(t, fk, _)| drop(t, fk).in_bundle(&t.key("constraint", &fk.name)));
-    own.chain(keyed).collect()
+    let elsewhere = (rekeyed_elsewhere(ctx, &keys).into_iter()).map(|r| {
+        let clause = format!("DROP CONSTRAINT {}", quote_ident(&r.constraint.name));
+        elsewhere(ctx, r, &clause).fk_drops(referenced(ctx, &r.constraint, false))
+    });
+    own.chain(keyed).chain(elsewhere).collect()
 }
 
 /// `order` 로 정한 이름 바꾸기 절들. 맞바꾸기·이어 바꾸기는 임시 이름을 거치고, 그때는 한 묶음이다
@@ -652,17 +720,23 @@ pub(super) fn fk_adds(ctx: &Ctx) -> Vec<Draft> {
             .chain(partitions)
             .collect::<Vec<_>>()
     });
-    let keyed = (rekeyed(&tables).into_iter()).map(|(t, _, fk)| {
-        let sql = t.alter(&format!(
-            "ADD CONSTRAINT {} {}",
-            quote_ident(&fk.name),
-            fk.def
-        ));
-        t.draft(sql)
-            .fk_adds(referenced(ctx, fk, false))
-            .in_bundle(&t.key("constraint", &fk.name))
+    let keys = changed_keys(&tables);
+    let add = |fk: &PgConstraint| format!("ADD CONSTRAINT {} {}", quote_ident(&fk.name), fk.def);
+    let keyed = (rekeyed(&tables, &keys).into_iter()).map(|(t, _, fk)| {
+        let d = t
+            .draft(t.alter(&add(fk)))
+            .in_bundle(&t.key("constraint", &fk.name));
+        readd(ctx, &tables, d, fk)
     });
-    new.chain(changed).chain(keyed).collect()
+    let elsewhere = (rekeyed_elsewhere(ctx, &keys).into_iter()).map(|r| {
+        readd(
+            ctx,
+            &tables,
+            elsewhere(ctx, r, &add(&r.constraint)),
+            &r.constraint,
+        )
+    });
+    new.chain(changed).chain(keyed).chain(elsewhere).collect()
 }
 
 /// §8.1-12: 없어진 테이블(다른 지울 테이블이 FK 로 참조하는 것은 나중에)과 하위 파티션
