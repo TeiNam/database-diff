@@ -41,3 +41,18 @@ describe('suggestTarget', () => {
     expect(suggestTarget('10.0.0.15.xlsx', '')).toEqual({});
   });
 });
+
+describe('suggestTarget PostgreSQL', () => {
+  const head = "/* Database : sales */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\n";
+
+  it('@database 를 떼어 host[:port]/database 로 제안하고 dialect 를 싣는다', () => {
+    expect(suggestTarget('sales(127.0.0.1_55418@shop).sql', head)).toEqual({
+      format: 'sql', schemaName: 'sales', databaseName: '127.0.0.1:55418/shop', dialect: 'postgresql',
+    });
+    expect(suggestTarget('public(prod-main).sql', head).databaseName).toBe('prod-main');
+  });
+
+  it('MySQL 응답에는 dialect 키가 없다', () => {
+    expect('dialect' in suggestTarget('a(h).sql', '/* Database : a */\nSET @x = 0;')).toBe(false);
+  });
+});

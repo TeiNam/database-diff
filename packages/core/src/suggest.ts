@@ -7,4 +7,6 @@ export interface TargetSuggestion {
   format?: SourceFormat;
   databaseName?: string;
   schemaName?: string;
+  // PostgreSQL 정의서일 때만 있다
+  dialect?: 'postgresql';
 }

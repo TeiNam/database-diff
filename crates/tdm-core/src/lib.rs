@@ -17,6 +17,7 @@ pub mod ddl;
 pub mod ddl_alter;
 pub mod ddl_guard;
 pub mod delimiter_search;
+pub mod dialect;
 pub mod diff;
 pub mod dms_mapping;
 pub mod error;
