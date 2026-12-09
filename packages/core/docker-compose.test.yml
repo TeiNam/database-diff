@@ -17,3 +17,34 @@ services:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ptest"]
       interval: 2s
       retries: 60
+  # PostgreSQL 실증(test:pg). healthcheck 는 TCP(-h 127.0.0.1)로 본다: 초기화 중 임시 서버는 소켓에만 떠서 소켓 검사가 일찍 통과한다
+  pg13:
+    image: postgres:13.23
+    container_name: tdm-pg-it-13
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:${PG13_PORT:-55613}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      retries: 60
+  pg17:
+    image: postgres:17.12
+    container_name: tdm-pg-it-17
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:${PG17_PORT:-55617}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      retries: 60
+  pg18:
+    image: postgres:18.7
+    container_name: tdm-pg-it-18
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:${PG18_PORT:-55618}:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      retries: 60
