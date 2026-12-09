@@ -2,5 +2,8 @@
 export const APP_NAME = 'Database Diff';
 export const APP_ENGINE = 'MySQL ver.';
 export const APP_VERSION: string = __APP_VERSION__;
-export const AUTHOR = 'TeiNam';
-export const GITHUB_URL = 'https://github.com/TeiNam';
+export const AUTHOR = 'teinam';
+export const HOME_URL = 'https://rastalion.dev';
+export const REPO_URL = 'https://github.com/TeiNam/database-diff';
+// 둘 중 하나를 골라 쓴다 (LICENSE·LICENSE-INTERNAL-USE)
+export const LICENSE_NAME = 'PolyForm Noncommercial / Internal Use';

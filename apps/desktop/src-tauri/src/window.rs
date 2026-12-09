@@ -1,9 +1,9 @@
 //! 창 (설계 §6.4, 3단계 계획 Task 4): 로컬 리스너 주소만 창 안에서 열고, 바깥 주소는 기본 브라우저로 넘긴다
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tdm_server::server::Level;
 
-use crate::{Shell, in_background, log_failure};
+use crate::{Shell, in_background, log_failure, menu, update};
 
 /// 창은 하나다
 pub(crate) const MAIN: &str = "main";
@@ -62,6 +62,11 @@ pub(crate) fn open(app: &AppHandle) -> Result<(), String> {
         .on_new_window(move |url, _features| {
             open_outside(&opening, &url);
             NewWindowResponse::Deny
+        })
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                on_page_loaded(&window);
+            }
         });
     // macOS 는 처리기가 없으면 내려받기를 취소한다. 목적지는 기본값인 다운로드 폴더다 (판정 D9).
     // 실패는 내보내기 대화상자가 닫힌 뒤에 오고 웹의 catch 에도 닿지 않으므로 셸이 알린다
@@ -122,7 +127,31 @@ fn min_size((width, height): (f64, f64)) -> (f64, f64) {
     (MIN_WIDTH.min(width), MIN_HEIGHT.min(height))
 }
 
-fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
+/// 화면을 다 불러오면 셸이 쥔 알림(정보 창·새 버전)을 다시 보낸다. 앞서 보낸 것은 그 전 화면과 함께 사라졌다
+fn on_page_loaded(window: &WebviewWindow) {
+    let Some(shell) = window.try_state::<Shell>() else {
+        return;
+    };
+    if let Some(version) = shell.update() {
+        run_script(
+            window,
+            &update::update_script(version),
+            "새 버전을 창에 알리지 못했습니다",
+        );
+    }
+    if shell.take_about_pending() {
+        run_script(window, menu::ABOUT_SCRIPT, "정보 창을 열지 못했습니다");
+    }
+}
+
+/// 셸이 만든 고정된 JS 를 창에서 돌린다. 실패는 로그에만 남긴다
+pub(crate) fn run_script(window: &WebviewWindow, script: &str, failure: &str) {
+    if let Err(e) = window.eval(script) {
+        log_failure(window.app_handle(), Level::Warn, failure, &e);
+    }
+}
+
+pub(crate) fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
     window.unminimize()?;
     window.show()?;
     window.set_focus()
