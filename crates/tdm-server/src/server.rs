@@ -67,8 +67,8 @@ pub async fn run(
 
 /// accept 루프 (Node http 서버 + Fastify close). 종료 신호가 오면 새 연결을 받지 않고, 쉬는 연결은 바로,
 /// 요청을 처리 중인 연결은 그 응답 뒤에 닫는다. 헤더를 끝내지 않는 연결은 `header_timeout` 이 끊으므로 기다림에 끝이 있다.
-/// 연결 작업이 모두 끝나 앱 사본을 놓은 뒤에 돌아온다 (그래야 DB 를 닫을 수 있다)
-async fn serve_connections(
+/// 연결 작업이 모두 끝나 앱 사본을 놓은 뒤에 돌아온다 (그래야 DB 를 닫을 수 있다). 데스크톱 LAN 리스너도 이것으로 서빙한다
+pub(crate) async fn serve_connections(
     mut listener: TcpListener,
     app: Router,
     shutdown: impl Future<Output = ()>,

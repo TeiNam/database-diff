@@ -8,6 +8,7 @@ pub mod blocking;
 pub mod cli;
 pub mod config;
 pub mod db;
+pub mod desktop;
 pub mod errors;
 pub mod http;
 pub mod json_body;

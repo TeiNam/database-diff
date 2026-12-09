@@ -174,7 +174,7 @@ impl Schema {
         self.check(Rule::Trim)
     }
 
-    /// 문자열(코드 포인트, H4)·배열의 최소 길이
+    /// 문자열(코드 포인트, H4)·배열의 최소 길이. 수 스키마에서는 값의 하한이다 (zod gte)
     pub fn min(self, length: usize) -> Self {
         self.check(Rule::MinLength(length))
     }
@@ -476,6 +476,12 @@ fn apply(
             }
             return None;
         }
+        Rule::MinLength(bound) | Rule::MaxLength(bound)
+            if matches!(schema.kind, Kind::Number { .. }) =>
+        {
+            let is_max = matches!(check.rule, Rule::MaxLength(_));
+            value_fault(is_max, bound, value.as_ref().and_then(Value::as_f64)?)?
+        }
         Rule::MinLength(min) => length_fault(length_of(value.as_ref(), input)?, false, min)?,
         Rule::MaxLength(max) => length_fault(length_of(value.as_ref(), input)?, true, max)?,
         Rule::Regex { test, pattern } => match value.as_ref() {
@@ -512,6 +518,14 @@ fn length_fault(length: Length, is_max: bool, bound: usize) -> Option<(Flow, Str
             bound_message(is_max, length.origin, adj, bound),
         )
     })
+}
+
+/// 수의 하한(`is_max` 가 거짓)·상한을 어겼을 때의 이슈 (zod gte·lte: origin 은 number 이고 이어 간다)
+fn value_fault(is_max: bool, bound: usize, n: f64) -> Option<(Flow, String)> {
+    let bound = bound as f64;
+    let is_out = if is_max { n > bound } else { n < bound };
+    let adj = if is_max { "<=" } else { ">=" };
+    is_out.then(|| (Flow::Continue, bound_message(is_max, "number", adj, bound)))
 }
 
 /// int·positive·nonnegative 를 어겼을 때의 이슈
