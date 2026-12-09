@@ -37,7 +37,7 @@ type MakeError = (message: string, extra: Record<string, unknown>) => Error;
 type Envelope = { ok: unknown } | { err: { kind: string; message: string; [field: string]: unknown } };
 
 // 결과 봉투의 err.kind(TS 오류 클래스 이름) → 그 클래스. 추가 필드는 만든 오류에 붙인다.
-// 이름은 문자열로 적는다 (웹 빌드는 클래스 이름을 줄인다). 생성자가 다른 오류는 registerErrorClass 로 더한다
+// 이름은 문자열로 적는다 (웹 빌드는 클래스 이름을 줄인다). 오류 종류는 이 표에만 더한다
 const ERROR_CLASSES: [string, new (message: string) => Error][] = [
   ['Error', Error],
   ['ParseError', ParseError],
@@ -48,10 +48,6 @@ const ERROR_CLASSES: [string, new (message: string) => Error][] = [
   ['ApplyFailure', ApplyFailure],
 ];
 const errorClasses = new Map<string, MakeError>(ERROR_CLASSES.map(([kind, Class]) => [kind, (message, extra) => Object.assign(new Class(message), extra)]));
-
-export function registerErrorClass(kind: string, make: MakeError): void {
-  errorClasses.set(kind, make);
-}
 
 // 인자는 JSON 으로 넘긴다 (undefined 속성은 빠지고 배열 항목은 null 이 된다). memoryResetBytes 는 시험이 낮춘다
 export function callRust(name: string, args: unknown[], memoryResetBytes = WASM_MEMORY_RESET_BYTES): unknown {
