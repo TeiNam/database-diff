@@ -5,6 +5,7 @@ mod common;
 #[path = "golden/replay.rs"]
 mod replay;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
@@ -13,9 +14,11 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use rusqlite::Connection;
+use tdm_server::db::connection::open_db;
 use tdm_server::errors::AppError;
 use tdm_server::services::transfer::bundle::open_bundle;
 use tdm_server::services::transfer::crypto::decrypt_bundle;
+use tdm_server::services::transfer::import::{ImportOptions, import_bundle};
 use tempfile::TempDir;
 
 const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅니다";
@@ -352,4 +355,69 @@ fn rejects_schema_sql_beyond_the_limit() {
             &format!("description TEXT CHECK (description <> '{long}'),"),
         );
     }));
+}
+
+/// 모양은 맞지만 행 추정값을 꾸민 sqlite_stat1: 표마다 1행, 인덱스마다 키가 하나로 다 갈린다고 적는다
+const SKEWED_STATS: &str = "
+    ANALYZE;
+    DELETE FROM sqlite_stat1;
+    DELETE FROM sqlite_stat4;
+    INSERT INTO sqlite_stat1 SELECT name, NULL, '1' FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%';
+    INSERT INTO sqlite_stat1 SELECT tbl_name, name, '1 1 1 1 1 1' FROM sqlite_schema WHERE type = 'index';";
+/// SQLite 는 통계 표를 이름의 대소문자 없이 찾으므로 SQLITE_STAT1 로 적힌 표도 통계다
+const UPPER_STAT1: &str = "
+    PRAGMA writable_schema = ON;
+    UPDATE sqlite_schema SET name = 'SQLITE_STAT1', tbl_name = 'SQLITE_STAT1', sql = 'CREATE TABLE SQLITE_STAT1(tbl,idx,stat)' WHERE name = 'sqlite_stat1';
+    PRAGMA writable_schema = OFF;";
+/// verify_hashes(bundle.rs)의 원문 LEFT JOIN 과 merge.rs 의 BUNDLE_VERSIONS 를 그대로 옮겼다
+const SOURCE_JOIN: &str = "SELECT s.source_text, v.source_sha256 FROM schema_versions v LEFT JOIN schema_version_sources s ON s.version_id = v.id";
+const BUNDLE_VERSIONS: &str = "
+  SELECT v.id, v.version_no, v.source_format, v.source_filename, v.source_sha256, v.model_hash, v.note, v.uploaded_at, u.username
+    FROM schema_versions v JOIN users u ON u.id = v.uploaded_by
+   WHERE v.schema_id = ? AND v.version_no IN (SELECT value FROM json_each(?)) ORDER BY v.version_no";
+
+/// EXPLAIN QUERY PLAN 의 detail 들
+fn plans(conn: &Connection) -> [String; 2] {
+    let plan = |sql: &str, params: &[&dyn rusqlite::ToSql]| {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = stmt.query_map(params, |r| r.get::<_, String>(3)).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>().join("; ")
+    };
+    [plan(SOURCE_JOIN, &[]), plan(BUNDLE_VERSIONS, &[&1, &"[1]"])]
+}
+
+/// 꾸민 통계는 검증·병합 질의를 PK SEARCH 에서 SCAN 으로 바꿔 행 수의 제곱만큼 일하게 한다 (앱 DB 잠금 아래에서).
+/// 받은 연결은 통계를 비운 파일을 다시 연 것이라 기본 계획이고, 가져오기도 된다
+#[test]
+fn bundle_connections_plan_without_the_files_stats() {
+    for upper in ["", UPPER_STAT1] {
+        let skewed = edited(|f| f.execute_batch(&format!("{SKEWED_STATS}{upper}")).unwrap());
+        let [join, versions] = plans(&Connection::open(&skewed.path).unwrap());
+        assert!(join.contains("SCAN s"), "{upper}: {join}");
+        assert!(versions.contains("SCAN u"), "{upper}: {versions}");
+        let bundle = open_bundle(&skewed.path).unwrap_or_else(|e| panic!("{}", e.message));
+        let [join, versions] = plans(&bundle.conn);
+        let search = "USING INTEGER PRIMARY KEY";
+        assert!(
+            join.contains(&format!("SEARCH s {search}")),
+            "{upper}: {join}"
+        );
+        assert!(
+            versions.contains(&format!("SEARCH u {search}")),
+            "{upper}: {versions}"
+        );
+    }
+
+    let db = open_db(":memory:").unwrap();
+    let conn = db.lock();
+    common::insert_user(&conn, "root", "h", "admin");
+    let opts = ImportOptions {
+        choices: HashMap::new(),
+        importer_id: 1,
+        dry_run: false,
+    };
+    let fresh = edited(|f| f.execute_batch(SKEWED_STATS).unwrap());
+    let report =
+        import_bundle(&conn, &fresh.path, &opts, &mut |_| {}).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(report.applied);
 }

@@ -87,28 +87,53 @@ pub fn open_bundle(path: &Path) -> Result<Bundle, AppError> {
     })
 }
 
+/// 파일을 스키마 검사용 연결로 연 뒤, 통계를 비운 파일을 다시 열어 나머지를 검증한다.
+/// 꾸민 통계로 정한 행 추정값은 연결이 들고 있으므로(같은 연결의 ANALYZE 로는 지워지지 않는다) 다시 열어야 기본 계획이 된다
 fn open_verified(path: &Path) -> Result<Bundle, Fail> {
+    let gate = open_untrusted(path)?;
+    if int(&gate, "PRAGMA application_id")? != TRANSFER_APP_ID {
+        return Err(bad(NOT_TDM));
+    }
+    check_schema(&gate, path)?;
+    clear_stats(&gate)?;
+    gate.close().map_err(|(_, err)| err)?;
+    let conn = open_untrusted(path)?;
+    let refs = verify(&conn)?;
+    Ok(Bundle { conn, refs })
+}
+
+fn open_untrusted(path: &Path) -> Result<Connection, Fail> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)?;
     // node:sqlite 기본값처럼 큰따옴표 문자열 금지·defensive (carry §1). trusted_schema=OFF 는 스키마 객체(뷰·트리거·생성 열 등) 안에서
-    // 안전하지 않은 함수·가상 테이블을 못 쓰게 할 뿐이다. 뷰·트리거 자체는 verify 가 따로 거부한다
+    // 안전하지 않은 함수·가상 테이블을 못 쓰게 할 뿐이다. 뷰·트리거 자체는 check_schema 가 따로 거부한다
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DML, false)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DQS_DDL, false)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.execute_batch("PRAGMA trusted_schema = OFF")?;
-    let refs = verify(&conn, path)?;
-    Ok(Bundle { conn, refs })
+    Ok(conn)
+}
+
+/// 게이트는 통계 표의 DDL 과 크기만 본다. 내용(행 추정값)은 꾸밀 수 있어 받은 사본에서 비운다 (이름은 대소문자를 가리지 않는다)
+fn clear_stats(conn: &Connection) -> Result<(), Fail> {
+    for table in ["sqlite_stat1", "sqlite_stat4"] {
+        let exists = conn
+            .prepare(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE",
+            )?
+            .exists([table])?;
+        if exists {
+            conn.execute_batch(&format!("DELETE FROM {table}"))?;
+        }
+    }
+    Ok(())
 }
 
 fn int(conn: &Connection, sql: &str) -> rusqlite::Result<i64> {
     conn.query_row(sql, [], |row| row.get(0))
 }
 
-fn verify(conn: &Connection, path: &Path) -> Result<Vec<MappingRef>, Fail> {
-    if int(conn, "PRAGMA application_id")? != TRANSFER_APP_ID {
-        return Err(bad(NOT_TDM));
-    }
-    check_schema(conn, path)?;
+fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
     let integrity = conn.query_row("PRAGMA integrity_check", [], |row| {
         Ok(lossy_text(row.get_ref(0)?))
     })?;
