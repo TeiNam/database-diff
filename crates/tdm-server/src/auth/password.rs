@@ -86,8 +86,7 @@ pub async fn hash_password_limited(
 async fn limited<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Box<dyn Error + Send + Sync>> {
-    let _permit = PASSWORD_PERMITS.acquire().await?;
-    Ok(tokio::task::spawn_blocking(work).await?)
+    crate::blocking::run_limited(&PASSWORD_PERMITS, work).await
 }
 
 /// 없는 사용자의 로그인도 이 해시로 [`verify_password`] 를 돌려 응답 시간으로 계정 존재를 알 수 없게 한다 (routes/auth.ts:21-23).

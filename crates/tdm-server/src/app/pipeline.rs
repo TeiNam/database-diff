@@ -20,6 +20,7 @@ use super::uri::{parse_query, safe_decode_uri};
 use super::{ApiError, Req, Route, Shell, Target, proxy, respond};
 use crate::auth::plugin::{CSRF_MESSAGE, csrf_ok, is_mutating};
 use crate::auth::session::{SESSION_COOKIE, resolve_session};
+use crate::blocking::run_limited;
 use crate::errors::AppError;
 use crate::json_body::{BodyError, BodyKind, Json, Parsed, body_kind, is_empty_body, parse_body};
 use crate::limits::JSON_BODY_LIMIT;
@@ -262,16 +263,11 @@ async fn read_and_parse(
     if bytes.len() <= INLINE_PARSE_BYTES {
         return Ok(parse_body(kind, headers, &bytes)?);
     }
-    let _permit = LARGE_PARSE.acquire().await.map_err(boxed)?;
     let headers = headers.clone();
-    let parsed = tokio::task::spawn_blocking(move || parse_body(kind, &headers, &bytes))
+    let parsed = run_limited(&LARGE_PARSE, move || parse_body(kind, &headers, &bytes))
         .await
-        .map_err(boxed)?;
+        .map_err(ApiError::Unhandled)?;
     Ok(parsed?)
-}
-
-fn boxed(err: impl std::error::Error + Send + Sync + 'static) -> ApiError {
-    ApiError::Unhandled(Box::new(err))
 }
 
 /// 본문을 한도까지 모은다. 받은 바이트가 이미 한도를 넘으면(바꾼 길이는 더 길다) 413, 읽다 끊기면 400 이다
