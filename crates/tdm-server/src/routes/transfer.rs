@@ -406,8 +406,6 @@ mod tests {
         assert!(name.starts_with(IMPORT_DIR_PREFIX), "{name}");
     }
 
-    /// ExportBody: 이슈는 ids 뒤에 passphrase 규칙 이슈 (암호 값은 싣지 않는다)
-    /// 폴더가 이미 없어 지우기가 실패하면 경로를 돌려주고, 지워지면 None 이다
     #[test]
     fn received_debug_redacts_the_passphrase() {
         let received = Received {
@@ -419,6 +417,7 @@ mod tests {
         assert!(shown.contains("<redacted>"));
     }
 
+    /// 폴더가 이미 없어 지우기가 실패하면 경로를 돌려주고, 지워지면 None 이다
     #[test]
     fn close_import_dir_reports_only_the_path_on_failure() {
         let dir = TempDir::with_prefix(IMPORT_DIR_PREFIX).unwrap();
@@ -432,6 +431,7 @@ mod tests {
         assert_eq!(close_import_dir(dir), Some(path));
     }
 
+    /// ExportBody: 이슈는 ids 뒤에 passphrase 규칙 이슈 (암호 값은 싣지 않는다)
     #[test]
     fn export_body_lists_ids_issues_before_passphrase_rule_issues() {
         let body = parse_json(r#"{"ids": [], "passphrase": "a b"}"#)
