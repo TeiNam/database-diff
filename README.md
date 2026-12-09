@@ -148,6 +148,8 @@ The folder holds the database (`tdm.db`), the settings (`desktop.json`: server p
 
 If the app does not start, see `<data folder>/logs/tdm.<UTC date>.log`. Log file dates are in UTC: a new file starts each day at 00:00 UTC, and the last 7 files are kept.
 
+On macOS, files you download in the app are saved to the Downloads folder without asking; if a file with the same name exists, a number such as ` (1)` is added to the name.
+
 ## Backup
 
 The data is a single SQLite file in WAL mode. While the server is running, recent commits may still live in `tdm.db-wal`, so **do not copy only the `.db` file** — the copy can miss data or be corrupted. Use the backup command instead; it writes a consistent snapshot with `VACUUM INTO` and is safe while the server runs.

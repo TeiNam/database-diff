@@ -13,6 +13,9 @@ const PREFERRED_HEIGHT: f64 = 1000.0;
 /// 화면이 작으면 주 모니터 작업 영역의 이 비율까지만 차지한다
 const SCREEN_FRACTION: f64 = 0.95;
 const OPEN_FAILED: &str = "창을 열지 못했습니다";
+/// 내려받기에 실패했다고 웹(AppShell)에 알리는 고정된 JS. 사용자 값을 끼우지 않는다. 이벤트 이름은 웹 `api/client.ts` 의 `DOWNLOAD_FAILED_EVENT` 다
+#[cfg(target_os = "macos")]
+const DOWNLOAD_FAILED_SCRIPT: &str = "window.dispatchEvent(new CustomEvent('tdm:download-failed'))";
 
 /// 이벤트 처리기(트레이·single-instance·Reopen)에서 창을 연다. Windows 는 처리기 안에서 창을 만들면 교착하므로
 /// 따로 스레드에서 만든다 (정찰 R6, `WebviewWindowBuilder::new` 문서)
@@ -54,10 +57,37 @@ pub(crate) fn open(app: &AppHandle) -> Result<(), String> {
             open_outside(&opening, &url);
             NewWindowResponse::Deny
         });
-    // macOS 는 처리기가 없으면 내려받기를 취소한다. 목적지는 기본값인 다운로드 폴더다 (판정 D9)
+    // macOS 는 처리기가 없으면 내려받기를 취소한다. 목적지는 기본값인 다운로드 폴더다 (판정 D9).
+    // 실패는 내보내기 대화상자가 닫힌 뒤에 오고 웹의 catch 에도 닿지 않으므로 셸이 알린다
     #[cfg(target_os = "macos")]
-    let builder = builder.on_download(|_, _| true);
+    let builder = builder.on_download(|webview, event| {
+        if let tauri::webview::DownloadEvent::Finished { success: false, .. } = event {
+            report_download_failure(&webview);
+        }
+        true
+    });
     builder.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// macOS 내려받기 실패를 로그에 남기고 창에 알린다. 주소는 싣지 않는다 (실행 토큰이 든 창 주소일 수 있다)
+#[cfg(target_os = "macos")]
+fn report_download_failure(webview: &tauri::Webview) {
+    let app = webview.app_handle();
+    // wry 는 실패 까닭(NSError)을 넘기지 않는다
+    log_failure(
+        app,
+        Level::Warn,
+        "내려받기에 실패했습니다",
+        &"WKDownload didFailWithError",
+    );
+    if let Err(e) = webview.eval(DOWNLOAD_FAILED_SCRIPT) {
+        log_failure(
+            app,
+            Level::Warn,
+            "내려받기 실패를 창에 알리지 못했습니다",
+            &e,
+        );
+    }
 }
 
 /// 주 모니터의 작업 영역(메뉴 막대·Dock·작업 표시줄을 뺀 곳) 크기 (논리 픽셀). 알 수 없으면 None 이고 원하는 크기를 그대로 쓴다

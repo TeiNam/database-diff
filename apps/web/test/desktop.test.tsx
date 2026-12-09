@@ -190,3 +190,20 @@ describe('데스크톱 계정 관리', () => {
     expect(calls.some((c) => c.url === '/api/users')).toBe(false);
   });
 });
+
+describe('데스크톱 내려받기 실패', () => {
+  it('셸이 실패 이벤트를 보내면 배너로 알리고, 닫기를 누르면 사라진다', async () => {
+    mockDesktop({ on: false, port: 3000 });
+    renderWithProviders(<AppShell />);
+    await screen.findByRole('button', { name: '서버' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // 셸(apps/desktop window.rs 의 DOWNLOAD_FAILED_SCRIPT)이 eval 하는 것과 같은 JS
+    act(() => {
+      window.dispatchEvent(new CustomEvent('tdm:download-failed'));
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('내려받기에 실패했습니다. 다운로드 폴더의 권한과 남은 공간을 확인하세요');
+    await userEvent.setup().click(within(alert).getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
