@@ -29,6 +29,8 @@ export function useTheme() {
       if (!hasChosen.current && savedTheme() === null) setTheme(event.matches ? 'light' : 'dark');
     };
     query.addEventListener('change', onChange);
+    // 첫 렌더와 구독 사이에 바뀐 시스템 설정도 놓치지 않는다
+    if (!hasChosen.current && savedTheme() === null) setTheme(query.matches ? 'light' : 'dark');
     return () => query.removeEventListener('change', onChange);
   }, []);
   const toggle = useCallback(() => {

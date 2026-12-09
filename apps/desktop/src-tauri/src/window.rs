@@ -12,9 +12,10 @@ const PREFERRED_WIDTH: f64 = 1600.0;
 const PREFERRED_HEIGHT: f64 = 1000.0;
 /// 화면이 작으면 주 모니터 작업 영역의 이 비율까지만 차지한다
 const SCREEN_FRACTION: f64 = 0.95;
-/// 창을 이보다 줄이지 못한다. 상단바는 좁은 화면에서 글자를 빼도 약 1,043px 이 들어가야 오른쪽 단추(테마 등)가 잘리지 않는다
-const MIN_WIDTH: f64 = 1060.0;
-const MIN_HEIGHT: f64 = 640.0;
+/// 창을 이보다 줄이지 못한다. 상단바는 이 너비까지 버전 선택을 줄여 오른쪽 단추(테마 등)를 남긴다.
+/// 1280×720 화면을 125% 로 쓰는 보조 모니터(논리 1024×576)로 옮겨도 화면 안에 들어가는 크기다
+const MIN_WIDTH: f64 = 900.0;
+const MIN_HEIGHT: f64 = 560.0;
 const OPEN_FAILED: &str = "창을 열지 못했습니다";
 /// 내려받기에 실패했다고 웹(AppShell)에 알리는 고정된 JS. 사용자 값을 끼우지 않는다. 이벤트 이름은 웹 `api/client.ts` 의 `DOWNLOAD_FAILED_EVENT` 다
 #[cfg(target_os = "macos")]
@@ -206,9 +207,9 @@ mod tests {
 
     #[test]
     fn the_window_cannot_shrink_below_the_topbar_width_or_grow_past_the_first_window() {
-        assert_eq!(min_size((1600.0, 1000.0)), (1060.0, 640.0));
+        assert_eq!(min_size((1600.0, 1000.0)), (900.0, 560.0));
         // 아주 작은 화면이면 처음 창(작업 영역의 95%)이 최소 크기다
-        assert_eq!(min_size((1037.4, 583.0)), (1037.4, 583.0));
+        assert_eq!(min_size((855.0, 520.0)), (855.0, 520.0));
     }
 
     #[test]

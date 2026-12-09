@@ -3,9 +3,12 @@ import { Navigate, useNavigate } from 'react-router';
 import { useLogin, useMe } from '../api/hooks';
 import { Footer } from '../layout/Footer';
 import { APP_ENGINE, APP_NAME } from '../meta';
+import { useTheme } from '../theme';
 import s from './LoginPage.module.css';
 
 export function LoginPage() {
+  // 상단바가 없는 로그인 화면도 시스템 다크·라이트 전환을 따라간다
+  useTheme();
   const me = useMe();
   const login = useLogin();
   const navigate = useNavigate();
