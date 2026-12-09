@@ -20,6 +20,15 @@ const hasMysqlClient = (() => {
   }
 })();
 
+// CI 실증 잡(MYSQL_IT=1 · CI)에서는 클라이언트가 있어야 한다: 문장 나누기·단일 문장 판정이 제품과 같은 Rust 코드라 클라이언트 경계 검사가 유일한 독립 검사다.
+// 로컬은 클라이언트가 없으면 그 검사만 건너뛴다. CI 판정은 vitest(std-env)와 같다 — 'false' 밖의 값 (최종 리뷰 M-4)
+const isCi = Boolean(process.env.CI) && process.env.CI !== 'false';
+describe.runIf(process.env.MYSQL_IT === '1' && isCi)('CI 실증 잡', () => {
+  it('mysql 클라이언트가 있다 (없으면 클라이언트 경계 검사가 소리 없이 빠진다)', () => {
+    expect(hasMysqlClient, 'PATH 에 mysql 클라이언트가 없습니다').toBe(true);
+  });
+});
+
 // 카드 단독 적용 뒤 TARGET 과 같아야 하는 객체: 카드에 문장이 있고, 그 문장이 모두 실행 문장이며(수동 확인·안내 주석이 있으면
 // 부분 적용이 의도된 것), 삭제되는 객체가 아니고, 수동 확인 시나리오 테이블이 아닌 것
 function completeCardObjects(card: Statement[], diff: SchemaDiff, manual: string[]): Set<string> {

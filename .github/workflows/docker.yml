@@ -99,8 +99,9 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
           install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
       - run: npm run build:wasm
-      # 러너 이미지의 mysql 클라이언트가 있으면 DELIMITER·주석 경계 검사도 함께 돈다 (없으면 그 검사만 건너뛴다)
-      - run: mysql --version || echo 'mysql 클라이언트 없음 — 클라이언트 경계 검사는 건너뜀'
+      # 러너 이미지의 mysql 클라이언트로 DELIMITER·주석 경계 검사를 돌린다. 제품과 다른 유일한 독립 검사라 클라이언트가 없으면 잡이 실패한다
+      # (시험도 CI 에서는 클라이언트를 요구한다 — mysql.int.test.ts 'CI 실증 잡', 최종 리뷰 M-4)
+      - run: mysql --version
       - name: test:mysql (MySQL 8.0 · 8.4)
         working-directory: packages/core
         env:
