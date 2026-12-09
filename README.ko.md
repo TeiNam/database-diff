@@ -225,7 +225,7 @@ npm run test:mysql -w @tdm/core   # 생성 DDL과 ALTER 적용 결과를 MySQL 8
 
 **버전 규칙**: `major.minor`는 `apps/web/package.json`에서 가져오고, 패치 번호는 같은 `vX.Y.*` 태그 중 가장 큰 값 + 1입니다(처음은 0). 계산은 `scripts/next-version.mjs`가 합니다. 마이너·메이저를 올리려면 `apps/web/package.json`의 version을 바꾸면 됩니다. 상단·푸터에 보이는 버전은 빌드 때 넣은 값(`APP_VERSION`)이고, 로컬 빌드는 git 태그로 정합니다(`scripts/local-version.mjs`). 태그가 붙은 커밋이면 `0.1.2`, 태그 뒤로 커밋이 3개 더 있으면 `0.1.2-dev+3.44e9b27`(커밋하지 않은 변경이 있으면 끝에 `.dirty`), git이나 태그가 없으면(예: 로컬 `docker compose` 빌드) `<package.json 버전>-dev`로 표시됩니다. `v*` 태그를 직접 푸시하면(형식은 `vX.Y.Z`) 새 버전을 만들지 않고 그 태그 버전으로 이미지를 빌드하며, Release가 없으면 만듭니다.
 
-**데스크톱 앱**: `desktop` 워크플로는 직접 실행할 때(`workflow_dispatch`)만 돕니다. 웹을 한 번 빌드하고, 데스크톱 crate의 `cargo fmt --check`·clippy·테스트를 돌린 뒤(루트 workspace에 들어 있지 않음), macOS dmg는 `macos-15`에서, Windows 설치 파일은 `windows-latest`에서 빌드합니다. `main`에서는 그 커밋의 `vX.Y.Z` 태그로 버전을 정하므로 `docker` 워크플로가 커밋에 태그를 단 뒤에 실행하세요(태그가 없으면 실패합니다). 두 파일은 `desktop-vX.Y.Z` Release에 올리고, 이 Release는 latest로 두지 않습니다. 다시 실행하면 파일을 바꿔 올립니다. 다른 브랜치에서는 버전 `0.0.0`으로 빌드해 워크플로 아티팩트로만 남깁니다. 태그를 골라 실행해도 같습니다(버전 `0.0.0`, 아티팩트만). 그래서 옛 태그가 달린 커밋은 이 워크플로로 낼 수 없고, 그 태그가 `main`의 HEAD에 있을 때만 냅니다.
+**데스크톱 앱**: `docker` 워크플로가 `main`(또는 푸시한 `v*` 태그)에서 서버판 Release를 만든 뒤 같은 버전으로 `desktop` 워크플로를 부르므로, 서버판을 릴리즈할 때마다 데스크톱판도 함께 릴리즈됩니다. `desktop` 워크플로는 웹을 한 번 빌드하고, 데스크톱 crate의 `cargo fmt --check`·clippy·테스트를 돌린 뒤(루트 workspace에 들어 있지 않음), macOS dmg는 `macos-26`에서, Windows 설치 파일은 `windows-latest`에서 빌드합니다. 두 파일은 `desktop-vX.Y.Z` Release에 올리고, 이 Release는 latest로 두지 않습니다. 다시 실행하면 파일을 바꿔 올립니다. 직접 실행(`workflow_dispatch`)할 수도 있습니다. `main`에서는 그 커밋의 `vX.Y.Z` 태그로 버전을 정하고(태그가 없으면 실패합니다), 다른 브랜치나 태그에서는 버전 `0.0.0`으로 빌드해 워크플로 아티팩트로만 남깁니다.
 
 ---
 

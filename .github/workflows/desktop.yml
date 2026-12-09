@@ -1,4 +1,5 @@
-# 데스크톱판(Tauri) 수동 빌드·릴리즈 (3단계 계획 Task 5, 정찰 B9). workflow_dispatch 로만 돈다.
+# 데스크톱판(Tauri) 빌드·릴리즈 (3단계 계획 Task 5, 정찰 B9). docker.yml 이 서버판 Release 를 만든 뒤 workflow_call 로 부르고(version 을 넘김),
+# 손으로 workflow_dispatch 해도 된다.
 # main 에서 돌리면 이 커밋의 서버판 태그(vX.Y.Z, docker.yml 이 만든다)와 같은 버전으로 macOS dmg·Windows 설치 파일을 빌드해
 # desktop-vX.Y.Z Release 에 올린다. 그 Release 는 latest 로 두지 않는다 (latest 는 서버판 Release 다).
 # 다른 브랜치는 버전 0.0.0 으로 빌드해 아티팩트로만 남긴다 (Release 를 만들지 않는다).
@@ -7,6 +8,12 @@ name: desktop
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: 서버판 버전 X.Y.Z (docker.yml 이 넘긴다. 이 커밋에 vX.Y.Z 태그가 이미 있다)
+        type: string
+        required: true
 
 # 기본은 읽기 전용. 쓰기 권한은 release 잡에서만 올린다
 permissions:
@@ -28,7 +35,14 @@ jobs:
           fetch-depth: 0
       - id: v
         name: 버전 정하기 (main 은 이 커밋의 서버판 태그, 다른 브랜치는 0.0.0)
+        env:
+          CALLER_VERSION: ${{ inputs.version }}
         run: |
+          # docker.yml 이 부르면 그 버전을 그대로 쓴다 (태그 푸시로 돈 경우도 포함)
+          if [ -n "${CALLER_VERSION}" ]; then
+            echo "version=${CALLER_VERSION}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "${GITHUB_REF}" != refs/heads/main ]; then
             echo "version=0.0.0" >> "$GITHUB_OUTPUT"
             exit 0
@@ -79,7 +93,7 @@ jobs:
       matrix:
         include:
           # built: tauri-bundler 가 만드는 이름 (정찰 B9) → asset: 올릴 이름 (productName 의 공백을 뺀다)
-          - os: macos-15
+          - os: macos-26
             bundle: dmg
             built: dmg/Database Diff_${{ needs.version.outputs.version }}_aarch64.dmg
             asset: tdm-desktop-${{ needs.version.outputs.version }}-macos-arm64.dmg
@@ -126,7 +140,7 @@ jobs:
   # 재실행해도 된다: Release 가 있으면 만들지 않고, 파일은 --clobber 로 덮어쓴다
   release:
     needs: [version, build]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
