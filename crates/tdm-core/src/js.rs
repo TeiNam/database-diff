@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use regex_lite::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// ECMAScript `Number::toString(10)`: 가장 짧은 왕복 자릿수에 지수 범위 규칙을 적용한다 (`1e21` → `1e+21`, `1e-7` → `1e-7`)
+/// ECMAScript `Number::toString(10)` (`1e21` → `1e+21`, `1e-7` → `1e-7`)
 pub fn number_to_string(x: f64) -> String {
     if x.is_nan() {
         return "NaN".into();
@@ -18,27 +18,8 @@ pub fn number_to_string(x: f64) -> String {
     if x.is_infinite() {
         return "Infinity".into();
     }
-    // {:e} 는 가장 짧은 왕복 자릿수를 d[.ddd]e<지수> 꼴로 준다
-    let sci = format!("{x:e}");
-    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let (first, rest) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let digits = format!("{first}{rest}");
-    let k = 1 + rest.len() as i32; // 자릿수
-    let n = exp.parse::<i32>().unwrap_or(0) + 1; // x = 0.<digits> × 10^n
-    if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat(n.abs_diff(k) as usize))
-    } else if 0 < n
-        && n <= 21
-        && let Some((int, frac)) = digits.split_at_checked(n.unsigned_abs() as usize)
-    {
-        format!("{int}.{frac}")
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat(n.unsigned_abs() as usize))
-    } else {
-        let sign = if n > 0 { '+' } else { '-' };
-        let point = if rest.is_empty() { "" } else { "." };
-        format!("{first}{point}{rest}e{sign}{}", (n - 1).unsigned_abs())
-    }
+    // ryu-js 는 ECMAScript 규칙(반값은 짝수, 지수 범위)을 그대로 따른다. Rust `{:e}` 는 반값에서 큰 쪽을 골라 어긋난다
+    ryu_js::Buffer::new().format_finite(x).to_owned()
 }
 
 /// `JSON.stringify(문자열)`: `"`·`\`·제어 문자만 이스케이프한다 (제어 문자는 소문자 16진, U+2028·U+2029·`/` 는 그대로)
@@ -277,6 +258,26 @@ mod tests {
             (f64::NAN, "NaN"),
             (f64::INFINITY, "Infinity"),
             (f64::NEG_INFINITY, "-Infinity"),
+        ];
+        for (x, expected) in cases {
+            assert_eq!(number_to_string(x), expected, "{x:e}");
+        }
+    }
+
+    #[test]
+    fn number_to_string_picks_even_digit_on_exact_halfway() {
+        // 가장 짧은 후보 둘이 x 와 같은 거리면 ECMAScript 는 짝수를 고른다 (Rust `{:e}` 는 큰 쪽). 기대값은 node `String(x)`
+        let cases = [
+            (f64::from_bits(0x430c6bf526340002), "1000000000000000.2"),
+            (f64::from_bits(0x431fad664aadfbc9), "2229094782303986.2"),
+            (f64::from_bits(0x431d8b41278a4911), "2078971569279556.2"),
+            (f64::from_bits(0x43101d8545293ae1), "1134014463889080.2"),
+            (f64::from_bits(0x431bf22683697779), "1966517899648478.2"),
+            (f64::from_bits(0x431333bf857f3135), "1351230557244493.2"),
+            (-f64::from_bits(0x430c6bf526340002), "-1000000000000000.2"),
+            (0.3, "0.3"),
+            (1152921504606846976.0, "1152921504606847000"),
+            (1.2345e-6, "0.0000012345"),
         ];
         for (x, expected) in cases {
             assert_eq!(number_to_string(x), expected, "{x:e}");
