@@ -5,7 +5,7 @@ import type { RoutineKind } from './model';
 
 export interface Statement extends StatementBody {
   object: string;
-  kind: 'table' | 'view' | RoutineKind;
+  kind: 'table' | 'view' | RoutineKind | 'materialized_view' | 'sequence' | 'type' | 'extension'; // 뒤 넷은 PostgreSQL 만
   op: Op;
   // sql: ';' 없음(delimited=true 인 루틴 CREATE 는 DELIMITER 로 감싼 완결된 문장). comment=true(실행할 SQL 없는 안내 문장)면 '-- ' 주석 줄로만 이루어진다
   // notes: 문장 위에 '-- '로 붙는 안내 (MD 기반 미확인 속성 등). 한 줄짜리 문장으로, 렌더할 때 commentLine 으로 줄바꿈을 이스케이프한다
