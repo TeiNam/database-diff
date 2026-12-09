@@ -10,7 +10,7 @@
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
-![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-red.svg)
+![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/teinam)
 
@@ -234,6 +234,9 @@ Made by [TeiNam](https://github.com/TeiNam)
 
 ## 라이선스
 
-[PolyForm Noncommercial License 1.0.0](./LICENSE) — Copyright (c) 2026 teinam.
+Copyright (c) 2026 teinam. 아래 두 라이선스 가운데 **맞는 쪽 하나**를 골라 쓸 수 있습니다.
 
-**비상업적** 목적이면 쓰고, 복사하고, 고치고, 나눠 줄 수 있습니다: 개인 사용, 학습, 연구, 취미 프로젝트, 그리고 자선 단체·교육 기관·공공 연구 기관·정부 기관의 사용. **상업적 이용은 허용하지 않습니다.** 회사 안에서 업무에 쓰는 것도 상업적 이용입니다. 상업적으로 쓰려면 작성자에게 문의하세요([GitHub](https://github.com/TeiNam)). 이 소프트웨어는 어떤 보증도 하지 않습니다. 법적 효력은 영어 원문(LICENSE)만 가집니다.
+- [PolyForm Noncommercial License 1.0.0](./LICENSE) — **비상업적** 목적: 개인 사용, 학습, 연구, 취미 프로젝트, 그리고 자선 단체·교육 기관·공공 연구 기관·정부 기관의 사용. 이 목적이라면 나눠 줄 수도 있습니다.
+- [PolyForm Internal Use License 1.0.0](./LICENSE-INTERNAL-USE) — 회사 **내부 업무**에 쓰고 고치는 것 (예: DBA 팀이 자기 스키마를 관리). 다시 배포할 수는 없습니다.
+
+어느 쪽으로도 판매, 상업적 재배포, 유료 제품·호스팅 서비스로 남에게 제공하는 것은 허용하지 않습니다. 그 밖의 용도는 작성자에게 문의하세요([GitHub](https://github.com/TeiNam)). 이 소프트웨어는 어떤 보증도 하지 않습니다. 법적 효력은 영어 원문(LICENSE, LICENSE-INTERNAL-USE)만 가집니다.

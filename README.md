@@ -10,7 +10,7 @@
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
-![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-red.svg)
+![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
 
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/teinam)
 
@@ -234,6 +234,9 @@ Made by [TeiNam](https://github.com/TeiNam)
 
 ## License
 
-[PolyForm Noncommercial License 1.0.0](./LICENSE) — Copyright (c) 2026 teinam.
+Copyright (c) 2026 teinam. You may use this software under **either** of these licenses, whichever fits you:
 
-You may use, copy, modify and share this software for any **noncommercial** purpose: personal use, study, research, hobby projects, and use by charities, schools, public research organizations and government bodies. **Commercial use is not permitted** — this includes using it inside a company for business work. For commercial use, contact the author ([GitHub](https://github.com/TeiNam)). The software comes with no warranty.
+- [PolyForm Noncommercial License 1.0.0](./LICENSE) — any **noncommercial** purpose: personal use, study, research, hobby projects, and use by charities, schools, public research organizations and government bodies. You may also share it for these purposes.
+- [PolyForm Internal Use License 1.0.0](./LICENSE-INTERNAL-USE) — use and modification for the **internal business operations** of your company, such as a DBA team managing its own schemas. Redistribution is not allowed.
+
+Selling the software, redistributing it commercially, or offering it to others as a paid product or hosted service is not permitted under either license. For other uses, contact the author ([GitHub](https://github.com/TeiNam)). The software comes with no warranty.
