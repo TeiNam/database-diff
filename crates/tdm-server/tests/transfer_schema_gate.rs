@@ -239,6 +239,18 @@ fn rejects_stat_tables_with_far_more_rows_than_analyze_writes() {
     }));
 }
 
+/// 행 수가 적어도 sample 바이트가 ANALYZE 가 남기는 것보다 훨씬 크면 받지 않는다 (SQLite 는 sample 을 연결이 닫힐 때까지 메모리에 둔다)
+#[test]
+fn rejects_stat_tables_with_far_more_bytes_than_analyze_writes() {
+    assert_structure(&edited(|f| {
+        f.execute_batch(
+            "ANALYZE;
+             INSERT INTO sqlite_stat4 VALUES ('databases', 'ux_databases_uid', '1 1', '0 0', '0 0', zeroblob(17 * 1024 * 1024))",
+        )
+        .unwrap();
+    }));
+}
+
 /// 잘린 파일과 페이지 크기가 틀린 머리글은 스키마 검사 앞의 `PRAGMA application_id` 에서 SQLite 가 먼저 거부한다 (스키마는 읽지 않는다)
 #[test]
 fn rejects_a_truncated_file_and_a_bad_page_size() {

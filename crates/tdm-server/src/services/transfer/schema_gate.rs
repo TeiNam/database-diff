@@ -17,6 +17,9 @@ use super::schema_file::{ReadFail, SchemaFile, SchemaRow};
 /// 통계 표 하나의 행 상한. SQLite 는 스키마를 읽을 때 sqlite_stat4 행 수만큼 메모리를 잡는다.
 /// ANALYZE 는 인덱스마다 24행까지 남기고 지금 인덱스는 27개라 정상 파일은 약 650행 이하다
 const MAX_STAT_ROWS: usize = 4096;
+/// 통계 표 하나의 payload 바이트 상한. SQLite 는 sqlite_stat4 의 sample 을 연결이 닫힐 때까지 메모리에 둔다.
+/// 정상 sample 은 인덱스 키 하나라 650행이면 대개 수백 KB 이하다
+const MAX_STAT_BYTES: u64 = 16 * 1024 * 1024;
 /// SQLite 가 ANALYZE 로 만드는 통계 표. 내보낸 파일에 있을 수도 없을 수도 있다
 const STAT_TABLES: [(&str, &str); 2] = [
     ("sqlite_stat1", "CREATE TABLE sqlite_stat1(tbl,idx,stat)"),
@@ -66,7 +69,7 @@ pub(super) fn schema_rows(conn: &Connection) -> rusqlite::Result<Vec<SchemaRow>>
     rows.collect()
 }
 
-/// SQLite 가 이 파일의 스키마를 읽기 전에 부른다: 파일 바이트에서 스키마를 읽어 기준과 맞추고, 통계 표의 행 수를 센다.
+/// SQLite 가 이 파일의 스키마를 읽기 전에 부른다: 파일 바이트에서 스키마를 읽어 기준과 맞추고, 통계 표의 행 수·바이트를 본다.
 /// 읽을 수 없는 모양은 다른 스키마로 본다
 pub(super) fn judge_file(path: &Path, reference: &[SchemaRow]) -> io::Result<Verdict> {
     match judge_bytes(path, reference) {
@@ -87,7 +90,7 @@ fn judge_bytes(path: &Path, reference: &[SchemaRow]) -> Result<Verdict, ReadFail
             .map(|row| row.root.ok_or(ReadFail::Malformed))
             .collect::<Result<Vec<_>, _>>()?;
         for root in roots {
-            file.count_rows(root, MAX_STAT_ROWS)?;
+            file.check_size(root, MAX_STAT_ROWS, MAX_STAT_BYTES)?;
         }
     }
     Ok(verdict)

@@ -73,19 +73,25 @@ impl SchemaFile {
         Ok(Self { rows, pages })
     }
 
-    /// root 에서 시작하는 표의 행 수. limit 을 넘으면 거기서 멈추고 Malformed 다
-    pub(super) fn count_rows(&mut self, root: i64, limit: usize) -> ReadResult<usize> {
+    /// root 에서 시작하는 표의 행 수와 payload 바이트 합이 상한 안인지. 넘으면 거기서 멈추고 Malformed 다 (넘침 페이지는 읽지 않는다)
+    pub(super) fn check_size(
+        &mut self,
+        root: i64,
+        max_rows: usize,
+        max_bytes: u64,
+    ) -> ReadResult<()> {
         let root = u32::try_from(root).map_err(|_| ReadFail::Malformed)?;
-        let mut count = 0;
+        let (mut rows, mut bytes) = (0_usize, 0_u64);
         walk(&mut self.pages, root, &mut |_, page| {
-            count += page.cells.len();
-            if count > limit {
-                Err(ReadFail::Malformed)
-            } else {
-                Ok(())
+            for &cell in &page.cells {
+                rows += 1;
+                bytes = bytes.saturating_add(varint(&page.data, cell)?.0);
+                if rows > max_rows || bytes > max_bytes {
+                    return Err(ReadFail::Malformed);
+                }
             }
-        })?;
-        Ok(count)
+            Ok(())
+        })
     }
 }
 
