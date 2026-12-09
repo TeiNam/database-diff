@@ -71,7 +71,7 @@ fn migrating_v3_db_with_data_keeps_objects_revisions_snapshots_and_constraints()
     fails_with(&conn, function_f, "CHECK");
 
     migrate(&conn, None).unwrap();
-    assert_eq!(user_version(&conn), 10);
+    assert_eq!(user_version(&conn), 11);
     assert_eq!(snapshot(&conn), before);
     assert_eq!(all(&conn, "PRAGMA foreign_key_check"), json!([]));
     assert_eq!(int(&conn, "PRAGMA foreign_keys"), 1);

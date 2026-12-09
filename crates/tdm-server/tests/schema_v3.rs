@@ -140,12 +140,12 @@ fn all_tables_are_strict_and_only_needed_indexes_exist() {
     }
 }
 
-/// 새 DB 에서도 001→최신(010) 이 적용되고 업로드가 동작한다
+/// 새 DB 에서도 001→최신(011) 이 적용되고 업로드가 동작한다
 #[test]
 fn fresh_db_applies_001_to_latest_and_uploads_work() {
     let db = open_db(":memory:").unwrap();
     let conn = db.lock();
-    assert_eq!(user_version(&conn), 10);
+    assert_eq!(user_version(&conn), 11);
     let user_id = insert_user(&conn, "admin", "h", "admin");
     let text = "CREATE TABLE `t` (\n  `x` int\n);";
     let input = IngestInput {
@@ -180,7 +180,7 @@ fn fk_off_migration_with_violation_rolls_back_and_restores_foreign_keys() {
         "마이그레이션 99 이후 외래 키 위반 1건: sessions→users"
     );
     assert_eq!(count(&conn, "sessions"), 0);
-    assert_eq!(user_version(&conn), 10);
+    assert_eq!(user_version(&conn), 11);
     assert_eq!(int(&conn, "PRAGMA foreign_keys"), 1);
     // db.isTransaction 이 false
     assert!(conn.is_autocommit());
@@ -631,7 +631,7 @@ fn migration_005_fills_pairs_with_mappings_and_deletes_them_with_versions() {
     )
     .unwrap();
     migrate(&conn, None).unwrap();
-    assert_eq!(user_version(&conn), 10);
+    assert_eq!(user_version(&conn), 11);
     assert_eq!(
         all(
             &conn,

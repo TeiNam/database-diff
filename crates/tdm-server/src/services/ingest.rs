@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use tdm_core::canonical::canonical_json;
+use tdm_core::dialect::{Dialect, DumpKind, rejection, sniff_dump};
 use tdm_core::diff::routine_name_key;
 use tdm_core::error::CoreError;
 use tdm_core::js::{cmp_utf16, number_to_string};
@@ -32,6 +33,8 @@ const ROUTINE_KINDS: [&str; 2] = ["function", "procedure"];
 const DUMP_HINT: &str = " — 스키마 덤프(td-export) 파일인지 확인하세요";
 const EMPTY_SCHEMA_MESSAGE: &str = "객체가 0개인 빈 스키마입니다 — 이 버전을 TARGET 으로 비교하면 객체 삭제는 수동 확인으로 막힙니다";
 const UNVERIFIED_REASON: &str = "완전한 덤프인지 확인할 수 없습니다";
+/// shortcut: PostgreSQL 정의서는 알아보기만 하고 저장하지 않는다, PG 저장(Task 9)이 [`dialect_of_dump`] 에서 이 400 을 지운다
+const PG_NOT_YET: &str = "PostgreSQL 정의서 저장은 다음 단계에서 켭니다";
 const UNVERIFIED_SUFFIX: &str = " — 이 버전을 TARGET 으로 비교하면 DROP TABLE·VIEW·ROUTINE·COLUMN·PARTITION 은 수동 확인 문장으로 나옵니다 (td-export 0.1.30+ 로 다시 추출하면 실행 문장으로 나옵니다)";
 
 const LATEST_SQL: &str = "SELECT id, version_no, model_hash, source_format FROM schema_versions WHERE schema_id = ? ORDER BY version_no DESC LIMIT 1";
@@ -94,6 +97,8 @@ pub struct IngestResult {
 /// 검사를 마친 업로드
 struct Checked {
     format: SourceFormat,
+    /// 정의서의 dialect. Database 가 없으면 이 dialect 로 만들고, 있으면 같아야 한다
+    dialect: Dialect,
     evidence: SchemaEvidence,
     hash: String,
     /// 파서가 만든 SchemaModel 의 JSON
@@ -209,6 +214,19 @@ fn format_of(filename: &str) -> Result<SourceFormat, AppError> {
         Ok(SourceFormat::Md)
     } else {
         Err(bad_request("지원하지 않는 파일 형식입니다 (.sql, .md)"))
+    }
+}
+
+/// 덤프 종류로 나눈다 (파일 이름과 내용으로 판별). 받지 않는 PostgreSQL 파일(0.1.53 이하·cross-schema FK·Markdown)은 그 이유로 400 이다
+fn dialect_of_dump(filename: &str, text: &str) -> Result<Dialect, AppError> {
+    let kind = sniff_dump(filename, text);
+    if let Some(reason) = rejection(kind) {
+        return Err(bad_request(reason));
+    }
+    match kind {
+        DumpKind::Postgresql => Err(bad_request(PG_NOT_YET)),
+        // 그 밖은 지금처럼 MySQL 로 본다 (sniff_dump 의 Mysql)
+        _ => Ok(Dialect::Mysql),
     }
 }
 
@@ -328,6 +346,7 @@ fn unjudged() -> SchemaEvidence {
 /// DB 를 보기 전 단계: 형식·파싱·거부 검사·경고·모델 해시 (ingest 의 트랜잭션 앞부분)
 fn check(input: &IngestInput<'_>) -> Result<Checked, ApiError> {
     let format = format_of(input.filename)?;
+    let dialect = dialect_of_dump(input.filename, input.text)?;
     let parsed = parse_source(format, input.text).map_err(core_error)?;
     assert_schema_dump(&parsed.warnings)?;
     assert_identified(&parsed.warnings)?;
@@ -345,6 +364,7 @@ fn check(input: &IngestInput<'_>) -> Result<Checked, ApiError> {
     let hash = model_hash(&model);
     Ok(Checked {
         format,
+        dialect,
         evidence,
         hash,
         model,
@@ -360,7 +380,7 @@ pub fn ingest(conn: &Connection, input: &IngestInput<'_>) -> Result<IngestResult
 }
 
 fn save(conn: &Connection, input: &IngestInput<'_>, up: Checked) -> Result<IngestResult, ApiError> {
-    let database_id = ensure_database(conn, input.database_name)?;
+    let database_id = ensure_database(conn, input.database_name, up.dialect)?;
     let schema_id = ensure_schema(conn, database_id, input.schema_name)?;
     if let Some((version_id, version_no)) = duplicate_of(conn, schema_id, &up)? {
         return Ok(IngestResult {

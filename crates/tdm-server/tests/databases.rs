@@ -5,6 +5,7 @@ mod common;
 use common::{LoggedIn, logged_in_app};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_server::repos::catalog::{ensure_database, ensure_schema};
 
 const INVALID: &str = "입력값이 올바르지 않습니다";
@@ -74,11 +75,14 @@ async fn tree_lists_schemas_and_latest_version_is_null_without_versions() {
     let s = logged_in_app().await;
     let db_id = {
         let conn = s.t.ctx.db.lock();
-        let db_id = ensure_database(&conn, "prod-db-01").unwrap();
+        let db_id = ensure_database(&conn, "prod-db-01", Dialect::Mysql).unwrap();
         ensure_schema(&conn, db_id, "shop").unwrap();
         ensure_schema(&conn, db_id, "billing").unwrap();
-        ensure_database(&conn, "stg-db-01").unwrap();
-        assert_eq!(ensure_database(&conn, "prod-db-01").unwrap(), db_id);
+        ensure_database(&conn, "stg-db-01", Dialect::Mysql).unwrap();
+        assert_eq!(
+            ensure_database(&conn, "prod-db-01", Dialect::Mysql).unwrap(),
+            db_id
+        );
         db_id
     };
 
@@ -211,7 +215,7 @@ async fn schema_delete_needs_its_exact_name() {
     let s = logged_in_app().await;
     let schema_id = {
         let conn = s.t.ctx.db.lock();
-        let db_id = ensure_database(&conn, "db").unwrap();
+        let db_id = ensure_database(&conn, "db", Dialect::Mysql).unwrap();
         ensure_schema(&conn, db_id, "app").unwrap()
     };
     let url = format!("/api/schemas/{schema_id}");
@@ -242,7 +246,7 @@ async fn schema_delete_needs_its_exact_name() {
 /// 버전이 있는 Schema 하나: 버전 번호 2·1·3 을 이 순서로 넣는다(id 와 번호의 순서가 다르다).
 /// 객체 하나의 리비전 1 은 번호 1·2 버전에, 리비전 2 는 번호 3 버전에 든다. (schema id, object id) 를 준다
 fn seed_versions(conn: &Connection) -> (i64, i64) {
-    let db_id = ensure_database(conn, "db").unwrap();
+    let db_id = ensure_database(conn, "db", Dialect::Mysql).unwrap();
     let schema_id = ensure_schema(conn, db_id, "app").unwrap();
     let mut versions = Vec::new();
     for (no, at) in [

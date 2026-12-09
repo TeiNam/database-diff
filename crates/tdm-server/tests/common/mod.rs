@@ -307,23 +307,29 @@ pub fn multipart(fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> (String, V
 }
 
 /// helpers.ts `ingestLegacy`: 옛 스키마(user_version < 7)에서 올린 것처럼 저장한다. 지금의 ingest 는 완전성 증거(007·008)와
-/// databases.uid(010)를 쓰므로 그 표·열을 잠시 만들었다가 지워 옛 앱이 남긴 상태(증거 행 없음)로 되돌린다
+/// databases.uid(010)·dialect(011)를 쓰므로 그 표·열을 잠시 만들었다가 지워 옛 앱이 남긴 상태(증거 행 없음)로 되돌린다
 pub fn ingest_legacy(conn: &Connection, input: &IngestInput<'_>) -> IngestResult {
     conn.execute_batch(
         "CREATE TABLE schema_version_evidence (version_id INTEGER PRIMARY KEY, level TEXT NOT NULL, evidence_json TEXT NOT NULL, judged_by TEXT NOT NULL, judge_rev INTEGER NOT NULL DEFAULT 0, stale_reason TEXT) STRICT",
     )
     .unwrap();
     let columns = strings(conn, "SELECT name FROM pragma_table_info('databases')", []);
-    let needs_uid = !columns.iter().any(|name| name == "uid");
-    if needs_uid {
-        conn.execute_batch("ALTER TABLE databases ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+    let added: Vec<&str> = [("uid", "''"), ("dialect", "'mysql'")]
+        .into_iter()
+        .filter(|(name, _)| !columns.iter().any(|column| column == name))
+        .map(|(name, default)| {
+            conn.execute_batch(&format!(
+                "ALTER TABLE databases ADD COLUMN {name} TEXT NOT NULL DEFAULT {default}"
+            ))
             .unwrap();
-    }
+            name
+        })
+        .collect();
     let result = ingest(conn, input);
     conn.execute_batch("DROP TABLE schema_version_evidence")
         .unwrap();
-    if needs_uid {
-        conn.execute_batch("ALTER TABLE databases DROP COLUMN uid")
+    for name in added {
+        conn.execute_batch(&format!("ALTER TABLE databases DROP COLUMN {name}"))
             .unwrap();
     }
     result.expect("ingest")

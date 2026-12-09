@@ -34,6 +34,8 @@ const TAMPERED: &str =
 const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅니다";
 /// JSON 에 넣을 짝 없는 서로게이트 이스케이프 자리 (Rust 문자열은 서로게이트를 담지 못해 JSON 텍스트에서 바꾼다)
 const LONE: &str = "@@LONE@@";
+/// objects 를 v4~v10 모양으로 다시 만드는 마이그레이션 (같은 행을 옮긴다)
+const V4_OBJECTS: &str = include_str!("../migrations/004_routines.sql");
 
 /// 임시 폴더의 `in.tdm`
 struct Tmp {
@@ -436,10 +438,13 @@ fn rejects_files_rebuilt_without_unique_or_foreign_keys() {
 /// 예전 user_version 파일은 마이그레이션해서 받고, uid 가 없던 Database 는 새 uid 를 받는다
 #[test]
 fn migrates_older_files_and_gives_new_uids_to_databases_without_one() {
-    // 010 이전 모습: uid 열이 없다. ref 는 uid 로 Database 를 가리키므로 비운다
+    // 010 이전 모습: uid 열이 없다. ref 는 uid 로 Database 를 가리키므로 비운다.
+    // 011 도 되돌린다: dialect 열을 지우고 004 를 다시 돌려 objects 를 v4 모양(PG 종류 없는 CHECK)으로 만든다
     let tmp = tweaked(|f| {
-        f.execute_batch("DELETE FROM transfer_refs; DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; PRAGMA user_version = 9")
+        f.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM transfer_refs; DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; ALTER TABLE databases DROP COLUMN dialect")
             .unwrap();
+        f.execute_batch(V4_OBJECTS).unwrap();
+        f.execute_batch("PRAGMA user_version = 9").unwrap();
     });
     let target = open_db(":memory:").unwrap();
     let conn = target.lock();

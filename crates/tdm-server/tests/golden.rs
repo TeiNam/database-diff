@@ -1,5 +1,5 @@
 //! 골든 G1·G2·G3·G8 대조 (`testdata/golden/README.md`, 정찰 §9.2). G4 는 golden_g4.rs, G7 은 golden_g7.rs, G6 KAT 는 단위 시험들이 본다.
-//! G1 을 마이그레이션 없이 여는 것은 db.rs, G1 원문의 재파싱·재판정은 ingest.rs·evidence.rs 가 본다.
+//! G1 을 011 만 돌려 여는 것은 db.rs, G1 원문의 재파싱·재판정은 ingest.rs·evidence.rs 가 본다.
 //!
 //! - G1·G2·G8: G1 사본을 연 앱에 G2 를 다시 보낸다. 맨 앞 3건은 G1 계정 로그인(G8, scrypt 형식 호환)이라 200 이어야 한다.
 //!   끝난 뒤 세션 표 말고는 G1 원본과 같다 (기동 재판정·읽기·거부되는 요청이 아무것도 바꾸지 않는다)

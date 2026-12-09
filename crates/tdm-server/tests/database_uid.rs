@@ -2,6 +2,7 @@
 mod common;
 
 use rusqlite::Connection;
+use tdm_core::dialect::Dialect;
 use tdm_server::db::connection::{migrate, open_db};
 use tdm_server::repos::catalog::{create_database, ensure_database};
 
@@ -40,8 +41,8 @@ fn migration_010_fills_distinct_uids_for_existing_databases() {
 fn create_database_and_ensure_database_make_uids() {
     let db = open_db(":memory:").unwrap();
     let conn = db.lock();
-    create_database(&conn, "a", None).unwrap();
-    ensure_database(&conn, "b").unwrap();
+    create_database(&conn, "a", None, Dialect::Mysql).unwrap();
+    ensure_database(&conn, "b", Dialect::Mysql).unwrap();
     let uids = uids(&conn);
     let [a, b] = uids.as_slice() else {
         panic!("Database 두 개여야 한다: {uids:?}");
@@ -56,8 +57,8 @@ fn create_database_and_ensure_database_make_uids() {
 fn uid_is_unique() {
     let db = open_db(":memory:").unwrap();
     let conn = db.lock();
-    create_database(&conn, "a", None).unwrap();
-    create_database(&conn, "b", None).unwrap();
+    create_database(&conn, "a", None, Dialect::Mysql).unwrap();
+    create_database(&conn, "b", None, Dialect::Mysql).unwrap();
     let a = uids(&conn).remove(0);
     assert!(
         conn.execute("UPDATE databases SET uid = ? WHERE name = ?", (a, "b"))

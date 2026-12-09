@@ -1,7 +1,9 @@
 //! Database·Schema 목록과 트리 (repos/catalog.ts, 정찰 §3.6)
 use axum::http::StatusCode;
+use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 
 use crate::app::ApiError;
 use crate::errors::AppError;
@@ -12,7 +14,7 @@ use crate::time::{iso_from_ms, now_ms};
 const UID_BYTES: usize = 16;
 const CONFIRM_MISMATCH: &str = "확인용 이름이 일치하지 않습니다";
 const TREE_SQL: &str = "
-    SELECT d.id, d.name, d.description, d.created_at, s.id AS schema_id, s.name AS schema_name,
+    SELECT d.id, d.name, d.description, d.created_at, d.dialect, s.id AS schema_id, s.name AS schema_name,
            v.id AS version_id, v.version_no, v.uploaded_at
       FROM databases d
       LEFT JOIN schemas s ON s.database_id = d.id
@@ -27,17 +29,20 @@ pub struct DatabaseRow {
     pub name: String,
     pub description: Option<String>,
     pub created_at: String,
+    pub dialect: Dialect,
 }
 
 impl DatabaseRow {
-    /// `{id, name, description, createdAt}`
+    /// `{id, name, description, createdAt, dialect?}`
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut database = json!({
             "id": self.id,
             "name": self.name,
             "description": self.description,
             "createdAt": self.created_at,
-        })
+        });
+        put_dialect(&mut database, self.dialect);
+        database
     }
 }
 
@@ -48,6 +53,8 @@ pub struct SchemaRow {
     pub name: String,
     pub database_id: i64,
     pub database_name: String,
+    /// 응답에는 싣지 않는다 (DMS 매핑처럼 MySQL 만 받는 요청을 가른다)
+    pub dialect: Dialect,
 }
 
 impl SchemaRow {
@@ -62,14 +69,38 @@ impl SchemaRow {
     }
 }
 
-/// `toDatabase`: id, name, description, created_at 열
+/// `toDatabase`: id, name, description, created_at, dialect 열
 fn database_from_row(row: &Row<'_>) -> rusqlite::Result<DatabaseRow> {
     Ok(DatabaseRow {
         id: row.get(0)?,
         name: row.get(1)?,
         description: row.get(2)?,
         created_at: row.get(3)?,
+        dialect: dialect_at(row, 4)?,
     })
+}
+
+/// `mysql`·`postgresql` 의 Dialect
+pub fn dialect_of(text: &str) -> Option<Dialect> {
+    [Dialect::Mysql, Dialect::Postgresql]
+        .into_iter()
+        .find(|d| d.as_str() == text)
+}
+
+/// `databases.dialect` 열의 값 (011 의 CHECK 가 mysql·postgresql 만 둔다)
+pub fn dialect_at(row: &Row<'_>, idx: usize) -> rusqlite::Result<Dialect> {
+    let text: String = row.get(idx)?;
+    dialect_of(&text).ok_or_else(|| {
+        let message = format!("알 수 없는 dialect 입니다: {text}");
+        rusqlite::Error::FromSqlConversionFailure(idx, Type::Text, message.into())
+    })
+}
+
+/// MySQL 응답은 지금 그대로 둔다: PostgreSQL 일 때만 `dialect` 키를 싣는다
+pub fn put_dialect(json: &mut Value, dialect: Dialect) {
+    if dialect != Dialect::Mysql {
+        json["dialect"] = dialect.as_str().into();
+    }
 }
 
 /// unique 위반은 409 `DUPLICATE` 다
@@ -94,7 +125,7 @@ fn confirm(name: &str, confirm_name: &str) -> Result<(), AppError> {
 pub fn get_database(conn: &Connection, id: i64) -> Result<DatabaseRow, ApiError> {
     let found = conn
         .query_row(
-            "SELECT id, name, description, created_at FROM databases WHERE id = ?",
+            "SELECT id, name, description, created_at, dialect FROM databases WHERE id = ?",
             [id],
             database_from_row,
         )
@@ -110,15 +141,23 @@ pub fn new_database_uid() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `createDatabase`: 이름이 있으면 409 다
+/// `createDatabase`: 이름이 있으면 409 다. dialect 는 만든 뒤 바꾸지 않는다
 pub fn create_database(
     conn: &Connection,
     name: &str,
     description: Option<&str>,
+    dialect: Dialect,
 ) -> Result<DatabaseRow, ApiError> {
+    let row = (
+        new_database_uid(),
+        name,
+        description,
+        iso_from_ms(now_ms()),
+        dialect.as_str(),
+    );
     conn.execute(
-        "INSERT INTO databases (uid, name, description, created_at) VALUES (?, ?, ?, ?)",
-        (new_database_uid(), name, description, iso_from_ms(now_ms())),
+        "INSERT INTO databases (uid, name, description, created_at, dialect) VALUES (?, ?, ?, ?, ?)",
+        row,
     )
     .map_err(duplicate_or)?;
     get_database(conn, conn.last_insert_rowid())
@@ -155,19 +194,43 @@ pub fn delete_schema(conn: &Connection, id: i64, confirm_name: &str) -> Result<(
     Ok(())
 }
 
-/// `ensureDatabase`: 그 이름의 id, 없으면 (설명 없이) 만든다
-pub fn ensure_database(conn: &Connection, name: &str) -> rusqlite::Result<i64> {
+/// 있는 Database 와 dialect 가 다른 정의서 (dialect 는 mysql·postgresql 둘뿐이라 있는 쪽만 보면 된다)
+fn dialect_mismatch(existing: Dialect) -> AppError {
+    let message = match existing {
+        Dialect::Mysql => {
+            "이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요"
+        }
+        Dialect::Postgresql => {
+            "이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요"
+        }
+    };
+    AppError::new(StatusCode::BAD_REQUEST, message)
+}
+
+/// `ensureDatabase`: 그 이름의 id, 없으면 (설명 없이) 그 dialect 로 만든다. 있는 Database 의 dialect 가 다르면 400 이다
+pub fn ensure_database(conn: &Connection, name: &str, dialect: Dialect) -> Result<i64, ApiError> {
     let found = conn
-        .query_row("SELECT id FROM databases WHERE name = ?", [name], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT id, dialect FROM databases WHERE name = ?",
+            [name],
+            |row| Ok((row.get::<_, i64>(0)?, dialect_at(row, 1)?)),
+        )
         .optional()?;
-    if let Some(id) = found {
-        return Ok(id);
+    if let Some((id, existing)) = found {
+        return if existing == dialect {
+            Ok(id)
+        } else {
+            Err(dialect_mismatch(existing).into())
+        };
     }
     conn.execute(
-        "INSERT INTO databases (uid, name, created_at) VALUES (?, ?, ?)",
-        (new_database_uid(), name, iso_from_ms(now_ms())),
+        "INSERT INTO databases (uid, name, created_at, dialect) VALUES (?, ?, ?, ?)",
+        (
+            new_database_uid(),
+            name,
+            iso_from_ms(now_ms()),
+            dialect.as_str(),
+        ),
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -195,7 +258,7 @@ pub fn ensure_schema(conn: &Connection, database_id: i64, name: &str) -> rusqlit
 pub fn get_schema(conn: &Connection, id: i64) -> Result<SchemaRow, ApiError> {
     let found = conn
         .query_row(
-            "SELECT s.id, s.name, s.database_id, d.name AS database_name
+            "SELECT s.id, s.name, s.database_id, d.name AS database_name, d.dialect
                FROM schemas s JOIN databases d ON d.id = s.database_id WHERE s.id = ?",
             [id],
             |row| {
@@ -204,6 +267,7 @@ pub fn get_schema(conn: &Connection, id: i64) -> Result<SchemaRow, ApiError> {
                     name: row.get(1)?,
                     database_id: row.get(2)?,
                     database_name: row.get(3)?,
+                    dialect: dialect_at(row, 4)?,
                 })
             },
         )
@@ -223,18 +287,18 @@ pub fn get_tree(conn: &Connection) -> rusqlite::Result<Value> {
             tree.push((database, Vec::new()));
         }
         let (Some(schema_id), Some((_, schemas))) =
-            (row.get::<_, Option<i64>>(4)?, tree.last_mut())
+            (row.get::<_, Option<i64>>(5)?, tree.last_mut())
         else {
             continue;
         };
-        let latest = match row.get::<_, Option<i64>>(6)? {
+        let latest = match row.get::<_, Option<i64>>(7)? {
             None => Value::Null,
             Some(id) => {
-                json!({"id": id, "versionNo": row.get::<_, i64>(7)?, "uploadedAt": row.get::<_, String>(8)?})
+                json!({"id": id, "versionNo": row.get::<_, i64>(8)?, "uploadedAt": row.get::<_, String>(9)?})
             }
         };
         schemas.push(
-            json!({"id": schema_id, "name": row.get::<_, String>(5)?, "latestVersion": latest}),
+            json!({"id": schema_id, "name": row.get::<_, String>(6)?, "latestVersion": latest}),
         );
     }
     let tree = tree.into_iter().map(|(database, schemas)| {

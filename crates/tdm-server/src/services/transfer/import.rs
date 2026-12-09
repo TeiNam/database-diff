@@ -7,11 +7,12 @@ use std::path::Path;
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 
 use crate::app::ApiError;
 use crate::db::connection::with_tx;
 use crate::errors::AppError;
-use crate::repos::catalog::delete_database;
+use crate::repos::catalog::{delete_database, dialect_at};
 use crate::schemas::name_schema;
 use crate::services::evidence_backfill::backfill_evidence;
 use crate::validate::{Schema, enumeration, object, record, string};
@@ -287,11 +288,13 @@ struct SourceDatabase {
     name: String,
     description: Option<String>,
     created_at: String,
+    dialect: Dialect,
 }
 
 struct TargetDatabase {
     id: i64,
     name: String,
+    dialect: Dialect,
 }
 
 /// target 은 create 일 때만 없다 (plan_all 이 보장한다)
@@ -389,7 +392,7 @@ fn plan_all(
 ) -> Result<Vec<Plan>, ApiError> {
     let sources: Vec<SourceDatabase> = {
         let mut stmt = bundle.prepare(
-            "SELECT id, uid, name, description, created_at FROM databases ORDER BY name",
+            "SELECT id, uid, name, description, created_at, dialect FROM databases ORDER BY name",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(SourceDatabase {
@@ -398,6 +401,8 @@ fn plan_all(
                 name: row.get::<_, Lossy>(2)?.0,
                 description: row.get::<_, Option<Lossy>>(3)?.map(|d| d.0),
                 created_at: row.get::<_, Lossy>(4)?.0,
+                // 옛 파일은 open_bundle 의 마이그레이션(011)이 mysql 로 채웠다
+                dialect: dialect_at(row, 5)?,
             })
         })?;
         rows.collect::<rusqlite::Result<_>>()?
@@ -411,12 +416,13 @@ fn plan_all(
         .map(|source| {
             let target = conn
                 .query_row(
-                    "SELECT id, name FROM databases WHERE uid = ?",
+                    "SELECT id, name, dialect FROM databases WHERE uid = ?",
                     [&source.uid],
                     |row| {
                         Ok(TargetDatabase {
                             id: row.get(0)?,
                             name: row.get(1)?,
+                            dialect: dialect_at(row, 2)?,
                         })
                     },
                 )
@@ -600,6 +606,18 @@ fn import_database(
             user_id_for,
         );
     };
+    // 같은 uid 는 같은 dialect 라는 전제(dialect 는 바꿀 수 없다)가 깨졌다 — 이어 붙이지도 덮어쓰지도 않는다
+    if source.dialect != target.dialect {
+        let reason = format!(
+            "dialect 가 다릅니다 (파일 {}, 이 앱 {})",
+            source.dialect.as_str(),
+            target.dialect.as_str()
+        );
+        return Ok(DatabaseImportReport {
+            reason: Some(reason),
+            ..head.report(ImportStatus::Rejected, Vec::new())
+        });
+    }
     if *mode == ImportMode::Append {
         let ids = MergeIds {
             bundle_db_id: source.id,
@@ -652,7 +670,7 @@ fn import_database(
     })
 }
 
-/// 새로 만들기 (설계 6.2): uid·이름·설명·만든 시각을 보존해 행을 만들고 Schema 를 통째로 옮긴다. 이름은 databases.name UNIQUE 라 겹치면 새 이름을 받는다
+/// 새로 만들기 (설계 6.2): uid·이름·설명·만든 시각·dialect 를 보존해 행을 만들고 Schema 를 통째로 옮긴다. 이름은 databases.name UNIQUE 라 겹치면 새 이름을 받는다
 fn create_copy(
     ctx: &Ctx<'_>,
     source: &SourceDatabase,
@@ -677,9 +695,16 @@ fn create_copy(
             ..head.report(ImportStatus::NeedsName, would_create(ctx, source)?)
         });
     }
+    let row = (
+        &source.uid,
+        name,
+        &source.description,
+        &source.created_at,
+        source.dialect.as_str(),
+    );
     ctx.conn.execute(
-        "INSERT INTO databases (uid, name, description, created_at) VALUES (?, ?, ?, ?)",
-        (&source.uid, name, &source.description, &source.created_at),
+        "INSERT INTO databases (uid, name, description, created_at, dialect) VALUES (?, ?, ?, ?, ?)",
+        row,
     )?;
     let ids = MergeIds {
         bundle_db_id: source.id,
