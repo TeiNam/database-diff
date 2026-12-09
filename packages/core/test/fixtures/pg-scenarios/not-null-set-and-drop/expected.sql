@@ -1,0 +1,5 @@
+-- [~] TABLE t
+ALTER TABLE "s"."t" ALTER COLUMN "a" DROP NOT NULL;
+
+-- [~] TABLE t
+ALTER TABLE "s"."t" ALTER COLUMN "b" SET NOT NULL;

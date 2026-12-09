@@ -1,0 +1,2 @@
+-- [~] TABLE ev
+CREATE TABLE "s"."ev_2" PARTITION OF "s"."ev" FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');

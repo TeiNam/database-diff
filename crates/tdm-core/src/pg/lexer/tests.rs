@@ -275,3 +275,16 @@ fn begin_atomic_body_is_one_statement() {
     // 닫히지 않은 BEGIN ATOMIC 은 끊긴 문장이다
     assert!(scan("CREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT 1;").cut);
 }
+
+/// PG·psql 의 `--` 주석은 `\r` 에서도 끝난다 (`non_newline [^\n\r]`)
+#[test]
+fn line_comment_ends_at_carriage_return() {
+    let sc = scan("SELECT 1 -- x\r; SELECT 2;");
+    assert_eq!(sc.items.len(), 2, "{:?}", sc.items);
+    assert!(!sc.cut);
+    let text = "-- a\rb";
+    let kinds: Vec<(TokenKind, &str)> = (tokens(text).into_iter())
+        .map(|t| (t.kind, &text[t.start..t.end]))
+        .collect();
+    assert_eq!(kinds[0], (TokenKind::Comment, "-- a"));
+}

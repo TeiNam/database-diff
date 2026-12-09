@@ -1,0 +1,1 @@
+[{"kind":"table","from":"old_t","to":"new_t"},{"kind":"column","table":"new_t","from":"old_c","to":"new_c"},{"kind":"column","table":"new_t","from":"x","to":"y"},{"kind":"column","table":"new_t","from":"y","to":"x"},{"kind":"index","table":"new_t","from":"ix_old","to":"ix_new"}]
