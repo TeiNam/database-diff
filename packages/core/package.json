@@ -9,7 +9,8 @@
   },
   "scripts": {
     "test": "vitest run",
-    "test:mysql": "docker compose -f docker-compose.test.yml up -d --wait && MYSQL_IT=1 vitest run test/mysql.int.test.ts test/apply.int.test.ts",
+    "test:mysql": "docker compose -f docker-compose.test.yml up -d --wait mysql80 mysql84 && MYSQL_IT=1 vitest run test/mysql.int.test.ts test/apply.int.test.ts",
+    "test:pg": "docker compose -f docker-compose.test.yml up -d --wait pg13 pg17 pg18 && PG_IT=1 vitest run test/pg.int.test.ts",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.src.json"
   },
   "devDependencies": {
