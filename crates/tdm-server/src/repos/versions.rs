@@ -335,6 +335,12 @@ pub fn load_version(conn: &Connection, id: i64) -> Result<VersionDetail, ApiErro
         let model_json: String = row.get(4)?;
         let obj: Value =
             serde_json::from_str(&model_json).map_err(|e| ApiError::Unhandled(Box::new(e)))?;
+        // JS `obj.kind` 는 null 에서만 TypeError 다 (다른 값은 undefined 라 routines 로 간다)
+        if obj.is_null() {
+            return Err(ApiError::Unhandled(
+                "Cannot read properties of null (reading 'kind')".into(),
+            ));
+        }
         match obj.get("kind").and_then(Value::as_str) {
             Some("table") => tables.push(obj),
             Some("view") => views.push(obj),
@@ -461,5 +467,71 @@ mod tests {
         ]);
         let routines = HashSet::from([9]);
         assert_eq!(changed_counts(&metas, &by_version, &routines), [3, 3, 1, 0]);
+    }
+
+    /// 손상 DB 의 model_json 이 null 이면 Node 는 `obj.kind` 의 TypeError 로 500 이다(backfill 은 BROKEN 사유와 경고).
+    /// 속성을 읽어도 예외가 없는 다른 값(수·문자열·불·배열)은 Node 처럼 routines 에 들어간다 (Task 14 실측: Node GET 200, backfill stale)
+    #[test]
+    fn null_model_json_is_unhandled_like_the_node_type_error() {
+        use crate::db::connection::open_db;
+        use crate::repos::users::create_user;
+        use crate::services::evidence_backfill::backfill_evidence;
+        use crate::services::ingest::{IngestInput, ingest};
+
+        let db = open_db(":memory:").unwrap();
+        let conn = db.lock();
+        let user_id = create_user(&conn, "admin", "h", "admin").unwrap().id;
+        let shop = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/core/test/fixtures/td-export-0152/shop.sql"
+        );
+        let text = std::fs::read_to_string(shop).unwrap();
+        let input = IngestInput {
+            database_name: "db",
+            schema_name: "shop",
+            filename: "shop.sql",
+            text: &text,
+            user_id,
+            ..IngestInput::default()
+        };
+        let id = ingest(&conn, &input).unwrap().version_id;
+        let corrupt = |raw: &str| {
+            conn.execute(
+                "UPDATE object_revisions SET model_json = ? WHERE id = (SELECT min(revision_id) FROM version_objects WHERE version_id = ?)",
+                (raw, id),
+            )
+            .unwrap()
+        };
+        corrupt("null");
+        let err = load_version(&conn, id).unwrap_err();
+        assert!(matches!(err, ApiError::Unhandled(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "Cannot read properties of null (reading 'kind')"
+        );
+        conn.execute(
+            "UPDATE schema_version_evidence SET judge_rev = ?",
+            [crate::repos::evidence::JUDGE_REV - 1],
+        )
+        .unwrap();
+        let mut warnings: Vec<String> = Vec::new();
+        backfill_evidence(&conn, &mut |line| warnings.push(line.to_owned())).unwrap();
+        assert_eq!(
+            warnings,
+            [
+                "버전 1 의 저장 모델을 읽지 못해 stale 로 표시합니다: Cannot read properties of null (reading 'kind')"
+            ]
+        );
+        let reason = load_stale_reason(&conn, id).unwrap().unwrap_or_default();
+        assert!(reason.starts_with("저장된 모델을 읽지 못해"), "{reason}");
+        corrupt("5");
+        let model = load_version(&conn, id).unwrap().model;
+        assert!(
+            model["routines"]
+                .as_array()
+                .unwrap()
+                .contains(&Value::from(5)),
+            "{model}"
+        );
     }
 }
