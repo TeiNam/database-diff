@@ -1,9 +1,10 @@
 # Database Diff (MySQL ver.)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
-![Node.js](https://img.shields.io/badge/Node.js-22.13+-339933.svg)
+![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
+![WebAssembly](https://img.shields.io/badge/WebAssembly-wasm32-654FF0.svg)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB.svg)
-![Fastify](https://img.shields.io/badge/Fastify-5.12-000000.svg)
+![axum](https://img.shields.io/badge/axum-0.8-000000.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
@@ -43,7 +44,7 @@ td-export 사용법은 [table-define-exporter](https://github.com/TeiNam/table-d
 
 ALTER 문 몇 개 때문에 실제 DB에 적용하고 td-export로 다시 뽑는 대신, 저장된 버전에 ALTER 스크립트를 적용합니다. admin이나 dba가 Schema의 버전 이력에서 **ALTER 적용**을 누르고 기준 버전을 고른 뒤, `.sql` 파일을 고르거나 스크립트를 붙여 넣습니다. **미리보기**는 적용한 문장 수와 바뀌는 객체를 보여 주고, 문장이 실패하면 대신 그 문장의 번호·줄·이유가 담긴 메시지를 보여 줍니다. **저장**하면 다음 버전이 만들어지고 이력에 `ALTER 적용 (기준 vN)` 배지가 붙으며, 배지를 누르면 스크립트를 볼 수 있습니다. 이 버전의 원본 파일 다운로드는 스크립트가 아니라 결과를 td-export 형식으로 출력한 덤프이고, 파일 이름은 올린 스크립트 파일의 이름입니다(붙여 넣었으면 `alter.sql`). 스크립트 안의 테이블·컬럼·인덱스 rename은 두 버전 사이의 rename 매핑으로 저장됩니다.
 
-적용은 `@tdm/core`가 저장된 스키마 모델 위에서 하며, 같은 문장을 MySQL 8.0/8.4가 처리하는 방식(타입·기본값 정규화, 자동 인덱스·제약 이름, 연쇄 변경)을 따릅니다. 서버에 MySQL이 필요 없고, 이 도구는 DDL을 실행하지 않습니다. 덤프에는 Schema의 기본 문자셋·콜레이션이 없는데 MySQL은 이를 문자셋 없는 `CREATE TABLE`과 문자열을 반환하는 함수에 쓰므로, 대화상자에서 입력받습니다(처음에는 `utf8mb4` / `utf8mb4_0900_ai_ci`, 그 뒤로는 마지막 ALTER 적용에 쓴 값).
+적용은 서버에서 core(`tdm-core`)가 저장된 스키마 모델 위에서 하며, 같은 문장을 MySQL 8.0/8.4가 처리하는 방식(타입·기본값 정규화, 자동 인덱스·제약 이름, 연쇄 변경)을 따릅니다. 서버에 MySQL이 필요 없고, 이 도구는 DDL을 실행하지 않습니다. 덤프에는 Schema의 기본 문자셋·콜레이션이 없는데 MySQL은 이를 문자셋 없는 `CREATE TABLE`과 문자열을 반환하는 함수에 쓰므로, 대화상자에서 입력받습니다(처음에는 `utf8mb4` / `utf8mb4_0900_ai_ci`, 그 뒤로는 마지막 ALTER 적용에 쓴 값).
 
 | 항목 | 내용 |
 |---|---|
@@ -81,23 +82,34 @@ ALTER 문 몇 개 때문에 실제 DB에 적용하고 td-export로 다시 뽑는
 ```bash
 docker compose -f docker/compose.yaml up -d --build      # http://127.0.0.1:3000 (이 호스트에서만)
 docker compose -f docker/compose.yaml exec -it app \
-  node --import tsx src/cli/create-admin.ts admin               # 최초 관리자 (비밀번호 프롬프트)
+  tdm-server create-admin admin                                 # 최초 관리자 (비밀번호 프롬프트)
 ```
 
+- 이미지에는 Rust 서버 실행 파일(`tdm-server`)과 빌드된 웹만 들어 있습니다. 이전 Node.js 이미지와 같은 uid·gid 1000으로 실행하므로 기존 `tdm-data` 볼륨에도 그대로 씁니다.
 - 데이터(SQLite)는 `tdm-data` 볼륨의 `/data`에 저장됩니다.
 - 빌드된 이미지는 GHCR에도 올라갑니다: `docker pull ghcr.io/teinam/database-diff-manager:latest`
 - compose 파일은 포트를 `127.0.0.1`에만 열고, 이 호스트에서 HTTP로 직접 접속하도록 `COOKIE_SECURE=false`를 둡니다. LAN에 열려면 HTTPS 리버스 프록시를 앞에 두고 `COOKIE_SECURE`를 지운 뒤(기본 `true`), 필요하면 `TRUST_PROXY`를 설정하세요.
+- 브라우저는 core를 WebAssembly로 실행합니다. 서버의 Content-Security-Policy는 `script-src`의 `'wasm-unsafe-eval'`로 이를 허용합니다. 앞단 프록시가 이 값 없는 정책을 더하거나 바꾸면, 또는 브라우저에서 WebAssembly를 끄면 웹 화면이 뜨지 않습니다.
 
-## 로컬 실행 (Node.js 22.13+)
+## 로컬 실행 (Node.js 22.22+, Rust)
+
+서버(`tdm-server`)와 core는 Rust로 작성했습니다. 웹은 core를 WebAssembly(`@tdm/core`)로 실행하고, Node.js는 웹을 빌드·테스트할 때만 씁니다. 로컬 빌드에는 다음이 필요합니다.
+
+- [rustup](https://rustup.rs)으로 설치한 Rust. 툴체인 버전은 `rust-toolchain.toml`에 고정되어 있고, 처음 쓸 때 rustup이 설치합니다(또는 저장소에서 `rustup toolchain install` 실행).
+- `crates/tdm-core-wasm/Cargo.toml`에 고정한 버전의 wasm-bindgen-cli: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
 
 ```bash
 npm install
-npm run build                                   # 웹 빌드 (apps/web/dist)
-npm run create-admin -w @tdm/server -- admin    # 최초 관리자 (터미널에서 비밀번호 입력)
-COOKIE_SECURE=false npm start                   # http://127.0.0.1:3000
+npm run build                                              # 웹 빌드 (apps/web/dist)
+cargo run --release -p tdm-server -- create-admin admin    # 최초 관리자 (터미널에서 비밀번호 입력)
+COOKIE_SECURE=false WEB_DIST=apps/web/dist cargo run --release -p tdm-server -- serve   # http://127.0.0.1:3000
 ```
 
-환경변수(`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`)와 API 목록은 [apps/server/README.md](apps/server/README.md)에 있습니다.
+모두 저장소 루트에서 실행합니다. 데이터는 그 아래 `data/tdm.db`(`DATA_DIR`)에 저장됩니다. 0.1.x의 로컬 설치는 데이터가 `apps/server/data`에 있으니 `DATA_DIR=apps/server/data`로 지정하거나 폴더를 옮기세요.
+
+루트 스크립트(`npm run build`, `npm test`, `npm run typecheck`, `npm run dev:web`)는 WebAssembly를 먼저 빌드합니다(`npm run build:wasm`). `npm test -w @tdm/core` 같은 워크스페이스 스크립트를 돌리기 전에는 `npm run build:wasm`을 직접 실행하세요.
+
+환경변수(`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`)와 API 목록은 [crates/tdm-server/README.ko.md](crates/tdm-server/README.ko.md)에 있습니다.
 
 ## 백업
 
@@ -105,14 +117,29 @@ COOKIE_SECURE=false npm start                   # http://127.0.0.1:3000
 
 ```bash
 # Docker
-docker compose -f docker/compose.yaml exec app node --import tsx src/cli/backup.ts /data/backup-$(date +%Y%m%d).db
+docker compose -f docker/compose.yaml exec app tdm-server backup /data/backup-$(date +%Y%m%d).db
 docker compose -f docker/compose.yaml cp app:/data/backup-$(date +%Y%m%d).db .   # 볼륨 밖으로 꺼내기
 
-# 로컬
-npm run backup -w @tdm/server -- ./backup-$(date +%Y%m%d).db
+# 로컬 (저장소 루트에서)
+cargo run --release -p tdm-server -- backup ./backup-$(date +%Y%m%d).db
 ```
 
-이미 있는 파일은 덮어쓰지 않습니다. 복원할 때는 서버를 멈추고 `tdm.db` 를 백업 파일로 바꾼 뒤 남아 있는 `tdm.db-wal`·`tdm.db-shm` 을 지웁니다. 더 새 버전이 만든 DB 로는 서버가 기동하지 않습니다(구 버전 이미지로 내려간 경우 등). 그때는 그 구 버전에서 받아 둔 백업으로 복원하세요.
+이미 있는 파일은 덮어쓰지 않습니다. 백업 파일은 비밀번호·세션 해시가 들어 있어 소유자만 읽고 쓰게(0600) 만듭니다. 복원할 때는 서버를 멈추고 `tdm.db` 를 백업 파일로 바꾼 뒤 남아 있는 `tdm.db-wal`·`tdm.db-shm` 을 지웁니다. 더 새 버전이 만든 DB 로는 서버가 기동하지 않습니다(구 버전 이미지로 내려간 경우 등). 그때는 그 구 버전에서 받아 둔 백업으로 복원하세요.
+
+## 0.1.x에서 올리기
+
+0.2는 Node.js 서버를 Rust 서버(`tdm-server`)로 바꿨습니다. 기존 `tdm.db`와 계정을 그대로 열고, API·쿠키·저장 데이터·`.tdm` 파일도 호환됩니다(저장된 DMS 매핑 원문은 예외이니 마지막 항목을 보세요. 0.1.x 서버에서 뜬 응답 `testdata/golden`과 대조해 확인). 올리기 전에 백업하세요. 운영자가 알아차릴 수 있는 차이는 다음과 같습니다.
+
+- **로컬 설치**: 서버를 저장소 루트에서 실행하므로 `DATA_DIR` 기본값이 그 아래 `data/`이고, `WEB_DIST=apps/web/dist`를 지정해야 합니다(로컬 실행 참고). 0.1.x는 데이터를 `apps/server/data`에 두었습니다.
+- **로그인 상태를 엄격하게 읽음**: `disabled` 값이 0이 아닌 계정은 비활성으로 보고, 만료 시각을 읽을 수 없는 세션은 만료로 보고 지웁니다. 앱이 쓰는 값에는 영향이 없고, DB를 손으로 고친 경우에만 해당합니다.
+- **`TRUST_PROXY`**: 0.1.x가 목록에서 받던 옛 IPv4 형식(`127.1`, 8진 `0177.0.0.1`)이 있으면 서버가 기동하지 않습니다. 점 네 개의 10진 형식으로 쓰세요.
+- **느리거나 잘못된 요청**: 72초 안에 요청 헤더를 다 보내지 않은 클라이언트는 응답 없이 연결이 끊깁니다(keep-alive 연결은 쉬기 시작한 때부터 잽니다). 0.1.x는 408을 보냈습니다. 너무 큰(431)·잘못된(400) 요청은 JSON 대신 빈 본문을 받습니다.
+- **헬스체크**: 이미지의 `HEALTHCHECK`(`tdm-server healthcheck`)는 `PORT`를 서버와 같은 규칙으로 읽으므로 `" 80 "` 같은 값에서 더는 unhealthy가 되지 않습니다.
+- **create-admin**: 명령은 `tdm-server create-admin <username>`이고 사용법 문구도 그렇게 나옵니다. Unix 계열에서만 동작합니다. 비밀번호 프롬프트에서 입력이 끝나면 `취소되었습니다`를 내고 exit 1입니다(0.1.x는 아무 말 없이 exit 0). 프롬프트가 밖에서 온 신호(`kill`)로 끝나면 터미널이 raw 모드로 남으니 `stty sane`을 실행하세요. 프롬프트에서 Ctrl-C를 누르면 취소하고 터미널을 되돌립니다.
+- **종료**: 종료 중 503이 없습니다. 서버는 새 연결을 받지 않고 처리 중인 요청을 끝낸 뒤 내려갑니다. 헤더를 보내다 멈춘 클라이언트처럼 끝나지 않는 연결이 있으면 Docker의 stop 제한 시간(Docker Engine 기본 10초, Docker Desktop 29.10 실측 3초)이 지나 컨테이너가 강제 종료되고, 커밋된 데이터는 WAL에 남습니다.
+- **저장된 DMS 매핑 원문**: 0.2 파서는 짝이 없는 서로게이트 이스케이프(예: `\ud800`), 128 단계를 넘는 중첩, 범위를 벗어난 숫자를 거부합니다. 0.1.x 는 이런 원문을 받은 그대로 저장했고, 0.2 에서 읽으면 500 으로 실패합니다. 그 쌍의 diff(`GET /api/diff`)와 전환 흐름(`GET /api/migration-flow`)이 막히고 로그에 level 50 으로 `JSON 형식이 아닙니다` 가 남습니다(`GET /api/migrations/:id/source` 는 그대로 200). 해당 행은 `SELECT migration_id FROM migration_mapping_sources WHERE source GLOB '*\[uU][dD][89a-fA-F][0-9a-fA-F][0-9a-fA-F]*';` 로 찾습니다(짝이 맞는 이스케이프도 걸리므로 나온 행을 하나씩 확인하세요. 깊이와 큰 숫자는 이렇게 찾을 수 없고 실제 DMS 파일에는 없습니다). 고치려면 `GET /api/migrations/:id/source` 로 원문을 받아 고친 뒤, 매핑을 지우고 다시 올립니다.
+
+손상된 DB·손으로 꾸민 파일 같은 가장자리까지 모든 차이는 [docs/server-0.2-differences.md](docs/server-0.2-differences.md)에 있습니다.
 
 ## 권한
 
@@ -133,25 +160,28 @@ Schema·Database 삭제는 이름을 직접 입력해야 진행되며, 그 아�
 
 | 패키지 | 역할 |
 |---|---|
-| `packages/core` | 파서·프린터·diff·DDL 생성 (런타임 의존성 0, 서버·브라우저 공용) — [README](packages/core/README.md) |
-| `apps/server` | Fastify + node:sqlite API, 인증, 업로드, 빌드된 웹 서빙 — [README](apps/server/README.md) |
+| `packages/core` | 파서·프린터·diff·DDL 생성·ALTER 적용. Rust core를 WebAssembly로 빌드해 넣고 TypeScript 타입·래퍼를 둠 (런타임 의존성 0, 웹에서 씀) — [README](packages/core/README.md) |
+| `crates/` | Rust core(`tdm-core`)와 WebAssembly 바인딩(`tdm-core-wasm`). `npm run build:wasm`이 `packages/core`에 넣음 |
+| `crates/tdm-server` | Rust API 서버(axum + SQLite), 인증, 업로드, 빌드된 웹 서빙. `tdm-core`를 직접 부름 — [README](crates/tdm-server/README.ko.md) |
 | `apps/web` | React 화면 (트리, GitHub 스타일 diff, DDL, 업로드, 이력, 계정) |
 | `docker/` | Dockerfile, compose.yaml |
 
 ## 개발
 
 ```bash
-npm run dev:server   # API (127.0.0.1:3000, HTTP 개발용 쿠키)
+COOKIE_SECURE=false cargo run -p tdm-server -- serve   # API (127.0.0.1:3000, HTTP 개발용 쿠키)
 npm run dev:web      # Vite (http://localhost:5173, /api 는 3000으로 프록시)
-npm test             # 전체 테스트
+npm test             # 워크스페이스 전체 테스트 (Rust 테스트는 아래 cargo test)
 npm run typecheck
+npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). 위 스크립트는 먼저 실행하고, -w 스크립트 전에는 직접 실행
+cargo test --workspace            # Rust 테스트: core, 그리고 0.1.x와의 골든 대조를 포함한 서버 (CI는 cargo fmt --check, cargo clippy도 실행)
 npm run test:mysql -w @tdm/core   # 생성 DDL과 ALTER 적용 결과를 MySQL 8.0/8.4 컨테이너에서 실제로 적용해 검증 (Docker 필요)
                                   #   (포트는 MYSQL80_PORT / MYSQL84_PORT 로 변경, 기본 33080 / 33084)
 ```
 
 ## CI
 
-`main` 브랜치에 푸시할 때마다 GitHub Actions가 타입 검사·테스트·빌드를 거친 뒤 제품 버전을 계산해 그 버전을 붙인 Docker 이미지(`linux/amd64`, `linux/arm64`)를 GHCR에 올리고, 마지막에 `vX.Y.N` 태그와 GitHub Release를 만듭니다. 같은 커밋을 다시 실행하면 그 커밋의 태그를 재사용하고, `latest`는 그 커밋이 아직 `main`의 HEAD일 때만 옮깁니다. `X.Y` 이미지 태그는 그 버전이 원격 `vX.Y.*` 태그 중 가장 큰 패치일 때만 옮기고, `X.Y.Z`와 짧은 SHA 태그는 항상 올립니다. 원격의 `vX.Y.Z` 태그가 다른 커밋을 가리키면(실패한 잡만 재실행하는 사이 다른 커밋이 그 버전을 먼저 출시한 경우) image·release 잡이 push 전에 실패하니, 워크플로 전체를 다시 실행해 버전을 새로 계산하세요. 다른 브랜치에서 `workflow_dispatch`로 실행하면 테스트만 돕니다. 문서(`*.md`, `docs/`)만 바뀐 푸시에는 실행하지 않습니다.
+`main` 브랜치에 푸시할 때마다 GitHub Actions가 타입 검사·테스트·빌드를 거친 뒤 제품 버전을 계산하고, `linux/amd64` 이미지를 한 번 띄워 healthy가 되는지 확인한 다음 그 버전을 붙인 Docker 이미지(`linux/amd64`, `linux/arm64`)를 GHCR에 올리고, 마지막에 `vX.Y.N` 태그와 GitHub Release를 만듭니다. 같은 커밋을 다시 실행하면 그 커밋의 태그를 재사용하고, `latest`는 그 커밋이 아직 `main`의 HEAD일 때만 옮깁니다. `X.Y` 이미지 태그는 그 버전이 원격 `vX.Y.*` 태그 중 가장 큰 패치일 때만 옮기고, `X.Y.Z`와 짧은 SHA 태그는 항상 올립니다. 원격의 `vX.Y.Z` 태그가 다른 커밋을 가리키면(실패한 잡만 재실행하는 사이 다른 커밋이 그 버전을 먼저 출시한 경우) image·release 잡이 push 전에 실패하니, 워크플로 전체를 다시 실행해 버전을 새로 계산하세요. 다른 브랜치에서 `workflow_dispatch`로 실행하면 테스트만 돕니다. 문서(`*.md`, `docs/`)만 바뀐 푸시에는 실행하지 않습니다.
 
 **버전 규칙**: `major.minor`는 `apps/web/package.json`에서 가져오고, 패치 번호는 같은 `vX.Y.*` 태그 중 가장 큰 값 + 1입니다(처음은 0). 계산은 `scripts/next-version.mjs`가 합니다. 마이너·메이저를 올리려면 `apps/web/package.json`의 version을 바꾸면 됩니다. 상단·푸터에 보이는 버전은 빌드 때 넣은 값(`APP_VERSION`)이고, 로컬 빌드는 git 태그로 정합니다(`scripts/local-version.mjs`). 태그가 붙은 커밋이면 `0.1.2`, 태그 뒤로 커밋이 3개 더 있으면 `0.1.2-dev+3.44e9b27`(커밋하지 않은 변경이 있으면 끝에 `.dirty`), git이나 태그가 없으면(예: 로컬 `docker compose` 빌드) `<package.json 버전>-dev`로 표시됩니다. `v*` 태그를 직접 푸시하면(형식은 `vX.Y.Z`) 새 버전을 만들지 않고 그 태그 버전으로 이미지를 빌드하며, Release가 없으면 만듭니다.
 

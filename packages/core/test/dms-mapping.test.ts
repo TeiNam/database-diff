@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compileSelection, DmsParseError, likeMatch, MAX_DMS_RULES, parseDmsMapping } from '../src/dms-mapping';
+import { DmsParseError, MAX_DMS_RULES, parseDmsMapping } from '../src';
 import { fixture } from './helpers';
 
 // 룰 하나를 DMS 형식으로 만든다 (object-locator 의 schema-name 기본값 legacy)
@@ -38,6 +38,14 @@ describe('parseDmsMapping: 규칙', () => {
     expect(() => parseDmsMapping(many)).toThrow('룰은 최대 20,000개까지 올릴 수 있습니다 (현재 20,001개)');
   });
 
+  // 판정 7: Rust core 의 JSON 파서(serde_json)는 짝 없는 서로게이트 이스케이프를 받지 않는다. TS 도 같은 오류로 거부한다
+  it('짝 없는 서로게이트 이스케이프(키·값)는 JSON 형식 오류이고, 짝을 이룬 이스케이프는 받는다', () => {
+    for (const text of ['{"rules":[{"rule-id":"\\ud800"}]}', '{"rules":[{"\\udc00":1}]}', '{"rules":["\\ude00\\ud83d"]}']) {
+      expect(() => parseDmsMapping(text)).toThrow(new DmsParseError('JSON 형식이 아닙니다'));
+    }
+    expect(parseDmsMapping('{"rules":[{"rule-id":"\\ud83d\\ude00"}]}').warnings[0].ruleId).toBe('😀');
+  });
+
   it('BOM 을 무시하고, 숫자 rule-id 도 받는다', () => {
     const { mapping } = parseDmsMapping(`\uFEFF${JSON.stringify({ rules: [{ ...tableRename(1, 'a', 'b'), 'rule-id': 7 }] })}`);
     expect(mapping.tables).toEqual([{ ruleId: '7', from: 'a', to: 'b' }]);
@@ -65,35 +73,6 @@ describe('parseDmsMapping: 규칙', () => {
 });
 
 describe('selection', () => {
-  it('% 는 LIKE 처럼 아무 문자열, _ 는 글자 그대로, 대소문자 무시', () => {
-    expect(likeMatch('tb_%', 'TB_PRM')).toBe(true);
-    expect(likeMatch('tb_prm', 'tbxprm')).toBe(false);
-    expect(likeMatch('%', 'anything')).toBe(true);
-  });
-
-  it('룰이 없으면 전부 대상, exclude 가 include 보다 우선', () => {
-    expect(compileSelection(parse([]).mapping)('any')).toBe(true);
-    const { mapping } = parse([sel(1, 'tb_%'), sel(2, 'tb_tmp%', 'exclude')]);
-    expect(['tb_prm', 'tb_tmp_bak', 'audit'].map((t) => compileSelection(mapping)(t))).toEqual([true, false, false]);
-  });
-
-  it('exclude 만 있으면 나머지는 전부 대상', () => {
-    const { mapping } = parse([sel(1, 'tb_tmp%', 'exclude')]);
-    expect(['tb_prm', 'TB_TMP_BAK'].map((t) => compileSelection(mapping)(t))).toEqual([true, false]);
-  });
-
-  it('table-name 이 없는 selection 은 % 로 본다', () => {
-    const { mapping } = parse([rule(1, { 'rule-type': 'selection', 'object-locator': { 'schema-name': 'legacy' }, 'rule-action': 'include' })]);
-    expect(mapping.selection.include).toEqual(['%']);
-    expect(compileSelection(mapping)('x')).toBe(true);
-  });
-
-  it('% 가 많은 패턴도 긴 이름에서 바로 끝난다', () => {
-    const pattern = Array.from({ length: 60 }, () => 'a').join('%') + '%b';
-    expect(likeMatch(pattern, 'a'.repeat(5000))).toBe(false);
-    expect(likeMatch('a%%%b', 'aXb')).toBe(true);
-  });
-
   it('너무 긴 패턴의 룰은 invalid 경고로 무시한다', () => {
     const { mapping, warnings } = parse([sel(1, 'a'.repeat(257))]);
     expect(mapping.selection.include).toEqual([]);
@@ -160,6 +139,12 @@ describe('parseDmsMapping: fromSchema 지정 (다중 스키마)', () => {
   it('지정 스키마의 룰이 없고 파일에 여러 스키마가 있으면 DmsParseError', () => {
     expect(() => parseDmsMapping(text, { fromSchema: 'nope' })).toThrow(new DmsParseError("매핑에 'nope' 스키마 룰이 없습니다"));
     expect(() => parseDmsMapping(JSON.stringify({ rules: [] }), { fromSchema: 'legacy' })).toThrow(DmsParseError);
+  });
+
+  // 판정 5: 64 단위 자르기가 대리 쌍을 가르면 남은 반쪽은 U+FFFD 다 (Rust 문자열은 외짝 서로게이트를 담지 못한다)
+  it('문구에 넣는 스키마 이름을 64 단위로 자를 때 대리 쌍을 가르면 U+FFFD 를 남긴다', () => {
+    const a63 = 'a'.repeat(63);
+    expect(() => parseDmsMapping(text, { fromSchema: `${a63}😀` })).toThrow(new DmsParseError(`매핑에 '${a63}\ufffd…' 스키마 룰이 없습니다`));
   });
 
   it('파일의 스키마가 하나뿐이면 이름이 달라도 그 스키마로 본다 (Schema 이름을 바꿔 올리는 경우)', () => {

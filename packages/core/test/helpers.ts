@@ -1,9 +1,12 @@
-import { renderDdl, statementText, type Statement } from '../src/ddl';
-import type { RenameMapping } from '../src/diff';
-import { parseSqlDump } from '../src/parse-dump';
-import { parseMdDump } from '../src/parse-md';
+import { parseMdDump, parseSqlDump, renderDdl, statementText, type RenameMapping, type Statement } from '../src';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+// core 안내 문구 (Rust core 상수와 같은 글자: crates/tdm-core/src/apply/types.rs·statement_check.rs). 사용자에게 보이는 문구라 시험이 글자 그대로 고정한다
+export const RE_EXPORT = 'td-export 로 다시 뽑아 올려 주세요';
+export const DEFAULT_SQL_MODE = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
+export const UNSAFE_STATEMENT_REASON = '생성 문장이 한 문장이 아님(입력 값 확인 필요)';
+export const UNSAFE_IDENTIFIER_REASON = '이름에 실행 문장으로 내보내지 않는 글자(제어 문자·세미콜론·백슬래시·주석 표식)가 있음 — 이름을 확인한 뒤 직접 실행하세요';
 
 const path = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
 

@@ -1,0 +1,6 @@
+# Rust 툴체인 고정 (로컬·CI·Docker 가 같은 판을 쓴다). wasm-bindgen 은 crates/tdm-core-wasm 의 크레이트와 CLI 를 같은 판으로 고정한다
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]
+components = ["rustfmt", "clippy"]

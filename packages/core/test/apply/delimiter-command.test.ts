@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // DELIMITER 줄 앞의 mysql 클라이언트 버퍼 (리뷰 15회차 F1·F2, 8.0.46·8.4.11 에서 mysql 클라이언트로 실측). 클라이언트는 DELIMITER 줄을 버퍼가 빌 때만 명령으로 읽는다:
 // 8.0 은 일반 블록 주석·줄 주석을 지우고 실행 주석('/*!')·힌트('/*+')만 버퍼에 남긴다. 8.4 는 주석을 남기되 버퍼가 공백과 블록 주석뿐이면 버리고 명령으로 읽는데, 블록 주석

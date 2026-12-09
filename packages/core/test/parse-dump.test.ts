@@ -1,32 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { diffSchemas } from '../src/diff';
-import { parseSqlDump, splitStatements } from '../src/parse-dump';
-import { parseCreateView } from '../src/parse-view';
+import { diffSchemas, parseSqlDump } from '../src';
 import { fixture, sample, sampleV2 } from './helpers';
-
-describe('parseCreateView', () => {
-  it('옵션과 본문을 나누고 DEFINER는 버린다', () => {
-    expect(parseCreateView(fixture('view.sql'))).toEqual({
-      kind: 'view',
-      name: 'v_daily',
-      algorithm: 'UNDEFINED',
-      security: 'DEFINER',
-      checkOption: 'CASCADED',
-      body: 'select `o`.`id` AS `id` from `orders` `o`',
-      fidelity: 'full',
-    });
-  });
-});
-
-describe('splitStatements', () => {
-  it('문자열 안의 ;는 무시하고 앞쪽 주석은 제외한다', () => {
-    const text = "/* Database : s */\n/* Table : a */\nCREATE TABLE `a` (`x` int COMMENT 'a;b');\n\n/* Table : b */\nCREATE TABLE `b` (`y` int);\n";
-    expect(splitStatements(text)).toEqual([
-      { ddl: "CREATE TABLE `a` (`x` int COMMENT 'a;b')", line: 3 },
-      { ddl: 'CREATE TABLE `b` (`y` int)', line: 6 },
-    ]);
-  });
-});
 
 describe('parseSqlDump', () => {
   it('실패한 객체만 parseError로 남기고 나머지는 계속 파싱한다', () => {

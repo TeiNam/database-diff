@@ -2,7 +2,7 @@
 
 English | [한국어](README.ko.md)
 
-A pure TypeScript package that reads td-export dumps (`.sql`, `.md`) into a schema model, compares two versions, and generates the MySQL 8.0/8.4 DDL that turns BASE into TARGET. It has no runtime dependencies and does not use `node:` modules, so it runs on both the server and in the browser. The app only displays the generated DDL and lets you copy it; it never executes it.
+A package that reads td-export dumps (`.sql`, `.md`) into a schema model, compares two versions, and generates the MySQL 8.0/8.4 DDL that turns BASE into TARGET. The implementation is the Rust core (`crates/tdm-core`), built to WebAssembly by `npm run build:wasm` and embedded in the package. The TypeScript side holds the types, constants, error classes, and wrappers that pass the arguments to it as JSON. It has no runtime dependencies and does not use `node:` modules, so it runs on both the server and in the browser; a browser that blocks WebAssembly (a Content-Security-Policy without `'wasm-unsafe-eval'`, or WebAssembly turned off) cannot load it. The app only displays the generated DDL and lets you copy it; it never executes it.
 
 ## Public API
 
@@ -54,6 +54,8 @@ const sql = renderDdl(generateDdl(diff), diff.partial);
 - When generating DDL, `unknown` attributes of TARGET are filled in with the values of the paired BASE object. Attributes that cannot be filled in are listed in the `notes` of the corresponding statement. If valid SQL cannot be produced, as with a generated column expression, a manual-check statement (`comment: true`) with the SQL commented out is generated.
 
 ## Testing
+
+Run `npm run build:wasm` from the repository root first: it builds the Rust core into `packages/core/wasm` and needs Rust and wasm-bindgen-cli (see the root README). The root `npm test` and `npm run typecheck` run it for you.
 
 ```bash
 npm test -w @tdm/core        # unit and golden tests

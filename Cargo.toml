@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+# wasm 크기를 줄인다. panic 전략은 기본값(wasm32 는 abort → 트랩)이고, 트랩 뒤 복구는 JS 래퍼(packages/core/src/rust/runtime.ts)가 맡는다
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+
+# 암호 크레이트는 debug(테스트)에서도 최적화한다. opt-level 0 이면 scrypt N=2^17 한 번에 10초 넘게 걸린다(정찰 §7).
+# 위 release 의 opt-level "s" 는 WASM 크기 때문이다. 이 크레이트들은 WASM 에 들어가지 않으므로 release 에서도 3 으로 둔다
+[profile.dev.package]
+scrypt = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+aes = { opt-level = 3 }
+ctr = { opt-level = 3 }
+ghash = { opt-level = 3 }
+
+[profile.release.package]
+scrypt = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+aes = { opt-level = 3 }
+ctr = { opt-level = 3 }
+ghash = { opt-level = 3 }

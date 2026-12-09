@@ -1,8 +1,6 @@
 // ALTER TABLE — FK 가 만드는 인덱스의 이름 충돌과 지운 FK 이름 (MySQL 8.0.46·8.4.11 실측)
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
-import type { SchemaModel, Table } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { applyScript, parseSqlDump, type SchemaModel, type Table } from '../../src';
 import { tdExport } from '../helpers';
 
 const tbl = (r: { model: SchemaModel }, name: string): Table => r.model.tables.find((t) => t.name === name)!;
@@ -76,5 +74,32 @@ describe('ALTER TABLE — FK 자동 인덱스 이름 충돌', () => {
     const other = okIdx(`ALTER TABLE fk5 DROP FOREIGN KEY t_ibfk_5, ADD CONSTRAINT t_ibfk_6 FOREIGN KEY (x1) ${FK_X1};`);
     expect(keys(other, 'fk5')).toEqual(['PRIMARY(id)', 't_ibfk_5(x0)', 't_ibfk_6(x1)']);
     expect(tbl(other, 'fk5').foreignKeys.map((f) => f.name)).toEqual(['t_ibfk_6']);
+  });
+});
+
+// 손으로 고친 덤프 (Task 11 리뷰 판정): 컬럼 없는 FK·없는 컬럼의 SET NULL FK 가 있는 테이블의 ALTER 는 문장 거부({ ok: false })가 아니라
+// 경계 오류(Error)를 던진다 (판정 2, 옛 TS 구현은 TypeError). 그 키를 읽지 않는 RENAME TABLE 은 받는다
+describe('ALTER TABLE — 손으로 고친 덤프의 FK 컬럼', () => {
+  const MEMBER = 'CREATE TABLE `member` (\n  `id` int unsigned NOT NULL AUTO_INCREMENT,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;';
+  const orders = (fk: string) => parseSqlDump(tdExport(`${MEMBER}\n\nCREATE TABLE \`orders\` (\n  \`id\` int NOT NULL AUTO_INCREMENT,\n  \`member_id\` int unsigned DEFAULT NULL,\n  PRIMARY KEY (\`id\`),\n  KEY \`member_id\` (\`member_id\`),\n  ${fk}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;`)).model;
+  const OPTS = { schemaName: 'shop' };
+  const thrown = (run: () => unknown): unknown => {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('오류가 나지 않았습니다');
+  };
+
+  it.each([
+    'CONSTRAINT `orders_ibfk_1` FOREIGN KEY () REFERENCES `member` (`id`)',
+    'CONSTRAINT `orders_ibfk_1` FOREIGN KEY (`nope`) REFERENCES `member` (`id`) ON DELETE SET NULL',
+  ])('ALTER 는 ApplyFailure 가 아닌 Error 를 던진다: %s', (fk) => {
+    const model = orders(fk);
+    for (const script of ['ALTER TABLE orders ADD x INT;', "ALTER TABLE orders COMMENT = 'c';"]) {
+      expect((thrown(() => applyScript(model, script, OPTS)) as Error).constructor, script).toBe(Error);
+    }
+    expect(applyScript(model, 'RENAME TABLE orders TO o2;', OPTS).ok).toBe(true);
   });
 });

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 여러 줄에 걸친 힌트 (리뷰 15회차 F4, 8.0.46·8.4.11 에서 mysql 클라이언트로 실측): mysql 클라이언트는 '/*+' 를 연 줄에서만 그 안을 힌트로 보고(add_line 의 ss_comment 는 줄마다 새로
 // 시작한다) 다음 줄부터는 힌트 밖의 글로 읽는다 — 지금 구분자에서 문장을 끊고, 따옴표에서 문자열을 열고, '#'·'-- '·'/*' 를 주석으로, '\' 를 클라이언트 명령으로 읽는다. 서버와

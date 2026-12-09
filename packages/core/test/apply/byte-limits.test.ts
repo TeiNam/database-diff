@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 바이트 한도 (리뷰 3회차 I-1, MySQL 8.0.46·8.4.11 실측): 키 파트 하나는 3072 바이트 (ROW_FORMAT=COMPACT·REDUNDANT 는 767, 쓰지 않으면 innodb_default_row_format=DYNAMIC),
 // VARCHAR·VARBINARY 는 65535 바이트. 엄격 SQL_MODE 는 넘으면 1071·1074 로 거부하지만, 엄격하지 않은 세션은 일반 인덱스의 키 파트를 한도까지의 prefix 로 줄이고

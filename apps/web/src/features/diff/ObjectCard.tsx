@@ -34,9 +34,10 @@ function ChangeBar({ added, removed }: { added: number; removed: number }) {
   );
 }
 
+// own: 이 카드가 복사할 문장 묶음 (DiffTab 이 카드 전부를 objectStatementsMany 한 번으로 고른다).
 // refresh: 복사 직전에 최신 diff 를 다시 받는다 (다른 사용자가 매핑·rename 을 바꿨을 수 있다)
-export function ObjectCard({ entry, mode, layout, defaultOpen, selected = false, resetKey, statements, refresh, historyHref }: {
-  entry: ObjectEntry; mode: 'sql' | 'grid'; layout: 'split' | 'unified'; defaultOpen: boolean; selected?: boolean; resetKey?: string; statements: Statement[];
+export function ObjectCard({ entry, mode, layout, defaultOpen, selected = false, resetKey, own, refresh, historyHref }: {
+  entry: ObjectEntry; mode: 'sql' | 'grid'; layout: 'split' | 'unified'; defaultOpen: boolean; selected?: boolean; resetKey?: string; own: ReturnType<typeof objectStatements>;
   refresh: () => Promise<DiffResponse>; historyHref?: string;
 }) {
   const rows = useMemo(() => buildRows(entry.baseText, entry.targetText), [entry.baseText, entry.targetText]);
@@ -53,7 +54,6 @@ export function ObjectCard({ entry, mode, layout, defaultOpen, selected = false,
     const timer = setTimeout(() => setCopy('idle'), COPY_FEEDBACK_MS);
     return () => clearTimeout(timer);
   }, [copy]);
-  const own = cardStatements(statements, entry);
   const copyFresh = () => {
     const text = refresh().then((fresh) => {
       const latest = cardStatements(fresh.statements, entry).statements;

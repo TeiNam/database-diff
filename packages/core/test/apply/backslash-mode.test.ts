@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // NO_BACKSLASH_ESCAPES: 문장 나누기(splitDump)가 따라가는 SQL_MODE 와 SET 문이 바꾼 세션 SQL_MODE 가 다르면, 백슬래시가 든 문장을 MySQL 과 다른 문자열로 읽는다.
 // 그런 문장은 저장하지 않고 거부한다. 같은 모드로 읽은 COMMENT·DEFAULT 의 백슬래시는 MySQL 과 같게 남지만 (8.4.11 실측), ENUM·SET 값은 타입 정규화가 보통 규칙으로 다시 읽어 거부한다

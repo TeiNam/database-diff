@@ -4,11 +4,10 @@
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "test": "npm test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "build": "npm run build -w @tdm/web",
-    "start": "npm start -w @tdm/server",
-    "dev:server": "COOKIE_SECURE=false npm run dev -w @tdm/server",
-    "dev:web": "npm run dev -w @tdm/web"
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "test": "npm run build:wasm && npm test --workspaces --if-present",
+    "typecheck": "npm run build:wasm && npm run typecheck --workspaces --if-present",
+    "build": "npm run build:wasm && npm run build -w @tdm/web",
+    "dev:web": "npm run build:wasm && npm run dev -w @tdm/web"
   }
 }

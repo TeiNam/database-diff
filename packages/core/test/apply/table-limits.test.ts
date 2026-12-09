@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // InnoDB 테이블 한도 (MySQL 8.0.46·8.4.11 실측): 키는 PRIMARY·FK 자동 인덱스를 포함해 64개(65번째는 1069 — 없는 컬럼 1072 보다 먼저), 컬럼은 1017개(1018번째는 1117)
 const base = parseSqlDump(tdExport('CREATE TABLE `p` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;\n')).model;

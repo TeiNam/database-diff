@@ -12,8 +12,8 @@ services:
     environment:
       # 평문 HTTP 로 직접 접속할 때만 false (기본 true). HTTPS 리버스 프록시 뒤에서 운영하면 이 줄을 지운다
       COOKIE_SECURE: "false"
-      # 프록시 뒤라면 홉 수나 프록시 IP 를 지정한다 (apps/server/README.md 참고)
-      # TRUST_PROXY: "1"
+      # 프록시 뒤라면 프록시 IP/CIDR 목록을 지정한다. 홉 수(숫자)는 무시된다 (crates/tdm-server/README.md 참고)
+      # TRUST_PROXY: "10.0.0.0/8"
     volumes:
       - tdm-data:/data
     restart: unless-stopped

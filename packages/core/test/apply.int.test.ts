@@ -7,14 +7,9 @@
 import { readdirSync } from 'node:fs';
 import mysql, { type Connection } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyScript, printSqlDump } from '../src/apply';
-import { RE_EXPORT } from '../src/apply/types';
-import { canonicalJson } from '../src/canonical';
-import { generateDdl } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
-import type { SchemaModel } from '../src/model';
-import { parseSqlDump, splitStatements } from '../src/parse-dump';
-import { fixture, hasFixture } from './helpers';
+import { applyScript, canonicalJson, diffSchemas, generateDdl, parseSqlDump, printSqlDump, type SchemaModel } from '../src';
+import { splitStatements } from './oracle';
+import { fixture, hasFixture, RE_EXPORT } from './helpers';
 import { dumpSchema, MYSQL_TARGETS } from './mysql-dump';
 
 const SCENARIOS = readdirSync(new URL('./fixtures/alter-scenarios/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();

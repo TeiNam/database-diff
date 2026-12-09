@@ -4,12 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { targetEvidence } from '../src/completeness';
-import { generateDdl, type Statement } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
-import type { SchemaModel } from '../src/model';
-import { parseSqlDump } from '../src/parse-dump';
-import { parseMdDump } from '../src/parse-md';
+import { diffSchemas, generateDdl, parseMdDump, parseSqlDump, type SchemaModel, type Statement } from '../src';
 import { fixture, stripTdExport, tdExport } from './helpers';
 
 const codes = (r: { warnings: { code: string }[] }) => r.warnings.map((w) => w.code);
@@ -43,6 +38,7 @@ describe('td-export 실출력의 증거 수준 (회귀)', () => {
 
 describe('targetEvidence: diff·DDL 가드가 보는 하나의 판정', () => {
   const shop = parseSqlDump(fixture('td-export-0152/shop.sql')).model;
+  const targetEvidence = (target: SchemaModel) => diffSchemas(shop, target).targetEvidence!;
 
   it('원문 판정이 없는 모델(직접 만든 모델·옛 JSON)은 unknown', () => {
     const { evidence: _, ...bare } = shop;

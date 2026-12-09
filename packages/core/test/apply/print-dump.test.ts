@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, MYSQL_DEFAULTS, printSqlDump, type ApplyDefaults, type ApplyError, type ApplyOptions, type ApplyResult } from '../../src';
-import { canonicalJson } from '../../src/canonical';
-import type { Routine, SchemaModel } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
+import { applyScript, canonicalJson, MYSQL_DEFAULTS, parseSqlDump, printSqlDump, type ApplyDefaults, type ApplyError, type ApplyOptions, type ApplyResult, type Routine, type SchemaModel } from '../../src';
 import { fixture, tdExport } from '../helpers';
 
 const same = (a: SchemaModel, b: SchemaModel) => canonicalJson([a.tables, a.views, a.routines]) === canonicalJson([b.tables, b.views, b.routines]);

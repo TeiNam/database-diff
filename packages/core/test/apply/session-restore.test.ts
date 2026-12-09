@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 리뷰 9회차 (Claude 참고 1): 값을 모르는 변수(저장하지 않았거나 무시한 문장의 저장 함수 호출 뒤 잊은 사용자 변수, @@global 서버 변수)를 읽는 SET 은 받는다. 그 밖의 세션
 // 변수(UNIQUE_CHECKS·SQL_NOTES·CHARACTER_SET_*·COLLATION_* …)는 값을 버리고, 값을 쓰는 대상(사용자 변수와 세션 SQL_MODE·TIME_ZONE·FOREIGN_KEY_CHECKS)은 모르는 값을

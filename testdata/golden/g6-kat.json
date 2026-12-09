@@ -1,0 +1,436 @@
+{
+  "password": {
+    "params": {
+      "N": 32768,
+      "r": 8,
+      "p": 1,
+      "keyLen": 64,
+      "saltLen": 16,
+      "maxmem": 67108864
+    },
+    "vectors": [
+      {
+        "password": "password-1234",
+        "saltHex": "000102030405060708090a0b0c0d0e0f",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg=="
+      }
+    ],
+    "verify": [
+      {
+        "note": "그대로",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": true
+      },
+      {
+        "note": "비밀번호 다름",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1235",
+        "node": false
+      },
+      {
+        "note": "N 을 0x8000 으로(Number())",
+        "stored": "scrypt$0x8000$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": true
+      },
+      {
+        "note": "hash 패딩 없음",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg",
+        "password": "password-1234",
+        "node": true
+      },
+      {
+        "note": "hash 를 base64url 로",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc-Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD-1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": true
+      },
+      {
+        "note": "salt 패딩 없음",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": true
+      },
+      {
+        "note": "N=16384",
+        "stored": "scrypt$16384$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": false
+      },
+      {
+        "note": "조각 7개",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==$x",
+        "password": "password-1234",
+        "node": false
+      },
+      {
+        "note": "bcrypt 접두",
+        "stored": "bcrypt$32768$8$1$AAECAwQFBgcICQoLDA0ODw==$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": false
+      },
+      {
+        "note": "salt 15바이트",
+        "stored": "scrypt$32768$8$1$AAECAwQFBgcICQoLDA0O$swa2ZlujVvFGLHfxmzDxfKHUBqc+Y3WO9RxTnamEK9ZvjfxlSkC33ZPG4XWkzD+1hs8gzXFPpeu0vWVwhQ8vmg==",
+        "password": "password-1234",
+        "node": false
+      },
+      {
+        "note": "빈 문자열",
+        "stored": "",
+        "password": "password-1234",
+        "node": false
+      }
+    ]
+  },
+  "modelHash": [
+    {
+      "name": "m1",
+      "model": {
+        "name": "s",
+        "tables": [
+          {
+            "kind": "table",
+            "name": "b",
+            "fidelity": "full",
+            "columns": [
+              {
+                "name": "id",
+                "type": "int",
+                "nullable": false
+              }
+            ]
+          },
+          {
+            "kind": "table",
+            "name": "a",
+            "fidelity": "full",
+            "columns": [
+              {
+                "name": "id",
+                "type": "int",
+                "nullable": false
+              }
+            ]
+          }
+        ],
+        "views": [],
+        "routines": []
+      },
+      "canonical": "{\"tables\":[{\"columns\":[{\"name\":\"id\",\"nullable\":false,\"type\":\"int\"}],\"fidelity\":\"full\",\"kind\":\"table\",\"name\":\"a\"},{\"columns\":[{\"name\":\"id\",\"nullable\":false,\"type\":\"int\"}],\"fidelity\":\"full\",\"kind\":\"table\",\"name\":\"b\"}],\"views\":[]}",
+      "modelHash": "7dbef7e3543ea702570ae79e72b5e49069429c965ec730336fb725a90cad1a90"
+    },
+    {
+      "name": "m2",
+      "model": {
+        "name": "s",
+        "tables": [],
+        "views": [],
+        "routines": [
+          {
+            "kind": "procedure",
+            "name": "p",
+            "body": "BEGIN END"
+          },
+          {
+            "kind": "function",
+            "name": "B",
+            "body": "BEGIN END"
+          },
+          {
+            "kind": "function",
+            "name": "a",
+            "body": "BEGIN END"
+          }
+        ]
+      },
+      "canonical": "{\"routines\":[{\"body\":\"BEGIN END\",\"kind\":\"function\",\"name\":\"a\"},{\"body\":\"BEGIN END\",\"kind\":\"function\",\"name\":\"B\"},{\"body\":\"BEGIN END\",\"kind\":\"procedure\",\"name\":\"p\"}],\"tables\":[],\"views\":[]}",
+      "modelHash": "59b7426efc1eed03fc7eadb8c196cfafdfd35690f5ce76918659e9d4473fab4d"
+    },
+    {
+      "name": "m3",
+      "model": {
+        "name": "s",
+        "tables": [
+          {
+            "kind": "table",
+            "name": "ｚ",
+            "fidelity": "full",
+            "columns": [
+              {
+                "name": "id",
+                "type": "int",
+                "nullable": false
+              }
+            ]
+          },
+          {
+            "kind": "table",
+            "name": "😀",
+            "fidelity": "full",
+            "columns": [
+              {
+                "name": "id",
+                "type": "int",
+                "nullable": false
+              }
+            ]
+          }
+        ],
+        "views": [],
+        "routines": []
+      },
+      "canonical": "{\"tables\":[{\"columns\":[{\"name\":\"id\",\"nullable\":false,\"type\":\"int\"}],\"fidelity\":\"full\",\"kind\":\"table\",\"name\":\"😀\"},{\"columns\":[{\"name\":\"id\",\"nullable\":false,\"type\":\"int\"}],\"fidelity\":\"full\",\"kind\":\"table\",\"name\":\"ｚ\"}],\"views\":[]}",
+      "modelHash": "93e32846e3cb4c5bd8920f3249b1c684f2614bd41e1a945b1da4f6b6120bc4c5"
+    }
+  ],
+  "canonicalJson": [
+    {
+      "inputJson": "{\"b\":1,\"a\":[null,1.5,-0,1e21],\"é\":\"x\",\"10\":1,\"9\":2}",
+      "output": "{\"10\":1,\"9\":2,\"a\":[null,1.5,0,1e+21],\"b\":1,\"é\":\"x\"}",
+      "note": "inputJson 은 JSON 원문이다(-0 을 살리려고). JS undefined 는 JSON 으로 적을 수 없어 뺐다(배열 안 undefined → null, 객체 값 undefined → 키 없음)"
+    }
+  ],
+  "sourceSha256": [
+    {
+      "bytesHex": "2f2a204461746162617365203a2078202a2f0a",
+      "text": "/* Database : x */\n",
+      "sha256": "76b7128ef2b48dbfb41cb9319c2811ecd3e068732e6b37dece33967b275136df"
+    },
+    {
+      "bytesHex": "efbbbf2f2a204461746162617365203a2078202a2f0a",
+      "text": "/* Database : x */\n",
+      "sha256": "76b7128ef2b48dbfb41cb9319c2811ecd3e068732e6b37dece33967b275136df"
+    },
+    {
+      "bytesHex": "efbbbfefbbbf78",
+      "text": "﻿x",
+      "sha256": "84144a41283d6dc344addf4e83189d83fdd656439675abf54e6f44ccb73b4eb6"
+    }
+  ],
+  "contentHash": [
+    {
+      "object": {
+        "kind": "table",
+        "name": "a",
+        "fidelity": "full",
+        "columns": [
+          {
+            "name": "id",
+            "type": "int",
+            "nullable": false
+          }
+        ]
+      },
+      "canonical": "{\"columns\":[{\"name\":\"id\",\"nullable\":false,\"type\":\"int\"}],\"fidelity\":\"full\",\"kind\":\"table\",\"name\":\"a\"}",
+      "sha256": "f82c9df721adf7726d1fdbec49165f9addba9515f527f6419b7afd3e2b7c1159"
+    }
+  ],
+  "sessionToken": [
+    {
+      "bytesHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "tokenHash": "ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0"
+    }
+  ],
+  "evidenceJson": [
+    {
+      "input": {
+        "level": "incomplete",
+        "reason": "r",
+        "objects": [
+          "t"
+        ]
+      },
+      "json": "{\"level\":\"incomplete\",\"reason\":\"r\",\"objects\":[\"t\"]}"
+    },
+    {
+      "input": {
+        "level": "complete",
+        "objects": []
+      },
+      "json": "{\"level\":\"complete\",\"objects\":[]}"
+    },
+    {
+      "input": {
+        "level": "unknown",
+        "reason": "q\" b\\ c\u0001\b\f\n\r\t    한글 😀",
+        "objects": [
+          "é",
+          "😀"
+        ]
+      },
+      "json": "{\"level\":\"unknown\",\"reason\":\"q\\\" b\\\\ c\\u0001\\b\\f\\n\\r\\t    한글 😀\",\"objects\":[\"é\",\"😀\"]}"
+    }
+  ],
+  "tdm": {
+    "scrypt": {
+      "N": 131072,
+      "r": 8,
+      "p": 1,
+      "keyLen": 32,
+      "maxmem": 268435456
+    },
+    "aadBytes": 33,
+    "overheadBytes": 49,
+    "vectors": [
+      {
+        "name": "기존 KAT(transfer-crypto.test.ts)",
+        "passphrase": "Kat-Vector#2026",
+        "plaintextHex": "54444d204b41542076310a",
+        "saltHex": "a317e12038ec948781b5e8d087df11ed",
+        "ivHex": "0bfecccb4e3d3a1b2f777372",
+        "keyHex": "b16173746cc55b77115295322bf76f80662385e7b4319f70f81ea491e0d44c4e",
+        "ciphertextHex": "012234d61c87fc7b895fba",
+        "tagHex": "1c8050b3397b8a982348c96a899e4167",
+        "fileHex": "54444d4501a317e12038ec948781b5e8d087df11ed0bfecccb4e3d3a1b2f777372012234d61c87fc7b895fba1c8050b3397b8a982348c96a899e4167"
+      },
+      {
+        "name": "고정 salt·IV",
+        "passphrase": "Kat-Vector#2026",
+        "plaintextHex": "54444d204b41542076310a",
+        "saltHex": "000102030405060708090a0b0c0d0e0f",
+        "ivHex": "a0a1a2a3a4a5a6a7a8a9aaab",
+        "keyHex": "8dba17d9d2e4b33eea8e7ce1d38b47748b689dd19d035c5a5037826c8530d387",
+        "ciphertextHex": "0efbe6ee5bfa7980454e16",
+        "tagHex": "5dbfaea32709e4c81f4fd9dafdf3fdea",
+        "fileHex": "54444d4501000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0efbe6ee5bfa7980454e165dbfaea32709e4c81f4fd9dafdf3fdea"
+      },
+      {
+        "name": "빈 평문(49바이트 파일)",
+        "passphrase": "Kat-Vector#2026",
+        "plaintextHex": "",
+        "saltHex": "000102030405060708090a0b0c0d0e0f",
+        "ivHex": "a0a1a2a3a4a5a6a7a8a9aaab",
+        "keyHex": "8dba17d9d2e4b33eea8e7ce1d38b47748b689dd19d035c5a5037826c8530d387",
+        "ciphertextHex": "",
+        "tagHex": "2bbab95807cad5681211dbd5d7d95a50",
+        "fileHex": "54444d4501000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab2bbab95807cad5681211dbd5d7d95a50"
+      }
+    ],
+    "decryptErrors": [
+      {
+        "note": "48바이트(머리+태그보다 짧음)",
+        "fileHex": "54444d4501000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0efbe6ee5bfa7980454e165dbfaea3",
+        "passphrase": "Kat-Vector#2026",
+        "status": 400,
+        "error": "암호화된 내보내기 파일(.tdm)이 아닙니다"
+      },
+      {
+        "note": "MAGIC 다름",
+        "fileHex": "54444d5801000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0efbe6ee5bfa7980454e165dbfaea32709e4c81f4fd9dafdf3fdea",
+        "passphrase": "Kat-Vector#2026",
+        "status": 400,
+        "error": "암호화된 내보내기 파일(.tdm)이 아닙니다"
+      },
+      {
+        "note": "형식 번호 2",
+        "fileHex": "54444d4502000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0efbe6ee5bfa7980454e165dbfaea32709e4c81f4fd9dafdf3fdea",
+        "passphrase": "Kat-Vector#2026",
+        "status": 400,
+        "error": "이 앱이 모르는 파일 암호화 형식입니다 — 앱을 새 버전으로 올리세요"
+      },
+      {
+        "note": "암호문 1비트 변조",
+        "fileHex": "54444d4501000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0ffbe6ee5bfa7980454e165dbfaea32709e4c81f4fd9dafdf3fdea",
+        "passphrase": "Kat-Vector#2026",
+        "status": 400,
+        "error": "암호가 틀렸거나 파일이 손상되었습니다"
+      },
+      {
+        "note": "태그 1비트 변조",
+        "fileHex": "54444d4501000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0efbe6ee5bfa7980454e165dbfaea32709e4c81f4fd9dafdf3fdeb",
+        "passphrase": "Kat-Vector#2026",
+        "status": 400,
+        "error": "암호가 틀렸거나 파일이 손상되었습니다"
+      },
+      {
+        "note": "암호 틀림",
+        "fileHex": "54444d4501000102030405060708090a0b0c0d0e0fa0a1a2a3a4a5a6a7a8a9aaab0efbe6ee5bfa7980454e165dbfaea32709e4c81f4fd9dafdf3fdea",
+        "passphrase": "Wrong-Vector#2026",
+        "status": 400,
+        "error": "암호가 틀렸거나 파일이 손상되었습니다"
+      }
+    ],
+    "passphraseRules": [
+      {
+        "input": "short",
+        "ok": false,
+        "messages": [
+          "암호는 8자 이상이어야 합니다"
+        ]
+      },
+      {
+        "input": "a b",
+        "ok": false,
+        "messages": [
+          "암호는 8자 이상이어야 합니다",
+          "암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다"
+        ]
+      },
+      {
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "ok": false,
+        "messages": [
+          "암호는 1024자 이하여야 합니다"
+        ]
+      },
+      {
+        "input": "한글한글한글한글",
+        "ok": false,
+        "messages": [
+          "암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다"
+        ]
+      },
+      {
+        "input": "😀😀😀😀",
+        "ok": false,
+        "messages": [
+          "암호는 8자 이상이어야 합니다",
+          "암호는 영문 대소문자·숫자·특수기호만 쓸 수 있습니다"
+        ]
+      },
+      {
+        "input": "ok-pass!",
+        "ok": true,
+        "messages": []
+      },
+      {
+        "input": "Golden-Pass#2026",
+        "ok": true,
+        "messages": []
+      }
+    ]
+  },
+  "contentDisposition": [
+    {
+      "filename": "sample-app(10.0.0.15).sql",
+      "header": "attachment; filename=\"sample-app(10.0.0.15).sql\"; filename*=UTF-8''sample-app%2810.0.0.15%29.sql"
+    },
+    {
+      "filename": "고객/A:1-20261208-2318.tdm",
+      "header": "attachment; filename=\"__/A:1-20261208-2318.tdm\"; filename*=UTF-8''%EA%B3%A0%EA%B0%9D%2FA%3A1-20261208-2318.tdm"
+    },
+    {
+      "filename": "a\"b\\c%d.sql",
+      "header": "attachment; filename=\"a_b_c_d.sql\"; filename*=UTF-8''a%22b%5Cc%25d.sql"
+    },
+    {
+      "filename": "😀.sql",
+      "header": "attachment; filename=\"__.sql\"; filename*=UTF-8''%F0%9F%98%80.sql"
+    },
+    {
+      "filename": "it's*~!.sql",
+      "header": "attachment; filename=\"it's*~!.sql\"; filename*=UTF-8''it%27s%2A~!.sql"
+    },
+    {
+      "filename": "tab\tname.sql",
+      "header": "attachment; filename=\"tab_name.sql\"; filename*=UTF-8''tab%09name.sql"
+    },
+    {
+      "filename": "고객/A:1 🚀-20261209-0930.tdm",
+      "header": "attachment; filename=\"__/A:1 __-20261209-0930.tdm\"; filename*=UTF-8''%EA%B3%A0%EA%B0%9D%2FA%3A1%20%F0%9F%9A%80-20261209-0930.tdm"
+    }
+  ]
+}

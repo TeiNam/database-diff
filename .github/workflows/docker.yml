@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# wasm-bindgen CLI: crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판과 같아야 한다 (바꿀 때 함께 바꾼다). 러너(x86_64 Linux)용 공식 릴리스 tar.gz 의 SHA256 으로 확인한다
+env:
+  WASM_BINDGEN_VERSION: '0.2.130'
+  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+
 # main·태그 실행만 하나의 그룹으로 묶어 버전 계산·태그 생성이 겹치지 않게 한다.
 # (기능 브랜치 수동 실행은 test 만 돌므로 별도 그룹 — 대기 중인 릴리스 실행을 밀어내지 않게)
 # 실행 중인 것은 취소하지 않지만, 대기 실행은 그룹당 하나만 유지되어 연속 푸시 중 중간 것은 건너뛸 수 있다
@@ -32,11 +37,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
       - run: npm ci
+      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
+      - name: Rust 툴체인 · wasm-bindgen 준비
+        run: |
+          rustup toolchain install --no-self-update
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
+      - run: cargo fmt --check
+      # --locked: Cargo.lock 과 다르게 의존성을 풀지 않는다
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
@@ -50,7 +68,7 @@ jobs:
         image: mysql:8.0.46
         env:
           MYSQL_ROOT_PASSWORD: test
-        ports: ['33080:3306']
+        ports: ['127.0.0.1:33080:3306']
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
           --health-interval 2s
@@ -59,20 +77,31 @@ jobs:
         image: mysql:8.4.11
         env:
           MYSQL_ROOT_PASSWORD: test
-        ports: ['33084:3306']
+        ports: ['127.0.0.1:33084:3306']
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
           --health-interval 2s
           --health-retries 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
       - run: npm ci
-      # 러너 이미지의 mysql 클라이언트가 있으면 DELIMITER·주석 경계 검사도 함께 돈다 (없으면 그 검사만 건너뛴다)
-      - run: mysql --version || echo 'mysql 클라이언트 없음 — 클라이언트 경계 검사는 건너뜀'
+      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
+      - name: Rust 툴체인 · wasm-bindgen 준비
+        run: |
+          rustup toolchain install --no-self-update
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
+      - run: npm run build:wasm
+      # 러너 이미지의 mysql 클라이언트로 DELIMITER·주석 경계 검사를 돌린다. 제품과 다른 유일한 독립 검사라 클라이언트가 없으면 잡이 실패한다
+      # (시험도 CI 에서는 클라이언트를 요구한다 — mysql.int.test.ts 'CI 실증 잡', 최종 리뷰 M-4)
+      - run: mysql --version
       - name: test:mysql (MySQL 8.0 · 8.4)
         working-directory: packages/core
         env:
@@ -111,9 +140,9 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # QEMU 는 쓰지 않는다: Dockerfile 의 RUN 은 모두 빌드 머신 플랫폼에서 돌고, 서버는 amd64·arm64 로 교차 컴파일한다
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -146,6 +175,27 @@ jobs:
             type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }},enable=${{ steps.tag.outputs.minor_latest == 'true' }}
             type=sha,format=short
+      # 올리기 전에 러너와 같은 amd64 이미지를 띄워 healthy 가 되고 API 가 답하는지 본다 (127.0.0.1 로만 공개).
+      # 같은 빌더라 아래 push 빌드는 이 amd64 결과를 다시 쓴다
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          build-args: APP_VERSION=${{ needs.version.outputs.version }}
+          tags: tdm-smoke
+          cache-from: type=gha
+      - name: 이미지 기동 확인 (healthy, /api/auth/me 401)
+        run: |
+          docker run -d --name tdm-smoke -p 127.0.0.1:3000:3000 --health-interval=1s tdm-smoke
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' tdm-smoke)" = healthy ] && break
+            sleep 1
+          done
+          docker inspect -f '{{.State.Health.Status}}' tdm-smoke | grep -qx healthy || { docker logs tdm-smoke; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/auth/me)" = 401
+          docker rm -f tdm-smoke
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .

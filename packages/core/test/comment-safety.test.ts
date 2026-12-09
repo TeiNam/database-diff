@@ -1,14 +1,9 @@
 // 주석 주입 방지: 주석 줄에 들어가는 이름·사유·notes 는 주석 밖으로 새지 않아야 하고, 실행 문장의 식별자는 그대로 인용돼야 한다
 import { describe, expect, it } from 'vitest';
-import { escapeCommentText } from '../src/comment-text';
-import { generateDdl, renderDdl, statementText } from '../src/ddl';
-import { diffSchemas, type RenameMapping } from '../src/diff';
-import { quoteIdent as q, tokenize } from '../src/lexer';
-import { parseSqlDump, splitStatements } from '../src/parse-dump';
-import { commentPart } from './helpers';
+import { diffSchemas, generateDdl, parseMdDump, parseSqlDump, renderDdl, statementText, type RenameMapping } from '../src';
+import { isSingleStatement, splitStatements, tokenize } from './oracle';
+import { commentPart, UNSAFE_IDENTIFIER_REASON } from './helpers';
 import { cols, ID, info, MD_OK, mdDump, OK_INFO, PRECIOUS } from './injection-fixtures';
-import { parseMdDump } from '../src/parse-md';
-import { isSingleStatement, UNSAFE_IDENTIFIER_REASON } from '../src/statement-check';
 
 // 개행·CR·블록 주석 끝·문장 끝·백틱·DELIMITER·줄 주석·NUL 을 담은 이름들 (제어 문자는 이스케이프로 만든다)
 const EVIL = [
@@ -22,6 +17,8 @@ const EVIL = [
   'h\u0000\u000bDROP TABLE precious;',
 ];
 
+// 식별자 인용 (MySQL 규칙: 안의 ` 는 `` 로 겹친다)
+const q = (name: string) => '`' + name.replace(/`/g, '``') + '`';
 const OPTS = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci';
 const table = (name: string, cols: string[], extra: string[] = []) =>
   `CREATE TABLE ${q(name)} (\n${[...cols, ...extra].map((c) => `  ${c}`).join(',\n')}\n) ${OPTS};`;
@@ -101,12 +98,6 @@ describe('주석 주입 방지 (퍼즈)', () => {
       const all = splitStatements(renderDdl(generateDdl(diffSchemas(base, target, renames))));
       expect(all.filter((p) => /^DROP\s+TABLE\s+`?precious/i.test(p.ddl))).toEqual([]);
     }
-  });
-});
-
-describe('escapeCommentText', () => {
-  it('줄바꿈·CR·제어 문자를 이스케이프하고 탭·일반 문자는 둔다', () => {
-    expect(escapeCommentText('a\nb\r\nc\u0000d\u007fe\tf */ ;')).toBe('a\\nb\\r\\nc\\x00d\\x7fe\tf */ ;');
   });
 });
 

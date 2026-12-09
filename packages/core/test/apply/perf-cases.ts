@@ -3,11 +3,8 @@
 // 문장마다 드는 시간이 스크립트 길이·테이블 수·FK 수에 비례하지 않게 한다. 실측(M-series 노트북)은 패턴마다 2 초 안쪽이고, 고치기 전에는 6 초~몇 시간이었다.
 // 느린 CI 를 생각해 한도를 넉넉히 둔다. 패턴이 많아 파일 셋으로 나눠 함께 돈다 (apply-performance-*.test.ts)
 import { expect } from 'vitest';
-import { applyScript } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import type { SchemaModel } from '../../src/model';
-import { parseSqlDump } from '../../src/parse-dump';
-import { fixture } from '../helpers';
+import { applyScript, parseSqlDump, type SchemaModel } from '../../src';
+import { fixture, RE_EXPORT } from '../helpers';
 
 export const MAX_SCRIPT = 1_000_000;
 export const TEST_TIMEOUT_MS = 60000;

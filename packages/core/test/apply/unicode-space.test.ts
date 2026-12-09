@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyScript, type ApplyResult } from '../../src/apply';
-import { RE_EXPORT } from '../../src/apply/types';
-import { tokenize } from '../../src/lexer';
-import { parseSqlDump } from '../../src/parse-dump';
-import { tdExport } from '../helpers';
+import { applyScript, parseSqlDump, type ApplyResult } from '../../src';
+import { RE_EXPORT, tdExport } from '../helpers';
 
 // 리뷰 11회차 Claude F5 (8.0.46·8.4.11 실측): 따옴표·주석 밖의 ASCII 가 아닌 공백(NBSP U+00A0·U+3000·U+FEFF … — JS 의 \s)은 렉서가 토큰 사이에서 공백으로 건너뛰지만
 // MySQL(utf8mb4)은 이름의 글자로 읽는다: 'ADD <NBSP>nick INT' 의 컬럼은 NBSP 로 시작하는 이름이고, 문장 맨 앞·'(' 앞에서는 1064 다. RE_EXPORT 로 거부한다.
@@ -47,10 +44,6 @@ describe('따옴표·주석 밖의 ASCII 가 아닌 공백', () => {
   // (8.0.46·8.4.11 실측). 받으면 'nick' 을 만든다
   it('건너뛰는 실행 주석의 */ 바로 뒤 NBSP 는 RE_EXPORT 로 거부한다', () => {
     expectRejected(run(`ALTER TABLE t ADD /*!99999 x */${NBSP}nick INT;`), 1, '00A0');
-  });
-
-  it('렉서는 그대로 토큰 사이의 NBSP 를 공백으로 건너뛴다 (덤프 파서)', () => {
-    expect(tokenize(`ADD ${NBSP}nick INT`).map((t) => t.v)).toEqual(['ADD', 'nick', 'INT']);
   });
 });
 

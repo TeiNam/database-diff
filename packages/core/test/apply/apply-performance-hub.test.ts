@@ -1,5 +1,5 @@
 import { describe, it } from 'vitest';
-import { parseSqlDump } from '../../src/parse-dump';
+import { parseSqlDump } from '../../src';
 import { tdExport } from '../helpers';
 import { checkCase, lines, TEST_TIMEOUT_MS, type Case } from './perf-cases';
 

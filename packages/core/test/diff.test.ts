@@ -1,21 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { diffSchemas, diffTable, lcs, type RenameMapping } from '../src/diff';
-import { parseSqlDump } from '../src/parse-dump';
-import { partitionStatements } from '../src/partition-ddl';
-import { parseCreateTable } from '../src/parse-table';
-import type { Table, View } from '../src/model';
+import { diffSchemas, parseSqlDump, type RenameMapping, type Table, type View } from '../src';
 import { sample, scenario } from './helpers';
 
 const run = (name: string, withRenames = false) => {
   const s = scenario(name);
   return diffSchemas(s.base, s.target, withRenames ? s.renames : []);
 };
-
-describe('lcs', () => {
-  it('공통 부분 수열', () => {
-    expect([...lcs(['a', 'b', 'c'], ['a', 'c', 'b'])]).toEqual(['a', 'c']);
-  });
-});
 
 describe('diffSchemas', () => {
   it('같은 실데이터끼리는 변경이 없다', () => {
@@ -86,32 +76,10 @@ describe('diffSchemas', () => {
   });
 });
 
+// 테이블 하나: 덤프로 읽는다. 한 테이블 비교(diffTable)·LCS 의 직접 시험은 Rust 로 옮겼다 (crates/tdm-core/src/diff/tests.rs)
 const tbl = (body: string, tail = ''): Table =>
-  parseCreateTable(`CREATE TABLE \`t\` (\n${body}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4${tail}`);
+  parseSqlDump(`CREATE TABLE \`t\` (\n${body}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4${tail};`).model.tables[0];
 const model = (tables: Table[], views: View[] = []) => ({ name: 's', tables, views, routines: [] });
-const diffOne = diffTable;
-
-describe('rename 컬럼 참조 갱신', () => {
-  const base = tbl(
-    '  `id` int NOT NULL,\n  `p` int NOT NULL,\n  `nick` varchar(10) NOT NULL,\n  PRIMARY KEY (`id`),\n  KEY `ix` (`nick`),\n' +
-      '  CONSTRAINT `fk` FOREIGN KEY (`nick`) REFERENCES `o` (`n`)',
-  );
-  const target = tbl(
-    '  `id` int NOT NULL,\n  `p` int NOT NULL,\n  `nickname` varchar(10) NOT NULL,\n  PRIMARY KEY (`id`),\n  KEY `ix` (`nickname`),\n' +
-      '  CONSTRAINT `fk` FOREIGN KEY (`nickname`) REFERENCES `o` (`n`)',
-  );
-  it('인덱스·FK 안의 컬럼명 변경은 변경으로 보지 않는다', () => {
-    const t = diffOne(base, target, [{ kind: 'column', table: 't', from: 'nick', to: 'nickname' }]);
-    expect(t.columns.map((c) => [c.op, c.name])).toEqual([['rename', 'nickname']]);
-    expect(t.indexes).toEqual([]);
-    expect(t.foreignKeys).toEqual([]);
-  });
-  it('매핑이 없으면 인덱스·FK도 변경으로 나온다', () => {
-    const t = diffOne(base, target);
-    expect(t.indexes.map((i) => [i.op, i.fields])).toEqual([['modify', ['parts']]]);
-    expect(t.foreignKeys.map((f) => [f.op, f.fields])).toEqual([['modify', ['columns']]]);
-  });
-});
 
 describe('ignoredRenames', () => {
   const a = tbl('  `a` int NOT NULL,\n  `b` int NOT NULL');
@@ -157,51 +125,6 @@ describe('ignoredRenames', () => {
 });
 
 describe('diffSchemas 건너뛰기와 동등성', () => {
-  it('unknown 컬럼 속성은 비교하지 않고 skipped에 기록한다', () => {
-    const a = tbl('  `a` varchar(10) CHARACTER SET latin1 NOT NULL');
-    const b = tbl('  `a` varchar(10) CHARACTER SET utf8mb4 NOT NULL');
-    expect(diffOne(a, b).columns).toHaveLength(1);
-    const p = { ...a, columns: [{ ...a.columns[0], unknown: ['charset' as const] }], fidelity: 'partial' as const };
-    const r = diffSchemas(model([p]), model([b]));
-    expect(r.partial).toBe(true);
-    expect(r.tables).toEqual([]);
-    const d = diffTableOf(p, { ...b, columns: [{ ...b.columns[0], default: "'x'" }] });
-    expect(d.columns.map((c) => c.fields)).toEqual([['default']]);
-    expect(d.skipped).toContain('column.charset');
-  });
-
-  it('unknown checks/partition과 comparableOptions', () => {
-    const a = tbl('  `a` int NOT NULL,\n  CONSTRAINT `c` CHECK ((`a` > 0))', " COMMENT='x'");
-    const b = tbl('  `a` int NOT NULL', " COMMENT='y'");
-    const p = { ...a, unknown: ['checks' as const, 'partition' as const], comparableOptions: ['ENGINE'] };
-    const d = diffTableOf(p, b);
-    expect(d.checks).toEqual([]);
-    expect(d.partition).toBeUndefined();
-    expect(d.options).toEqual([]);
-    expect(d.skipped).toEqual(expect.arrayContaining(['checks', 'partition', 'options']));
-    expect(diffTableOf(a, b).checks).toHaveLength(1);
-    expect(diffTableOf(a, b).options).toHaveLength(1);
-  });
-
-  it('partOrder unknown이면 PK 컬럼 순서를 무시한다', () => {
-    const a = tbl('  `a` int NOT NULL,\n  `b` int NOT NULL,\n  PRIMARY KEY (`a`,`b`)');
-    const b = tbl('  `a` int NOT NULL,\n  `b` int NOT NULL,\n  PRIMARY KEY (`b`,`a`)');
-    expect(diffTableOf(a, b).indexes.map((i) => i.fields)).toEqual([['parts']]);
-    const p = { ...a, indexes: a.indexes.map((i) => ({ ...i, unknown: ['partOrder' as const] })) };
-    const d = diffTableOf(p, b);
-    expect(d.indexes).toEqual([]);
-    expect(d.skipped).toContain('index.partOrder');
-  });
-
-  it('FK 동작: 미지정, RESTRICT, NO ACTION은 같고 CASCADE는 다르다', () => {
-    const fk = (act: string) =>
-      tbl(`  \`a\` int NOT NULL,\n  CONSTRAINT \`f\` FOREIGN KEY (\`a\`) REFERENCES \`o\` (\`a\`)${act}`);
-    const none = fk('');
-    expect(diffTableOf(none, fk(' ON DELETE RESTRICT')).foreignKeys).toEqual([]);
-    expect(diffTableOf(fk(' ON DELETE NO ACTION'), fk(' ON DELETE RESTRICT')).foreignKeys).toEqual([]);
-    expect(diffTableOf(none, fk(' ON DELETE CASCADE')).foreignKeys.map((f) => f.fields)).toEqual([['onDelete']]);
-  });
-
   it('파싱 실패 테이블: rawDdl이 다르면 unparsed', () => {
     const bad = (raw: string): Table => ({ ...tbl('  `a` int'), parseError: 'x', rawDdl: raw });
     const d = diffSchemas(model([bad('A')]), model([bad('B')])).tables[0];
@@ -214,25 +137,12 @@ describe('diffSchemas 건너뛰기와 동등성', () => {
     expect(diffSchemas(model([bad('a1')]), model([bad('a2')])).renameCandidates).toEqual([]);
   });
 
-  it('SUBPARTITION 절 변경을 감지하고 PARTITION BY로 재정의한다', () => {
-    const sub = (n: number) =>
-      tbl('  `d` date NOT NULL', `\n/*!50100 PARTITION BY RANGE (year(\`d\`))\nSUBPARTITION BY HASH (to_days(\`d\`))\nSUBPARTITIONS ${n}\n(PARTITION p0 VALUES LESS THAN (2000) ENGINE = InnoDB) */`);
-    const d = diffTableOf(sub(2), sub(4));
-    expect(d.partition).toBeDefined();
-    expect(partitionStatements(d)).toEqual([`ALTER TABLE \`t\` ${sub(4).partition!.clause}`]);
-    expect(diffTableOf(sub(2), sub(2)).partition).toBeUndefined();
-  });
-
   it('뷰 추가와 삭제', () => {
     const v = (name: string): View => ({ kind: 'view', name, body: 'select 1', fidelity: 'full' });
     const d = diffSchemas(model([], [v('old')]), model([], [v('new')]));
     expect(d.views.map((x) => [x.op, x.name])).toEqual([['drop', 'old'], ['add', 'new']]);
   });
 });
-
-function diffTableOf(a: Table, b: Table) {
-  return diffTable(a, b);
-}
 
 describe('컬럼 문자셋 표기 차이', () => {
   it('COLLATE 만 쓴 컬럼과 CHARACTER SET + COLLATE 를 쓴 같은 컬럼은 차이가 없다 (SHOW CREATE 표기 차이)', () => {

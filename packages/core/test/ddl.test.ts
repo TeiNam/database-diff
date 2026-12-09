@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isLosslessConversion } from '../src/charset-ddl';
-import { keyLimit, oversizedIndexes } from '../src/convert-keys';
-import { generateDdl, objectStatements, renderDdl } from '../src/ddl';
-import { holdAllStatements } from '../src/ddl-guard';
-import { diffSchemas } from '../src/diff';
-import { parseSqlDump } from '../src/parse-dump';
-import { parseMdDump } from '../src/parse-md';
+import { diffSchemas, generateDdl, holdAllStatements, LexError, objectStatements, objectStatementsMany, parseMdDump, parseSqlDump, renderDdl, type SchemaDiff } from '../src';
 import { fixture, MD_SCENARIOS, mdScenario, sample, scenario, SCENARIOS, tdExport } from './helpers';
 
 describe.each(SCENARIOS)('골든: %s', (name) => {
@@ -64,15 +58,6 @@ const UTF8MB3 = 'DEFAULT CHARSET=utf8mb3';
 const UTF8MB4 = 'DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci';
 
 describe('generateDdl: 테이블 문자셋 변경', () => {
-  it('손실 없는 변환 판정', () => {
-    expect(['latin1', 'ascii', 'utf8mb3', 'utf8mb4'].map((c) => isLosslessConversion(c, 'utf8mb4'))).toEqual([true, true, true, true]);
-    expect(isLosslessConversion('ascii', 'latin1')).toBe(true);
-    expect(isLosslessConversion('utf8mb4', 'latin1')).toBe(false);
-    expect(isLosslessConversion('utf8mb4', 'utf8mb3')).toBe(false);
-    expect(isLosslessConversion('latin1', 'utf8mb3')).toBe(false);
-    expect(isLosslessConversion(undefined, 'utf8mb4')).toBe(false);
-  });
-
   it('모든 컬럼이 상속하고 넓어지는 변환이면 CONVERT TO', () => {
     const cols = "  `a` varchar(10) NOT NULL DEFAULT ''";
     const stmts = generateDdl(diffSchemas(charsetTable(cols, UTF8MB3), charsetTable(cols, UTF8MB4)));
@@ -271,6 +256,18 @@ describe('파티션 키 컬럼 rename·삭제 (5회차 2)', () => {
     const stmts = generateDdl(diffSchemas(t('  `d` date NOT NULL', '`d`', part('d')), t('  `d2` date NOT NULL', '`d2`', part('d2')), [{ kind: 'column', table: 't', from: 'd', to: 'd2' }]));
     expect(stmts).toHaveLength(1);
     expect(stmts[0].sql).toMatch(/^ALTER TABLE `t`\n {2}RENAME COLUMN `d` TO `d2`\n {2}PARTITION BY RANGE {2}COLUMNS\(d2\)/);
+  });
+
+  // 판정 8: 파티션 키 컬럼을 찾는 토큰 읽기는 오류를 잡지 않는다. 손으로 만든 파티션 식이 든 diff 는 generateDdl 이 LexError 를 그대로 던진다
+  // (Rust 쪽 kind·문구는 ddl_alter.rs partition_key_changes_raise_lex_error)
+  it('손으로 만든 파티션 식이 든 diff 는 LexError 를 던진다', () => {
+    const { base, target, renames } = scenario('partition-key-rename');
+    const d = diffSchemas(base, target, renames);
+    const [table, ...rest] = d.tables;
+    const partition = { ...table.partition, from: { ...table.partition!.from!, expr: "`id` + 'x" } };
+    const broken: SchemaDiff = { ...d, tables: [{ ...table, partition }, ...rest] };
+    expect(() => generateDdl(broken)).toThrow(LexError);
+    expect(() => generateDdl(broken)).toThrow('닫히지 않은 따옴표 (위치 7)');
   });
 });
 
@@ -576,20 +573,36 @@ describe('objectStatements: 객체 카드 복사 묶음 (6회차 2)', () => {
   });
 });
 
+// 최종 리뷰 I-1: 웹 diff 화면은 카드 묶음을 objectStatementsMany 한 번으로 받는다 — 카드마다 부르면 문장 배열 전체가 카드 수만큼 WASM 경계를 넘는다
+describe('objectStatementsMany: 카드 여러 개의 묶음을 한 번에', () => {
+  it('대상마다 objectStatements 와 같은 결과를 대상 차례로 낸다 — 여러 종류, 없는 이름, 의존 문장, 입력 문장 객체 그대로', () => {
+    const kinds = new Set<string>();
+    let dependent = 0;
+    for (const name of ['fk-type-widen', 'routines', 'card-view-fk-closure', 'card-table-proc-same-name', 'table-to-view']) {
+      const { base, target, renames } = scenario(name);
+      const stmts = generateDdl(diffSchemas(base, target, renames));
+      const targets = [
+        ...stmts.map((s) => ({ kind: s.kind, name: s.object })),
+        { kind: 'table' as const, name: 'no_such_object' },
+        { kind: 'procedure' as const, name: stmts[0].object },
+      ];
+      const many = objectStatementsMany(stmts, targets);
+      expect(many, name).toEqual(targets.map((t) => objectStatements(stmts, t.kind, t.name)));
+      expect(many.every((card) => card.statements.every((s) => stmts.includes(s))), name).toBe(true);
+      targets.forEach((t) => kinds.add(t.kind));
+      dependent += many.filter((card) => card.dependencies.length > 0).length;
+    }
+    expect([...kinds].sort()).toEqual(['function', 'procedure', 'table', 'view']);
+    expect(dependent).toBeGreaterThan(0);
+    expect(objectStatementsMany([], [{ kind: 'table', name: 't' }])).toEqual([{ statements: [], dependencies: [] }]);
+    expect(objectStatementsMany(generateDdl(diffSchemas(scenario('columns').base, scenario('columns').target)), [])).toEqual([]);
+  });
+});
+
 describe('CONVERT 직후 키 길이 일반 판정 (9회차 4)', () => {
   const t = (name: string, cols: string, opts: string) => `CREATE TABLE \`${name}\` (\n${cols}\n) ENGINE=InnoDB ${opts};`;
   const ddl = (base: string, target: string) => generateDdl(diffSchemas(parseSqlDump(base).model, parseSqlDump(target).model));
   const UTF8MB4 = 'DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci';
-
-  it('키 바이트 = 문자 길이(prefix 반영) × 새 문자셋 maxlen, 한도는 TARGET 행 저장 형식 (COMPACT 키 파트 767·전체 3072)', () => {
-    const cols = [{ name: 'a', type: 'varchar(250)', nullable: true, invisible: false, autoIncrement: false }, { name: 'b', type: 'varbinary(800)', nullable: true, invisible: false, autoIncrement: false }];
-    const ix = (parts: { column: string; length?: number }[]) => ({ name: 'ix', kind: 'INDEX' as const, parts: parts.map((p) => ({ ...p, desc: false })), invisible: false });
-    expect(oversizedIndexes([ix([{ column: 'a' }])], cols, 4, keyLimit('COMPACT'))).toEqual(['ix']);
-    expect(oversizedIndexes([ix([{ column: 'a' }])], cols, 4, keyLimit(undefined))).toEqual([]);
-    expect(oversizedIndexes([ix([{ column: 'a', length: 191 }])], cols, 4, keyLimit('REDUNDANT'))).toEqual([]);
-    expect(oversizedIndexes([ix([{ column: 'b' }])], cols, 4, keyLimit('COMPACT'))).toEqual(['ix']);
-    expect(oversizedIndexes([ix([{ column: 'a' }, { column: 'a' }, { column: 'a' }, { column: 'b' }])], cols, 4, keyLimit('DYNAMIC'))).toEqual(['ix']);
-  });
 
   it('DYNAMIC→COMPACT + CONVERT: 767 한도를 넘는 인덱스 교체를 CONVERT 와 같은 ALTER 에 넣는다', () => {
     const stmts = ddl(t('t', '  `a` varchar(250) DEFAULT NULL,\n  KEY `ix` (`a`)', 'DEFAULT CHARSET=latin1'),

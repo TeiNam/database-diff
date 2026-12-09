@@ -1,19 +1,13 @@
-// 부재 기반 파괴 문장 판정 (17회차 3): TARGET 에 없다는 이유로 나오는 삭제를 한 함수(absenceDrops)로 모은다.
-// 객체(테이블·뷰·함수·프로시저)·컬럼·파티션(LIST 값 포함)·인덱스·PRIMARY KEY·FK·CHECK 를 모두 열거하고, 교체(DROP→ADD 쌍)는 뺀다
+// 부재 기반 파괴 문장 판정 (17회차 3): TARGET 에 없다는 이유로 나오는 삭제는 완전성 증거가 없으면 수동 확인이다.
+// 종류 열거(absenceDrops)는 Rust 시험이 본다 (crates/tdm-core/src/absence_drops.rs)
 import { describe, expect, it } from 'vitest';
-import { absenceDrops } from '../src/absence-drops';
-import { generateDdl, type Statement } from '../src/ddl';
-import { diffSchemas } from '../src/diff';
-import type { SchemaModel } from '../src/model';
-import { parseSqlDump } from '../src/parse-dump';
-import { parseMdDump } from '../src/parse-md';
+import { diffSchemas, generateDdl, parseMdDump, parseSqlDump, type SchemaModel, type Statement } from '../src';
 import { fixture, tdExport } from './helpers';
 
 const t = (name: string, body: string, tail = '') =>
   `/* Table : ${name} */\nCREATE TABLE \`${name}\` (\n${body}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci${tail};\n`;
 // complete: td-export 헤더·트레일러가 있는 완전한 덤프, unknown: 0.1.15 형식(헤더 SET·트레일러 없음)
 const dump = (text: string, complete = true): SchemaModel => parseSqlDump(complete ? tdExport(text) : `/* Database : shop */\n${text}`).model;
-const kinds = (base: SchemaModel, target: SchemaModel) => absenceDrops(diffSchemas(base, target)).map((d) => `${d.kind}:${d.object}${d.name === undefined ? '' : `.${d.name}`}`);
 
 const parent = t('p', '  `id` int NOT NULL,\n  PRIMARY KEY (`id`)');
 const FULL = [
@@ -29,45 +23,6 @@ const FULL = [
 ];
 const child = (lines: string[], tail = '') => t('c', lines.join(',\n'), tail);
 const without = (...drop: string[]) => FULL.filter((l) => !drop.some((d) => l.includes(d)));
-
-describe('absenceDrops: 부재 기반 파괴 문장의 종류를 모두 열거한다', () => {
-  const base = dump(parent + child(FULL));
-
-  it.each([
-    ['테이블', dump(parent), ['table:c']],
-    ['컬럼', dump(parent + child(without('`b` int', 'ck_b'))), ['column:c.b', 'check:c.ck_b']],
-    ['인덱스', dump(parent + child(without('ix_a'))), ['index:c.ix_a']],
-    ['PRIMARY KEY', dump(parent + child(without('PRIMARY KEY'))), ['primary-key:c.PRIMARY']],
-    ['FK', dump(parent + child(without('CONSTRAINT `fk_c_p`'))), ['foreign-key:c.fk_c_p']],
-    ['CHECK', dump(parent + child(without('ck_b'))), ['check:c.ck_b']],
-  ])('%s', (_, target, expected) => {
-    expect(kinds(base, target)).toEqual(expected);
-  });
-
-  it('뷰·함수·프로시저 삭제', () => {
-    const view = 'CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `v` AS select 1 AS `x`;\n';
-    const fn = 'DELIMITER ;;\nCREATE DEFINER=`root`@`%` FUNCTION `f`() RETURNS int\n    NO SQL\nRETURN 1;;\nDELIMITER ;\n';
-    const proc = 'DELIMITER ;;\nCREATE DEFINER=`root`@`%` PROCEDURE `pr`()\nBEGIN\nEND;;\nDELIMITER ;\n';
-    expect(kinds(dump(parent + view + fn + proc), dump(parent))).toEqual(['view:v', 'function:f', 'procedure:pr']);
-  });
-
-  it('파티션 삭제와 LIST 값 제거 (행이 지워지는 파티션 변경)', () => {
-    const part = (defs: string) => dump(t('l', '  `id` int NOT NULL,\n  `r` int NOT NULL', `\n/*!50100 PARTITION BY LIST (\`r\`)\n(${defs}) */`));
-    const two = part('PARTITION p1 VALUES IN (1) ENGINE = InnoDB,\n PARTITION p2 VALUES IN (2,3) ENGINE = InnoDB');
-    expect(kinds(two, part('PARTITION p2 VALUES IN (2,3) ENGINE = InnoDB'))).toEqual(['partition:l']);
-    expect(kinds(two, part('PARTITION p1 VALUES IN (1) ENGINE = InnoDB,\n PARTITION p2 VALUES IN (2) ENGINE = InnoDB'))).toEqual(['partition:l']);
-    expect(kinds(two, part('PARTITION p1 VALUES IN (1) ENGINE = InnoDB,\n PARTITION p2 VALUES IN (2,3) ENGINE = InnoDB,\n PARTITION p3 VALUES IN (4) ENGINE = InnoDB'))).toEqual([]);
-  });
-
-  it('교체(DROP→ADD 쌍: 인덱스·FK·CHECK·PK 정의 변경)와 추가는 부재 기반이 아니다', () => {
-    const changed = FULL.map((l) => l
-      .replace('KEY `ix_a` (`a`)', 'KEY `ix_a` (`a`,`b`)')
-      .replace('REFERENCES `p` (`id`)', 'REFERENCES `p` (`id`) ON DELETE CASCADE')
-      .replace('(`b` > 0)', '(`b` > 1)')
-      .replace('PRIMARY KEY (`id`)', 'PRIMARY KEY (`id`,`a`)'));
-    expect(kinds(base, dump(parent + child([...changed, '  KEY `ix_b` (`b`)'])))).toEqual([]);
-  });
-});
 
 // 실행 문장(수동 확인·안내 주석 제외) 중 TARGET 에 없다는 이유로 지우는 문장
 const ABSENCE_DROP = /\bDROP\s+(TABLE|VIEW|FUNCTION|PROCEDURE|COLUMN|PARTITION|INDEX|FOREIGN\s+KEY|CHECK|CONSTRAINT|PRIMARY\s+KEY)\b|\bREORGANIZE\s+PARTITION\b/i;
