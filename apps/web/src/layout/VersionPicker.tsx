@@ -56,14 +56,16 @@ export function VersionPicker({ schemaId }: { schemaId: number }) {
           <option value={OTHER}>다른 Database/Schema와 비교…</option>
         </select>
       </label>
-      {otherSide && <OtherVersionDialog side={otherSide} onPick={(id) => { ctx.set({ [otherSide]: id }); closeOther(); }} onClose={closeOther} />}
+      {otherSide && <OtherVersionDialog side={otherSide} schemaId={schemaId} onPick={(id) => { ctx.set({ [otherSide]: id }); closeOther(); }} onClose={closeOther} />}
     </div>
   );
 }
 
-function OtherVersionDialog({ side, onPick, onClose }: { side: Side; onPick: (versionId: number) => void; onClose: () => void }) {
+function OtherVersionDialog({ side, schemaId: currentSchemaId, onPick, onClose }: { side: Side; schemaId: number; onPick: (versionId: number) => void; onClose: () => void }) {
   const tree = useTree();
   const [schemaId, setSchemaId] = useState<number>();
+  // 현재 Schema 를 가진 Database 와 같은 dialect 의 Schema 만 고른다 (MySQL↔PG 비교는 서버가 거부한다)
+  const dialect = tree.data?.find((d) => d.schemas.some((sc) => sc.id === currentSchemaId))?.dialect;
   const versions = useVersions(schemaId);
   const firstRef = useRef<HTMLSelectElement>(null);
   useEffect(() => firstRef.current?.focus(), []);
@@ -72,7 +74,7 @@ function OtherVersionDialog({ side, onPick, onClose }: { side: Side; onPick: (ve
       <label>Schema
         <select ref={firstRef} className={s.select} value={schemaId ?? ''} onChange={(e) => setSchemaId(Number(e.target.value) || undefined)}>
           <option value="">선택…</option>
-          {tree.data?.flatMap((d) => d.schemas.map((sc) => <option key={sc.id} value={sc.id}>{d.name} › {sc.name}</option>))}
+          {tree.data?.filter((d) => d.dialect === dialect).flatMap((d) => d.schemas.map((sc) => <option key={sc.id} value={sc.id}>{d.name} › {sc.name}</option>))}
         </select>
       </label>
       <label>버전

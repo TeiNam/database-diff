@@ -34,6 +34,7 @@ export interface TreeDatabase {
   name: string;
   description: string | null;
   createdAt: string;
+  dialect?: 'postgresql'; // PostgreSQL 일 때만 있다 (없으면 MySQL)
   schemas: TreeSchema[];
 }
 
@@ -57,6 +58,7 @@ export interface VersionMeta {
   uploadedBy: string;
   uploadedAt: string;
   derivedFrom?: DerivedFrom; // ALTER 적용으로 만든 버전에만 있다
+  dialect?: 'postgresql'; // PostgreSQL 일 때만 있다 (없으면 MySQL)
 }
 
 export interface VersionSummary extends VersionMeta {
@@ -64,7 +66,7 @@ export interface VersionSummary extends VersionMeta {
 }
 
 // objects.kind (루틴: td-export 0.1.52+ SQL)
-export type ObjectKind = 'table' | 'view' | 'function' | 'procedure';
+export type ObjectKind = 'table' | 'view' | 'function' | 'procedure' | 'materialized_view' | 'sequence' | 'type' | 'extension';
 
 export interface VersionObject {
   objectId: number;
