@@ -1,10 +1,11 @@
-//! PG 덤프의 완전성 증거. 앞 규칙이 먼저다: 비스키마 문장 > 끊김 > td-export 조회 실패 표시 >
+//! PG 덤프의 완전성 증거 (설계 §5). 앞 규칙이 먼저다: 비스키마 문장 > 끊김 > td-export 조회 실패 표시 > 헤더 없음 >
 //! 마지막 최상위 항목이 끝 표시(complete) > 끝 표시 없음(unknown, 0.1.59 이하)
 use super::model::PgSchemaModel;
 use crate::completeness::{Cut, complete, incomplete, judge_target, negative_evidence, unknown};
 use crate::model::{SchemaEvidence, is_unidentified};
 
 pub const PG_NO_TRAILER: &str = "td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/* PostgreSQL database dump complete */)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다";
+const NO_HEADER: &str = "td-export PostgreSQL 정의서의 머리(1행 /* Database : x */ 와 2–5행 SET 네 줄)가 없습니다 — td-export 0.1.54 이상이 내보낸 파일을 고치지 않고 올리세요";
 
 /// 조회 실패 표시(`/* DDL 조회 실패 … */`)가 무엇의 자리인가 — 바로 앞 섹션 라벨로 정한다
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub(super) struct PgFacts {
     /// 문자열·인용 식별자·달러 인용·블록 주석 안에서 끝남
     pub unterminated: bool,
     pub failures: Vec<Failure>,
+    /// 1행 `/* Database : x */` 와 2–5행 SET 4줄이 있다
+    pub header: bool,
     /// 마지막 최상위 항목이 `/* PostgreSQL database dump complete */`
     pub trailer: bool,
 }
@@ -43,6 +46,9 @@ pub(super) fn dump_evidence(f: &PgFacts) -> SchemaEvidence {
     }
     if !f.failures.is_empty() {
         return failure_evidence(&f.failures);
+    }
+    if !f.header {
+        return incomplete(NO_HEADER, Vec::new());
     }
     if f.trailer {
         complete()

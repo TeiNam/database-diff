@@ -240,6 +240,7 @@ pub fn parse_pg_dump(text: &str) -> PgParsedDump {
         object,
     });
     walk.facts.unterminated = scan.unterminated;
+    walk.facts.header = has_header(&scan.items);
     walk.facts.trailer = last.is_some_and(|i| i.kind == ItemKind::Comment && i.text == TRAILER);
     walk.finish()
 }
@@ -254,6 +255,18 @@ fn file_schema(items: &[ScanItem]) -> String {
     created
         .or_else(|| header.iter().find_map(|i| labeled(&i.text, DATABASE_LABEL)))
         .unwrap_or_default()
+}
+
+/// td-export PG 정의서의 머리: 1행 `/* Database : x */` 와 2–5행 SET 4줄 (설계 §4.1)
+fn has_header(items: &[ScanItem]) -> bool {
+    let Some((label, rest)) = items.split_first() else {
+        return false;
+    };
+    let sets = rest.iter().take(HEADER_SETS.len());
+    label.line == 1
+        && labeled(&label.text, DATABASE_LABEL).is_some()
+        && sets.len() == HEADER_SETS.len()
+        && (sets.zip(2..).zip(HEADER_SETS)).all(|((s, line), set)| s.line == line && s.text == set)
 }
 
 /// `/* 머리말 x */` 의 x

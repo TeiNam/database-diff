@@ -114,3 +114,87 @@ fn target_evidence_rules() {
     };
     assert_eq!(pg_target_evidence(&empty).level, EvidenceLevel::Incomplete);
 }
+
+/// 헤더(1행 `/* Database : x */`, 2–5행 SET 4줄)가 없으면 끝 표시가 있어도 incomplete (설계 §4.1·§5)
+#[test]
+fn missing_header_is_incomplete() {
+    let text = format!("{}{TRAILER}\n", sales());
+    let headless = [
+        // 1행 라벨이 없다
+        text.replacen("/* Database : sales */\n", "", 1),
+        // SET 하나가 빠졌다
+        text.replacen("SET search_path = '';\n", "", 1),
+        // 라벨이 1행이 아니다
+        format!("\n{text}"),
+    ];
+    for (i, dump) in headless.iter().enumerate() {
+        let parsed = parse_pg_dump(dump);
+        let e = evidence(&parsed);
+        assert_eq!(e.level, EvidenceLevel::Incomplete, "{i}");
+        assert!(
+            e.reason.as_deref().unwrap_or_default().contains("머리"),
+            "{e:?}"
+        );
+        assert!(e.objects.is_empty(), "{i}");
+        let warned = (ParseWarningCode::Incomplete, ParseWarningKind::Schema);
+        assert_eq!(
+            codes(&parsed),
+            [(warned.0, warned.1, "sales".into(), 1.0)],
+            "{i}"
+        );
+        assert_eq!(pg_target_evidence(&parsed.model), e, "{i}");
+    }
+}
+
+/// 앞 규칙이 먼저다: 비스키마 문장, 라벨 바로 뒤가 아닌 조회 실패 표시, 닫히지 않은 주석, `;` 없는 끝 문장은 끝 표시가
+/// 있어도 incomplete
+#[test]
+fn negative_evidence_beats_the_trailer() {
+    let text = sales();
+    let next = text.lines().count() + 1;
+    let cases = [
+        (
+            format!("{text}INSERT INTO \"sales\".\"t\" VALUES (1);\n"),
+            format!("스키마 정의가 아닌 문장이 있습니다 (줄 {next})"),
+        ),
+        (
+            format!("{text}{MARKER}\n"),
+            format!("조회 실패 표시가 있습니다 (줄 {next})"),
+        ),
+        // PG 블록 주석은 겹치므로 끝 표시가 주석 안에 들어간다
+        (
+            format!("{text}/* 닫히지 않은 주석\n"),
+            "문자열·주석 안에서 끝났습니다".to_owned(),
+        ),
+        // `;` 없는 끝 문장이 끝 표시까지 삼킨다
+        (
+            format!("{text}COMMENT ON TABLE \"sales\".\"orders\" IS 'x'\n"),
+            format!("구분자 없이 끊겼습니다 (줄 {next})"),
+        ),
+    ];
+    for (body, reason) in cases {
+        let e = evidence(&parse_pg_dump(&format!("{body}{TRAILER}\n")));
+        assert_eq!(e.level, EvidenceLevel::Incomplete, "{reason}");
+        let got = e.reason.as_deref().unwrap_or_default();
+        assert!(got.contains(&reason), "{reason} / {got}");
+    }
+}
+
+/// 함수 본문(달러 인용) 안의 끝 표시 글은 최상위 항목이 아니다
+#[test]
+fn trailer_inside_a_function_body_is_not_a_trailer() {
+    let function = format!(
+        "/* Extensions, Types, Sequences & Functions */\nCREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\nAS $function$ SELECT 1\n{TRAILER}\n$function$;\n"
+    );
+    let parsed = parse_pg_dump(&dump(&function));
+    assert!(parsed.warnings.is_empty(), "{:#?}", parsed.warnings);
+    let e = evidence(&parsed);
+    assert_eq!(
+        (e.level, e.reason.as_deref()),
+        (EvidenceLevel::Unknown, Some(PG_NO_TRAILER))
+    );
+    // 본문이 닫히지 않은 채 끝 표시 글로 끝나면 잘린 파일이다
+    let open = function.trim_end().strip_suffix("$function$;").unwrap();
+    let e = evidence(&parse_pg_dump(&dump(open)));
+    assert_eq!(e.level, EvidenceLevel::Incomplete);
+}
