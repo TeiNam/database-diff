@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Map, Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_core::model::SchemaModel;
 
 use crate::app::ApiError;
 use crate::db::connection::with_tx;
 use crate::errors::AppError;
-use crate::repos::catalog::get_schema;
+use crate::repos::catalog::{dialect_at, get_schema, put_dialect};
 use crate::repos::evidence::{load_evidence, load_stale_reason};
 
 const ROUTINE_KINDS: [&str; 2] = ["function", "procedure"];
@@ -17,7 +18,7 @@ const ROUTINE_KINDS: [&str; 2] = ["function", "procedure"];
 const META_SQL: &str = "
   SELECT v.id, v.schema_id, s.database_id, d.name AS database_name, s.name AS schema_name, v.version_no,
          v.source_format, v.source_filename, v.note, u.username AS uploaded_by, v.uploaded_at,
-         dv.base_version_no, dv.statement_count, dv.default_charset, dv.default_collation
+         dv.base_version_no, dv.statement_count, dv.default_charset, dv.default_collation, d.dialect
     FROM schema_versions v
     JOIN schemas s ON s.id = v.schema_id
     JOIN databases d ON d.id = s.database_id
@@ -63,10 +64,12 @@ pub struct VersionMeta {
     pub uploaded_by: String,
     pub uploaded_at: String,
     pub derived_from: Option<DerivedFrom>,
+    /// 버전이 속한 Database 의 dialect
+    pub dialect: Dialect,
 }
 
 impl VersionMeta {
-    /// `{id, schemaId, databaseId, databaseName, schemaName, versionNo, sourceFormat, sourceFilename, note, uploadedBy, uploadedAt, derivedFrom?}`
+    /// `{id, schemaId, databaseId, databaseName, schemaName, versionNo, sourceFormat, sourceFilename, note, uploadedBy, uploadedAt, derivedFrom?, dialect?}`
     pub fn to_json(&self) -> Value {
         let mut meta = json!({
             "id": self.id,
@@ -88,6 +91,7 @@ impl VersionMeta {
                 "defaults": {"charset": d.charset, "collation": d.collation},
             });
         }
+        put_dialect(&mut meta, self.dialect);
         meta
     }
 }
@@ -245,6 +249,7 @@ fn meta_from_row(row: &Row<'_>) -> rusqlite::Result<VersionMeta> {
         uploaded_by: row.get(9)?,
         uploaded_at: row.get(10)?,
         derived_from,
+        dialect: dialect_at(row, 15)?,
     })
 }
 
@@ -440,6 +445,7 @@ mod tests {
             uploaded_by: "admin".into(),
             uploaded_at: "2026-01-01T00:00:00.000Z".into(),
             derived_from: None,
+            dialect: Dialect::Mysql,
         }
     }
 

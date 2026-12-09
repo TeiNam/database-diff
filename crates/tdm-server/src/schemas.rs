@@ -11,6 +11,9 @@ pub const MIN_PASSWORD_LENGTH: usize = 10;
 /// 역할 (repos/users.ts)
 pub const ROLES: [&str; 3] = ["admin", "dba", "viewer"];
 
+/// Database 의 SQL 방언 (`databases.dialect`, 011)
+pub const DIALECTS: [&str; 2] = ["mysql", "postgresql"];
+
 /// 사용자명 규칙 (repos/users.ts USERNAME_PATTERN `/^[A-Za-z0-9_.-]{3,32}$/`)
 pub fn is_username(s: &str) -> bool {
     (3..=32).contains(&s.len())
@@ -31,6 +34,10 @@ pub fn parse_id(params: &Json) -> Result<i64, AppError> {
 
 pub fn role_schema() -> Schema {
     enumeration(&ROLES)
+}
+
+pub fn dialect_schema() -> Schema {
+    enumeration(&DIALECTS)
 }
 
 pub fn username_schema() -> Schema {

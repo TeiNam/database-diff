@@ -9,6 +9,7 @@ use tdm_core::apply::print_dump::print_sql_dump;
 use tdm_core::apply::types::{
     ApplyDefaults, ApplyError, ApplyOptions, ApplyResult, PartialApplyDefaults, is_apply_failure,
 };
+use tdm_core::dialect::Dialect;
 use tdm_core::diff::{Op, RenameMapping, SchemaDiff, diff_schemas};
 use tdm_core::error::CoreError;
 use tdm_core::model::{EvidenceLevel, SchemaEvidence, SchemaModel, literal};
@@ -39,6 +40,7 @@ const MISSING_EXPECTED_BASE: &str = "저장하려면 미리보기가 돌려준 �
 const STALE_BASE: &str = "기준 버전이 바뀌었습니다 — 미리보기 뒤에 다른 곳에서 지우고 다시 올렸을 수 있습니다. 미리보기를 다시 실행하세요";
 const MD_BASE: &str =
     "MD 로 올린 버전에는 ALTER 를 적용할 수 없습니다 — SQL 덤프 버전을 기준으로 고르세요";
+const MYSQL_ONLY: &str = "ALTER 적용은 MySQL 버전에서만 할 수 있습니다";
 const BAD_FILENAME: &str = "ALTER 스크립트 파일 이름은 .sql 로 끝나야 합니다";
 const NO_CHANGES: &str = "변경 없음 — 스크립트를 적용해도 기준 버전과 같습니다";
 const ROUND_TRIP_LOG: &str = "ALTER 안전망: 출력한 덤프를 다시 읽은 결과가 적용 결과와 다릅니다";
@@ -299,8 +301,18 @@ fn current_base(conn: &Connection, base_id: i64) -> Result<(PreviewBase, Version
     Ok((current, latest))
 }
 
-/// MD 출처와 예전 파서로 저장된 모델(stale)은 기준이 될 수 없다
+/// ALTER 적용(과 그 기본값 제안)은 MySQL 버전에서만 한다 — PostgreSQL 은 ALTER 를 모델에 적용하는 core 가 없다
+pub fn check_mysql_base(version: &VersionMeta) -> Result<(), ApiError> {
+    if version.dialect == Dialect::Mysql {
+        Ok(())
+    } else {
+        Err(bad_request(MYSQL_ONLY))
+    }
+}
+
+/// PostgreSQL 버전, MD 출처와 예전 파서로 저장된 모델(stale)은 기준이 될 수 없다
 fn check_base(base: &VersionDetail) -> Result<(), ApiError> {
+    check_mysql_base(&base.version)?;
     if base.version.source_format != "sql" {
         return Err(bad_request(MD_BASE));
     }

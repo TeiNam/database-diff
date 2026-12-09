@@ -5,6 +5,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_core::dms_mapping::{
     DmsMapping, DmsWarning, DmsWarningCode, ParseDmsOptions, ParsedDmsMapping, parse_dms_mapping,
 };
@@ -21,6 +22,8 @@ use crate::repos::migrations::{
 };
 use crate::repos::versions::{VersionMeta, get_version_meta, load_version};
 use crate::services::cache::AppCache;
+
+const MYSQL_ONLY: &str = "DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다";
 
 /// `MigrationUpload`
 #[derive(Debug, Clone, Default)]
@@ -71,6 +74,15 @@ pub fn parse_or_reject(source: &str, from_schema: &str) -> Result<ParsedDmsMappi
     })
 }
 
+/// DMS 전환 매핑(올리기·전환 흐름)은 두 쪽이 모두 MySQL 스키마일 때만 쓴다
+fn check_mysql_pair(from: Dialect, to: Dialect) -> Result<(), ApiError> {
+    if from == Dialect::Mysql && to == Dialect::Mysql {
+        Ok(())
+    } else {
+        Err(AppError::new(StatusCode::BAD_REQUEST, MYSQL_ONLY).into())
+    }
+}
+
 /// `schemaNameWarnings`: 파일의 schema 이름이 Schema 이름과 다르면 경고만 한다 (Schema 이름을 바꿔 올리는 경우가 있다)
 pub fn schema_name_warnings(
     mapping: &DmsMapping,
@@ -107,6 +119,7 @@ pub fn upload_migration(conn: &Connection, input: &MigrationUpload<'_>) -> Resul
     }
     let from = get_schema(conn, input.from_schema_id)?;
     let to = get_schema(conn, input.to_schema_id)?;
+    check_mysql_pair(from.dialect, to.dialect)?;
     let ParsedDmsMapping { mapping, warnings } = parse_or_reject(input.source, &from.name)?;
     let migration = add_migration(
         conn,
@@ -227,6 +240,7 @@ pub fn compute_migration_flow(
 ) -> Result<Value, ApiError> {
     let base = get_version_meta(conn, base_id)?;
     let target = get_version_meta(conn, target_id)?;
+    check_mysql_pair(base.dialect, target.dialect)?;
     let Some(id) = latest_migration_id(conn, base.schema_id, target.schema_id)? else {
         return Ok(json!({"mapping": null}));
     };

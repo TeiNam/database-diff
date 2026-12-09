@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use axum::http::StatusCode;
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use tdm_core::canonical::canonical_json;
@@ -14,11 +15,13 @@ use tdm_core::model::SchemaModel;
 use tdm_core::rename_check::MAPPING_CONFLICT;
 
 use crate::app::ApiError;
+use crate::errors::AppError;
 use crate::repos::renames::{has_saved_renames, kind_name, list_renames};
 use crate::repos::versions::{VersionDetail, VersionMeta, get_version_meta, load_version};
 use crate::services::cache::AppCache;
 use crate::services::migration_service::{MigrationRef, migration_flow_for, migration_ref_for};
 
+const CROSS_DIALECT: &str = "MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다";
 /// 재업로드는 stale 버전을 고치지 않고 새 버전 번호로 붙는다 (17회차 7)
 const STALE_NOTE: &str = "예전 파서로 저장됐거나 원문과 대조할 수 없는 버전이 낀 비교라 어느 문장도 실행하지 않습니다 — 같은 원문을 다시 올리면 기존 버전을 고치지 않고 새 버전 번호로 추가되니 새 버전끼리 비교하세요";
 
@@ -280,7 +283,7 @@ fn dms_renames_for(
     Ok(flow_rename_mappings(&flow, migration.direction)?)
 }
 
-/// `refFor`: 버전이 없으면 404
+/// `refFor`: 버전이 없으면 404, 두 버전의 dialect 가 다르면 400 이다 (diff 와 rename 저장이 모두 여기를 지난다)
 fn ref_for(
     conn: &Connection,
     base_id: i64,
@@ -288,6 +291,9 @@ fn ref_for(
 ) -> Result<Option<MigrationRef>, ApiError> {
     let base = get_version_meta(conn, base_id)?;
     let target = get_version_meta(conn, target_id)?;
+    if base.dialect != target.dialect {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, CROSS_DIALECT).into());
+    }
     migration_ref_for(conn, &base, &target)
 }
 

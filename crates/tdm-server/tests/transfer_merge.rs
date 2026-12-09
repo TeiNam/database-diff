@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use common::{all, derive_version, fixture, insert_user};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_server::app::ApiError;
 use tdm_server::db::connection::{Db, open_db, with_tx};
 use tdm_server::repos::catalog::create_database;
@@ -90,7 +91,7 @@ fn setup() -> Ctx {
             ..IngestInput::default()
         };
         ingest(&t, &other).unwrap();
-        let app = create_database(&s, "app", None).unwrap();
+        let app = create_database(&s, "app", None, Dialect::Mysql).unwrap();
         let uid: String = s
             .query_row("SELECT uid FROM databases WHERE id = ?", [app.id], |r| {
                 r.get(0)

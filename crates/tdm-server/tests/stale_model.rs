@@ -79,7 +79,7 @@ fn v6_db(path: &Path, uploads: &[(&str, &str, &str)]) -> Vec<i64> {
             .map(|(schema, filename, text)| upload(&conn, schema, filename, text, user_id))
             .collect();
         to_old_model(&conn);
-        conn.execute_batch("DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; DROP TABLE schema_version_derivations; DROP TABLE schema_version_evidence; PRAGMA user_version = 5")
+        conn.execute_batch("DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; ALTER TABLE databases DROP COLUMN dialect; DROP TABLE schema_version_derivations; DROP TABLE schema_version_evidence; PRAGMA user_version = 5")
             .unwrap();
         ids
     };
@@ -171,7 +171,7 @@ fn v7_db_with_stale_model_judged_complete_is_judged_again() {
         let user_id = insert_user(&conn, "admin", "h", "admin");
         let id = upload(&conn, "tdm_md", "escapes.md", &escapes_md(), user_id);
         to_old_model(&conn);
-        conn.execute_batch("UPDATE schema_version_evidence SET judged_by = 'backfill'; ALTER TABLE schema_version_evidence DROP COLUMN judge_rev; ALTER TABLE schema_version_evidence DROP COLUMN stale_reason; DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; DROP TABLE schema_version_derivations; PRAGMA user_version = 7")
+        conn.execute_batch("UPDATE schema_version_evidence SET judged_by = 'backfill'; ALTER TABLE schema_version_evidence DROP COLUMN judge_rev; ALTER TABLE schema_version_evidence DROP COLUMN stale_reason; DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; ALTER TABLE databases DROP COLUMN dialect; DROP TABLE schema_version_derivations; PRAGMA user_version = 7")
             .unwrap();
         id
     };
