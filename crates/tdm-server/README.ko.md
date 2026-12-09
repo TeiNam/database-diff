@@ -88,8 +88,8 @@ nginx·ALB 같은 리버스 프록시 뒤에 두면 모든 요청의 소켓 주�
 - 새로 생긴 400 응답:
   - `POST /uploads`: `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`, `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`, 거부하는 PostgreSQL 파일(`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 이하).
   - `GET /diff`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`, `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
-  - `POST /versions/:id/alter`: `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`.
-  - `POST /migrations`: `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`.
+  - `POST /versions/:id/alter`, `GET /versions/:id/alter-defaults`: `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`.
+  - `POST /migrations`, `GET /migration-flow?base=&target=`: `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`.
 - `/* PostgreSQL database dump complete */` 끝 표시가 없는 PostgreSQL TARGET 은 완전하지 않아, 없어진 객체의 삭제 문장이 `[수동 확인 필요]` 주석으로 나옵니다.
 
 ## 테스트

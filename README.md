@@ -8,7 +8,7 @@
 ![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13%20%7C%2017%20%7C%2018-4169E1.svg)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13--18-4169E1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
