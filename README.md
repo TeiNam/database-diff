@@ -88,7 +88,7 @@ docker compose -f docker/compose.yaml exec -it app \
 
 - The image contains only the Rust server binary (`tdm-server`) and the built web app. It runs as uid/gid 1000, the same as the earlier Node.js image, so an existing `tdm-data` volume stays writable.
 - Data (SQLite) is stored in `/data` on the `tdm-data` volume.
-- Images are published to GHCR: `docker pull ghcr.io/teinam/database-diff-manager:latest`
+- Images are published to GHCR: `docker pull ghcr.io/teinam/database-diff:latest`. The repository was renamed, so images use this name from v0.2.2 on. The old name `ghcr.io/teinam/database-diff-manager` stops at v0.2.1: switch the image reference on servers that use it (the data volume stays the same).
 - The compose file publishes the port on `127.0.0.1` only and sets `COOKIE_SECURE=false` for direct HTTP access from this host. To expose it on a LAN, put an HTTPS reverse proxy in front, remove `COOKIE_SECURE` (default `true`), and set `TRUST_PROXY` if needed.
 - The browser runs the core as WebAssembly. The server's Content-Security-Policy allows that with `'wasm-unsafe-eval'` in `script-src`. If a proxy in front adds or replaces the policy without it, or the browser has WebAssembly turned off, the web app does not load.
 
@@ -118,7 +118,7 @@ The desktop app runs the same server and web app on one PC, in its own window. I
 
 ### Download and first launch
 
-Download the installer from the `desktop-vX.Y.Z` release on [GitHub Releases](https://github.com/TeiNam/database-diff-manager/releases). It is built from the same commit as the server release `vX.Y.Z` and is not marked as latest. The installers are not signed, so the OS warns on first launch.
+Download the installer from the `desktop-vX.Y.Z` release on [GitHub Releases](https://github.com/TeiNam/database-diff/releases). It is built from the same commit as the server release `vX.Y.Z` and is not marked as latest. The installers are not signed, so the OS warns on first launch.
 
 | OS | File | First launch |
 |---|---|---|

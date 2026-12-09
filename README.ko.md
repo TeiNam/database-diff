@@ -88,7 +88,7 @@ docker compose -f docker/compose.yaml exec -it app \
 
 - 이미지에는 Rust 서버 실행 파일(`tdm-server`)과 빌드된 웹만 들어 있습니다. 이전 Node.js 이미지와 같은 uid·gid 1000으로 실행하므로 기존 `tdm-data` 볼륨에도 그대로 씁니다.
 - 데이터(SQLite)는 `tdm-data` 볼륨의 `/data`에 저장됩니다.
-- 빌드된 이미지는 GHCR에도 올라갑니다: `docker pull ghcr.io/teinam/database-diff-manager:latest`
+- 빌드된 이미지는 GHCR에도 올라갑니다: `docker pull ghcr.io/teinam/database-diff:latest`. 레포 이름을 바꾸면서 v0.2.2부터 이 이름으로 올립니다. 예전 이름 `ghcr.io/teinam/database-diff-manager`는 v0.2.1에서 멈추므로, 그 이름을 쓰던 서버는 이미지 주소를 새 이름으로 바꾸세요(데이터 볼륨은 그대로 씁니다).
 - compose 파일은 포트를 `127.0.0.1`에만 열고, 이 호스트에서 HTTP로 직접 접속하도록 `COOKIE_SECURE=false`를 둡니다. LAN에 열려면 HTTPS 리버스 프록시를 앞에 두고 `COOKIE_SECURE`를 지운 뒤(기본 `true`), 필요하면 `TRUST_PROXY`를 설정하세요.
 - 브라우저는 core를 WebAssembly로 실행합니다. 서버의 Content-Security-Policy는 `script-src`의 `'wasm-unsafe-eval'`로 이를 허용합니다. 앞단 프록시가 이 값 없는 정책을 더하거나 바꾸면, 또는 브라우저에서 WebAssembly를 끄면 웹 화면이 뜨지 않습니다.
 
@@ -118,7 +118,7 @@ COOKIE_SECURE=false WEB_DIST=apps/web/dist cargo run --release -p tdm-server -- 
 
 ### 내려받기와 첫 실행
 
-[GitHub Releases](https://github.com/TeiNam/database-diff-manager/releases)의 `desktop-vX.Y.Z` Release에서 설치 파일을 내려받습니다. 서버판 Release `vX.Y.Z`와 같은 커밋으로 빌드하며, latest로 표시하지 않습니다. 설치 파일에 서명이 없어 처음 실행할 때 OS가 경고합니다.
+[GitHub Releases](https://github.com/TeiNam/database-diff/releases)의 `desktop-vX.Y.Z` Release에서 설치 파일을 내려받습니다. 서버판 Release `vX.Y.Z`와 같은 커밋으로 빌드하며, latest로 표시하지 않습니다. 설치 파일에 서명이 없어 처음 실행할 때 OS가 경고합니다.
 
 | OS | 파일 | 처음 실행 |
 |---|---|---|
