@@ -240,3 +240,13 @@ jobs:
         run: |
           gh release view "v${VERSION}" > /dev/null 2>&1 \
             || gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" --generate-notes
+
+  # 서버판 Release 가 생긴 뒤 같은 버전으로 데스크톱판(macOS dmg·Windows 설치 파일)을 빌드해 desktop-vX.Y.Z Release 에 올린다
+  desktop:
+    needs: [version, release]
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
