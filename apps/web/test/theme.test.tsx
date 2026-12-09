@@ -30,4 +30,30 @@ describe('useTheme', () => {
       for (const s of spies) s.mockRestore();
     }
   });
+
+  it('저장값이 없으면 시스템 설정이 바뀔 때 따라가고, 직접 고른 뒤에는 따라가지 않는다', () => {
+    const listeners = new Set<(e: MediaQueryListEvent) => void>();
+    const query = {
+      matches: false,
+      addEventListener: (_: string, fn: (e: MediaQueryListEvent) => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: (e: MediaQueryListEvent) => void) => listeners.delete(fn),
+    };
+    vi.stubGlobal('matchMedia', () => query as unknown as MediaQueryList);
+    const systemTurns = (light: boolean) => act(() => listeners.forEach((fn) => fn({ matches: light } as MediaQueryListEvent)));
+    try {
+      const { result, unmount } = renderHook(() => useTheme());
+      expect(result.current.theme).toBe('dark');
+      systemTurns(true);
+      expect(result.current.theme).toBe('light');
+      expect(document.documentElement.dataset.theme).toBe('light');
+      act(() => result.current.toggle());
+      expect(result.current.theme).toBe('dark');
+      systemTurns(true);
+      expect(result.current.theme).toBe('dark');
+      unmount();
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

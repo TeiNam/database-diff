@@ -12,6 +12,10 @@ const PREFERRED_WIDTH: f64 = 1600.0;
 const PREFERRED_HEIGHT: f64 = 1000.0;
 /// 화면이 작으면 주 모니터 작업 영역의 이 비율까지만 차지한다
 const SCREEN_FRACTION: f64 = 0.95;
+/// 창을 이보다 줄이지 못한다. 상단바는 이 너비까지 버전 선택을 줄여 오른쪽 단추(테마 등)를 남긴다.
+/// 1280×720 화면을 125% 로 쓰는 보조 모니터(논리 1024×576)로 옮겨도 화면 안에 들어가는 크기다
+const MIN_WIDTH: f64 = 900.0;
+const MIN_HEIGHT: f64 = 560.0;
 const OPEN_FAILED: &str = "창을 열지 못했습니다";
 /// 내려받기에 실패했다고 웹(AppShell)에 알리는 고정된 JS. 사용자 값을 끼우지 않는다. 이벤트 이름은 웹 `api/client.ts` 의 `DOWNLOAD_FAILED_EVENT` 다
 #[cfg(target_os = "macos")]
@@ -38,9 +42,11 @@ pub(crate) fn open(app: &AppHandle) -> Result<(), String> {
     let navigating = app.clone();
     let opening = app.clone();
     let (width, height) = initial_size(primary_work_area(app));
+    let (min_width, min_height) = min_size((width, height));
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
         .title(&app.package_info().name)
         .inner_size(width, height)
+        .min_inner_size(min_width, min_height)
         // 큰 창이 화면 밖에 걸쳐 열리지 않게 가운데에 둔다
         .center()
         // 업로드 상자의 HTML5 끌어 놓기를 웹뷰에 남긴다 (정찰 B5)
@@ -109,6 +115,11 @@ fn initial_size(work_area: Option<(f64, f64)>) -> (f64, f64) {
         PREFERRED_WIDTH.min(width * SCREEN_FRACTION),
         PREFERRED_HEIGHT.min(height * SCREEN_FRACTION),
     )
+}
+
+/// 최소 크기. 화면이 아주 작아도 처음 창보다 크게 잡지 않는다 (창이 화면 밖으로 넘치지 않게)
+fn min_size((width, height): (f64, f64)) -> (f64, f64) {
+    (MIN_WIDTH.min(width), MIN_HEIGHT.min(height))
 }
 
 fn bring_to_front(window: &WebviewWindow) -> tauri::Result<()> {
@@ -192,6 +203,13 @@ mod tests {
         assert_eq!(initial_size(Some((2560.0, 1440.0))), (1600.0, 1000.0));
         // 작업 영역의 95%
         assert_eq!(initial_size(Some((1440.0, 875.0))), (1368.0, 831.25));
+    }
+
+    #[test]
+    fn the_window_cannot_shrink_below_the_topbar_width_or_grow_past_the_first_window() {
+        assert_eq!(min_size((1600.0, 1000.0)), (900.0, 560.0));
+        // 아주 작은 화면이면 처음 창(작업 영역의 95%)이 최소 크기다
+        assert_eq!(min_size((855.0, 520.0)), (855.0, 520.0));
     }
 
     #[test]

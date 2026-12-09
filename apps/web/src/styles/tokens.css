@@ -39,4 +39,7 @@
   --topbar-h: 48px;
   --sidebar-w: 272px;
   --duration: 150ms;
+  /* 대화상자 등장: 빠르게 나와 부드럽게 멈추는 ease-out */
+  --duration-enter: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }

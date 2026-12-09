@@ -1,8 +1,22 @@
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* 데스크톱 창 전체가 고무줄처럼 밀려 상단바까지 끌려 내려가지 않게 한다 (macOS 웹뷰). 안쪽 스크롤 영역은 그대로 튕기고,
+   서버판(브라우저)은 당겨서 새로고침 등을 그대로 둔다 */
+html[data-desktop], html[data-desktop] body { overscroll-behavior: none; }
 body { background: var(--bg); color: var(--fg); font: var(--text)/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { cursor: pointer; }
+button { cursor: pointer; -webkit-user-select: none; user-select: none; }
+/* 누르는 순간 바로 반응한다 (떼는 시점이 아니라). :where 로 특이성을 0 으로 둬 모듈의 position 을 덮지 않는다 */
+:where(button:not(:disabled):active) { position: relative; transform: scale(0.97); }
+/* 줄어든 만큼(3%) 누르는 영역을 되돌린다: 가장자리를 눌렀다 제자리에서 떼도 클릭이 빠지지 않게. 누르는 동안에만 있다 */
+:where(button:not(:disabled):active)::after { content: ''; position: absolute; inset: -2%; }
+/* 데스크톱 앱은 OS 앱처럼 버튼 위에서도 화살표 커서다 (링크는 그대로 손가락) */
+[data-desktop] button { cursor: default; }
+/* 모달은 제자리에서 살짝 떠오르며 나타나고, 뒤 배경은 함께 어두워진다 */
+[role='dialog'][aria-modal='true'] { animation: dialog-in var(--duration-enter) var(--ease-out); }
+[role='presentation']:has(> [role='dialog'][aria-modal='true']) { animation: backdrop-in var(--duration) ease-out; }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@keyframes backdrop-in { from { opacity: 0; } }
 code, pre, .mono { font-family: var(--mono); }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
