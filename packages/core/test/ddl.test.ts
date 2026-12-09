@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSchemas, generateDdl, holdAllStatements, LexError, objectStatements, parseMdDump, parseSqlDump, renderDdl, type SchemaDiff } from '../src';
+import { diffSchemas, generateDdl, holdAllStatements, LexError, objectStatements, objectStatementsMany, parseMdDump, parseSqlDump, renderDdl, type SchemaDiff } from '../src';
 import { fixture, MD_SCENARIOS, mdScenario, sample, scenario, SCENARIOS, tdExport } from './helpers';
 
 describe.each(SCENARIOS)('골든: %s', (name) => {
@@ -570,6 +570,32 @@ describe('objectStatements: 객체 카드 복사 묶음 (6회차 2)', () => {
     const { statements, dependencies } = objectStatements(stmts, 'table', name);
     expect(statements).toEqual(stmts.filter((s) => s.kind === 'table' && (s.object === name || s.related?.includes(name))));
     expect(dependencies).toEqual([]);
+  });
+});
+
+// 최종 리뷰 I-1: 웹 diff 화면은 카드 묶음을 objectStatementsMany 한 번으로 받는다 — 카드마다 부르면 문장 배열 전체가 카드 수만큼 WASM 경계를 넘는다
+describe('objectStatementsMany: 카드 여러 개의 묶음을 한 번에', () => {
+  it('대상마다 objectStatements 와 같은 결과를 대상 차례로 낸다 — 여러 종류, 없는 이름, 의존 문장, 입력 문장 객체 그대로', () => {
+    const kinds = new Set<string>();
+    let dependent = 0;
+    for (const name of ['fk-type-widen', 'routines', 'card-view-fk-closure', 'card-table-proc-same-name', 'table-to-view']) {
+      const { base, target, renames } = scenario(name);
+      const stmts = generateDdl(diffSchemas(base, target, renames));
+      const targets = [
+        ...stmts.map((s) => ({ kind: s.kind, name: s.object })),
+        { kind: 'table' as const, name: 'no_such_object' },
+        { kind: 'procedure' as const, name: stmts[0].object },
+      ];
+      const many = objectStatementsMany(stmts, targets);
+      expect(many, name).toEqual(targets.map((t) => objectStatements(stmts, t.kind, t.name)));
+      expect(many.every((card) => card.statements.every((s) => stmts.includes(s))), name).toBe(true);
+      targets.forEach((t) => kinds.add(t.kind));
+      dependent += many.filter((card) => card.dependencies.length > 0).length;
+    }
+    expect([...kinds].sort()).toEqual(['function', 'procedure', 'table', 'view']);
+    expect(dependent).toBeGreaterThan(0);
+    expect(objectStatementsMany([], [{ kind: 'table', name: 't' }])).toEqual([{ statements: [], dependencies: [] }]);
+    expect(objectStatementsMany(generateDdl(diffSchemas(scenario('columns').base, scenario('columns').target)), [])).toEqual([]);
   });
 });
 

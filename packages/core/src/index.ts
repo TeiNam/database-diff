@@ -19,7 +19,7 @@ export { ApplyFailure, DigitLeadingNameError, DmsParseError, LexError, ParseErro
 export { applyScript, resolveDefaults } from './rust/apply';
 export { canonicalJson } from './rust/canonical';
 export { commentLine } from './rust/comment-text';
-export { generateDdl, objectStatements, renderDdl, statementHeader, statementText } from './rust/ddl';
+export { generateDdl, objectStatements, objectStatementsMany, renderDdl, statementHeader, statementText } from './rust/ddl';
 export { holdAllStatements } from './rust/ddl-guard';
 export { diffSchemas, routineNameKey } from './rust/diff';
 export { parseDmsMapping } from './rust/dms-mapping';

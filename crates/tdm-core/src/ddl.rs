@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::api::{read_arg, to_json};
 use crate::auto_name::renamed_fk_names;
-use crate::card_bundle::{incoming_fk_safe_tables, object_statements};
+use crate::card_bundle::{incoming_fk_safe_tables, object_statements, object_statements_many_call};
 use crate::comment_text::comment_line;
 use crate::ddl_alter::{
     StatementBody, alter, alter_statements, inherit_collation, manual_body, manual_note, sql_body,
@@ -143,6 +143,7 @@ pub fn dispatch(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> 
             Some(read_arg::<StatementBody>(name, arg(0)).map(|s| Value::String(statement_text(&s))))
         }
         "objectStatements" => Some(object_statements_call(name, arg(0), arg(1), arg(2))),
+        "objectStatementsMany" => Some(object_statements_many_call(name, arg(0), arg(1))),
         _ => None,
     }
 }

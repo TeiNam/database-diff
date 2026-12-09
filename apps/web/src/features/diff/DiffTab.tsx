@@ -1,4 +1,4 @@
-import { routineNameKey } from '@tdm/core';
+import { objectStatementsMany, routineNameKey } from '@tdm/core';
 import { useEffect, useMemo } from 'react';
 import { useFreshDiff, useVersion } from '../../api/hooks';
 import type { DiffResponse } from '../../api/types';
@@ -12,6 +12,8 @@ const historyKey = (kind: string, name: string) => `${kind}:${kind === 'function
 
 // ponytail: 가상 스크롤 대신 51번째 카드부터 본문을 접어 렌더링 비용을 줄인다. 수천 개 객체가 흔해지면 가상화로 바꾼다
 const EAGER_CARDS = 50;
+// 변경 없는 객체 카드에는 복사할 문장이 없다 (objectStatements([], …) 와 같다)
+const NO_STATEMENTS = { statements: [], dependencies: [] };
 
 function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
@@ -28,6 +30,8 @@ export function DiffTab({ data }: { data: DiffResponse }) {
   const version = useVersion(data.target.id);
   const refresh = useFreshDiff(data.base.id, data.target.id);
   const entries = useMemo(() => changedObjects(data.diff), [data.diff]);
+  // 카드마다 복사할 문장 묶음: 문장 배열을 WASM 경계로 한 번만 넘긴다 (카드마다 부르면 카드 × 문장 — 1,000 카드 첫 마운트 1.4 초)
+  const bundles = useMemo(() => objectStatementsMany(data.statements, entries.map(({ kind, name }) => ({ kind, name }))), [data.statements, entries]);
   const resetKey = `${data.base.id}:${data.target.id}`;
   const selected = ctx.obj ? objectEntry(ctx.objKind, ctx.obj, data.baseModel, data.targetModel, data.diff) : undefined;
   const objectIds = new Map((version.data?.objects ?? []).map((o) => [historyKey(o.kind, o.name), o.objectId]));
@@ -48,12 +52,12 @@ export function DiffTab({ data }: { data: DiffResponse }) {
         <span className={s.hint}>변경 객체 {entries.length}개</span>
       </div>
       {selected?.op === 'same' && (
-        <ObjectCard key={selected.key} entry={selected} resetKey={resetKey} selected mode={ctx.mode} layout={ctx.layout} defaultOpen statements={[]} refresh={refresh} historyHref={historyHref(selected.kind, selected.name)} />
+        <ObjectCard key={selected.key} entry={selected} resetKey={resetKey} selected mode={ctx.mode} layout={ctx.layout} defaultOpen own={NO_STATEMENTS} refresh={refresh} historyHref={historyHref(selected.kind, selected.name)} />
       )}
       {entries.length === 0 && <p className={s.empty}>두 버전 사이에 변경 사항이 없습니다</p>}
       {entries.map((entry, i) => (
         <ObjectCard key={entry.key} entry={entry} mode={ctx.mode} layout={ctx.layout} defaultOpen={i < EAGER_CARDS} selected={ctx.obj === entry.name && ctx.objKind === entry.kind} resetKey={resetKey}
-          statements={data.statements} refresh={refresh} historyHref={historyHref(entry.kind, entry.name)} />
+          own={bundles[i]} refresh={refresh} historyHref={historyHref(entry.kind, entry.name)} />
       ))}
     </section>
   );

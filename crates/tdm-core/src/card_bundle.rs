@@ -2,10 +2,13 @@
 //! (전체 DDL 순서의 부분 집합). TS 의 `Set<Statement>`(객체 동일성)는 입력 배열의 자리로 가른다 (조사 §5.2)
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::api::{read_arg, to_json};
 use crate::ddl::{Kind, Statement};
 use crate::diff::{Change, Op, SchemaDiff, TableDiff, has_text, routine_name_key, sorted_utf16};
+use crate::error::CoreError;
 use crate::model::{Column, Table};
 
 /// 테이블과 뷰는 같은 이름 공간을 쓴다 (함수·프로시저는 각자 별개)
@@ -135,6 +138,29 @@ pub fn object_statements(stmts: &[Statement], kind: Kind, name: &str) -> Bundle 
         indices,
         dependencies: sorted_utf16(others),
     }
+}
+
+/// objectStatementsMany 의 대상 카드 하나 (TS `{ kind, name }`, 다른 키는 읽지 않는다)
+#[derive(Debug, Deserialize)]
+struct CardTarget {
+    kind: Kind,
+    name: String,
+}
+
+/// `objectStatementsMany(stmts, targets)` (ddl.rs dispatch): 문장 배열을 한 번만 읽고 대상마다 object_statements 를 부른다 — 결과는 대상 차례다.
+/// 웹 diff 화면이 카드마다 objectStatements 를 부르면 문장 배열 전체가 카드 수만큼 경계를 넘어 카드 × 문장이 든다 (최종 리뷰 I-1)
+pub fn object_statements_many_call(
+    name: &str,
+    stmts: &Value,
+    targets: &Value,
+) -> Result<Value, CoreError> {
+    let stmts: Vec<Statement> = read_arg(name, stmts)?;
+    let targets: Vec<CardTarget> = read_arg(name, targets)?;
+    let bundles: Vec<Bundle> = targets
+        .iter()
+        .map(|t| object_statements(&stmts, t.kind, &t.name))
+        .collect();
+    to_json(name, &bundles)
 }
 
 /// 아직 고르지 않은 문장을 고르고 반복 대기열에 넣는다 (TS pick)
@@ -337,5 +363,28 @@ mod tests {
         let bundle = object_statements(&stmts, Kind::Table, "a");
         assert_eq!(bundle.indices, [0, 2]);
         assert!(bundle.dependencies.is_empty());
+    }
+
+    /// objectStatementsMany: 대상마다 objectStatements 와 같은 묶음을 대상 차례로 낸다 — 없는 이름은 빈 묶음, 대상의 다른 키는 읽지 않는다 (최종 리뷰 I-1)
+    #[test]
+    fn many_targets_match_one_call_each() {
+        let stmts = serde_json::to_value(view_case()).unwrap();
+        let targets = json!([{"kind": "view", "name": "v", "key": "x"}, {"kind": "table", "name": "nope"}, {"kind": "function", "name": "f"}]);
+        let many = object_statements_many_call("objectStatementsMany", &stmts, &targets).unwrap();
+        let one =
+            |kind, name| serde_json::to_value(object_statements(&view_case(), kind, name)).unwrap();
+        let each = [
+            one(Kind::View, "v"),
+            one(Kind::Table, "nope"),
+            one(Kind::Function, "f"),
+        ];
+        assert_eq!(many, json!(each));
+        assert_eq!(many[1], json!({"indices": [], "dependencies": []}));
+        let bad = object_statements_many_call(
+            "objectStatementsMany",
+            &stmts,
+            &json!([{"kind": "index", "name": "v"}]),
+        );
+        assert_eq!(bad.unwrap_err().kind, "Error");
     }
 }
