@@ -33,6 +33,8 @@ use tower::ServiceExt;
 #[path = "../../src/test_support.rs"]
 pub mod kat;
 
+pub mod desktop;
+
 /// 로그를 모으는 출력 (`Logger::new(buf.clone())`)
 #[derive(Clone, Default)]
 pub struct Buf(pub Arc<Mutex<Vec<u8>>>);

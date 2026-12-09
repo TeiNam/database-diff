@@ -57,18 +57,22 @@ pub async fn run(
     serve_connections(listener, app, shutdown, header_timeout).await;
     match Arc::try_unwrap(ctx) {
         Ok(ctx) => close_db(ctx.db),
-        // 연결은 모두 끝났으니 핸들러가 띄운 작업만 붙잡고 있을 수 있다. 닫지 않고 통계만 갱신한다 (프로세스가 곧 끝난다)
+        // 연결은 모두 끝났으니 핸들러가 띄운 작업(데스크톱은 기한 안에 끝나지 않은 LAN 리스너도)만 붙잡고 있을 수 있다.
+        // 닫지 않고 통계만 갱신하되, 커밋된 것을 먼저 DB 파일로 옮긴다. 통계 갱신도 WAL 에 쓰므로 끝에 한 번 더 비운다
+        // (프로세스가 곧 끝난다)
         Err(ctx) => {
             ctx.logger.log(Level::Warn, DB_STILL_IN_USE, Value::Null);
-            Ok(ctx.db.lock().execute_batch("PRAGMA optimize")?)
+            Ok(ctx.db.lock().execute_batch(
+                "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE)",
+            )?)
         }
     }
 }
 
 /// accept 루프 (Node http 서버 + Fastify close). 종료 신호가 오면 새 연결을 받지 않고, 쉬는 연결은 바로,
 /// 요청을 처리 중인 연결은 그 응답 뒤에 닫는다. 헤더를 끝내지 않는 연결은 `header_timeout` 이 끊으므로 기다림에 끝이 있다.
-/// 연결 작업이 모두 끝나 앱 사본을 놓은 뒤에 돌아온다 (그래야 DB 를 닫을 수 있다)
-async fn serve_connections(
+/// 연결 작업이 모두 끝나 앱 사본을 놓은 뒤에 돌아온다 (그래야 DB 를 닫을 수 있다). 데스크톱 LAN 리스너도 이것으로 서빙한다
+pub(crate) async fn serve_connections(
     mut listener: TcpListener,
     app: Router,
     shutdown: impl Future<Output = ()>,

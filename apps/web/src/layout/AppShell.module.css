@@ -8,3 +8,7 @@
 .body:has(.dragging) { cursor: col-resize; user-select: none; }
 .main { min-width: 0; min-height: 0; overflow: auto; background: var(--bg); }
 .loading { padding: var(--space-6); color: var(--fg-muted); }
+/* 긴 목록을 내린 채 내보내기가 실패해도 보이게 셸 알림을 스크롤 영역 맨 위에 붙여 둔다 */
+.stickyNotice { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+/* 셸 알림(내려받기 실패)의 문구와 닫기 단추를 한 줄에 둔다 */
+.notice { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }

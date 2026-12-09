@@ -320,6 +320,36 @@ fn number_checks() {
     );
 }
 
+/// 수의 `.min()`·`.max()` 는 값의 범위다 (zod gte·lte, 문구의 origin 은 number). 범위 이슈는 이어 간다
+#[test]
+fn number_min_max_bound_the_value() {
+    let port = number().int().min(1).max(65535);
+    for (input, value) in [("1", json!(1)), ("65535", json!(65535))] {
+        assert_eq!(check(&port, input), Ok(value));
+    }
+    assert_eq!(
+        fails(&port, "0"),
+        pairs(&[("", "Too small: expected number to be >=1")])
+    );
+    assert_eq!(
+        fails(&port, "65536"),
+        pairs(&[("", "Too big: expected number to be <=65535")])
+    );
+    // int 의 범위 이슈 뒤에도 max 가 돈다. int 의 타입 오류는 멈춘다
+    assert_eq!(
+        fails(&port, "1e300"),
+        pairs(&[
+            ("", "Too big: expected int to be <=9007199254740991"),
+            ("", "Too big: expected number to be <=65535"),
+        ])
+    );
+    assert_eq!(
+        fails(&port, "0.5"),
+        pairs(&[("", "Invalid input: expected int, received number")])
+    );
+    assert_eq!(fails(&number().min(1).msg("M"), "0"), pairs(&[("", "M")]));
+}
+
 /// 열거값은 JSON 따옴표를 씌워 `|` 로 잇는다. 값이 하나면 literal 문구다 (§8.1)
 #[test]
 fn enum_and_literal_messages() {

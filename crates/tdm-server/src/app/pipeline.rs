@@ -17,14 +17,15 @@ use tokio::sync::Semaphore;
 use super::headers::{node_header, parse_cookies};
 use super::router::Lookup;
 use super::uri::{parse_query, safe_decode_uri};
-use super::{ApiError, Req, Route, Shell, Target, proxy, respond};
+use super::{ApiError, Listener, Req, Route, Shell, Target, proxy, respond};
 use crate::auth::plugin::{CSRF_MESSAGE, csrf_ok, is_mutating};
 use crate::auth::session::{SESSION_COOKIE, resolve_session};
 use crate::blocking::run_limited;
+use crate::desktop::launch;
 use crate::errors::AppError;
 use crate::json_body::{BodyError, BodyKind, Json, Parsed, body_kind, is_empty_body, parse_body};
 use crate::limits::JSON_BODY_LIMIT;
-use crate::repos::users::User;
+use crate::repos::users::{User, get_user};
 use crate::server::Level;
 use crate::static_files::{self, Sent};
 use crate::time::now_ms;
@@ -107,11 +108,15 @@ pub(crate) async fn handle(shell: Arc<Shell>, request: Request) -> Response {
     response
 }
 
-/// pino req 직렬화: 값이 없는 version·host 는 빠진다
+/// pino req 직렬화: 값이 없는 version·host 는 빠진다. 데스크톱 로컬 리스너는 창을 여는 주소의 쿼리(실행 토큰)를 적지 않는다
 fn log_incoming(shell: &Shell, ex: &Exchange, remote_port: u16) {
     let mut req = Map::new();
     req.insert("method".into(), ex.method.as_str().into());
-    req.insert("url".into(), ex.raw_url.as_str().into());
+    let url = match shell.listener {
+        Listener::DesktopLocal(_) => launch::loggable_url(&ex.raw_url),
+        Listener::Server | Listener::DesktopLan(_) => &ex.raw_url,
+    };
+    req.insert("url".into(), url.into());
     if let Some(version) = node_header(&ex.headers, "accept-version") {
         req.insert("version".into(), version.into());
     }
@@ -168,19 +173,23 @@ fn api_route(found: Option<&(Target, Json)>) -> Option<&Route> {
     }
 }
 
-/// onRequest(CSRF → 세션 → 라우트 권한) → 본문 → preValidation. 404 도 CSRF·세션·본문·서로게이트 검사를 거친다
+/// onRequest(CSRF → 세션 → 라우트 권한) → 본문 → preValidation. 404 도 CSRF·세션·본문·서로게이트 검사를 거친다.
+/// 데스크톱 로컬 리스너는 CSRF 앞에서 Host 와 실행 토큰 쿠키를 본다 (판정 D3)
 async fn prepare(
     shell: &Shell,
     ex: &Exchange,
     found: Option<&(Target, Json)>,
     body: Body,
 ) -> Result<Prepared, ApiError> {
-    if is_mutating(&ex.method) && !csrf_ok(&ex.headers) {
-        return Err(AppError::new(StatusCode::FORBIDDEN, CSRF_MESSAGE).into());
-    }
     let cookies = node_header(&ex.headers, "cookie")
         .map(|cookie| parse_cookies(&cookie))
         .unwrap_or_default();
+    if let Listener::DesktopLocal(state) = &shell.listener {
+        launch::admit(state, &ex.headers, &cookies, &ex.raw_url)?;
+    }
+    if is_mutating(&ex.method) && !csrf_ok(&ex.headers) {
+        return Err(AppError::new(StatusCode::FORBIDDEN, CSRF_MESSAGE).into());
+    }
     let user = current_user(shell, &cookies)?;
     let route = api_route(found);
     for guard in route.map_or(&[][..], |route| route.guards.as_slice()) {
@@ -197,8 +206,12 @@ async fn prepare(
     })
 }
 
-/// `tdm_session` 쿠키(같은 이름이면 처음 것)가 비지 않았을 때만 세션을 찾는다
+/// `tdm_session` 쿠키(같은 이름이면 처음 것)가 비지 않았을 때만 세션을 찾는다.
+/// 데스크톱 로컬 창은 세션을 보지 않고 늘 로컬 사용자다. LAN 에는 admin 신원이 없다 (판정 D14)
 fn current_user(shell: &Shell, cookies: &[(String, String)]) -> Result<Option<User>, ApiError> {
+    if let Listener::DesktopLocal(state) = &shell.listener {
+        return Ok(get_user(&shell.ctx.db.lock(), state.local_user_id)?);
+    }
     let token = cookies
         .iter()
         .find(|(name, _)| name == SESSION_COOKIE)
@@ -208,12 +221,9 @@ fn current_user(shell: &Shell, cookies: &[(String, String)]) -> Result<Option<Us
         return Ok(None);
     };
     let ttl_ms = shell.ctx.session_ttl_ms();
-    Ok(resolve_session(
-        &shell.ctx.db.lock(),
-        token,
-        ttl_ms,
-        now_ms(),
-    )?)
+    let user = resolve_session(&shell.ctx.db.lock(), token, ttl_ms, now_ms())?;
+    let is_lan = matches!(shell.listener, Listener::DesktopLan(_));
+    Ok(user.filter(|user| !(is_lan && user.is_admin())))
 }
 
 /// 본문 단계 (handle-request.js·content-type-parser.js). multipart 는 읽지 않고 라우트에 넘긴다
@@ -304,6 +314,7 @@ async fn dispatch(
                 user: prepared.user,
                 ip: ex.ip,
                 request_id: ex.request_id,
+                listener: shell.listener.clone(),
                 cookies: prepared.cookies,
                 is_multipart: prepared.multipart.is_some(),
                 multipart: prepared.multipart,

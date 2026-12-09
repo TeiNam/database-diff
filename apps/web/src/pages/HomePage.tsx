@@ -25,8 +25,8 @@ function DatabaseList() {
   const [exportIds, setExportIds] = useState<number[]>();
   const [isImporting, setIsImporting] = useState(false);
   const list = tree.data ?? [];
-  const onDelete = (id: number, name: string) => {
-    if (!confirmByName('Database', name)) return;
+  const onDelete = async (id: number, name: string) => {
+    if (!(await confirmByName('Database', name))) return;
     remove.reset();
     remove.mutate({ id, confirmName: name });
   };

@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use crate::app::{ApiError, AppContext, RateLimitRule, Req, Scope, json_reply};
+use crate::app::{ApiError, AppContext, Listener, RateLimitRule, Req, Scope, json_reply};
 use crate::auth::password::{dummy_hash, verify_password_limited};
 use crate::auth::plugin::{Guard, require_login};
 use crate::auth::session::{
@@ -16,7 +16,7 @@ use crate::auth::session::{
 use crate::db::connection::with_tx;
 use crate::errors::AppError;
 use crate::json_body::Json;
-use crate::repos::users::{User, find_login_candidate};
+use crate::repos::users::{LOCAL_PASSWORD_HASH, LoginCandidate, User, find_login_candidate};
 use crate::time::now_ms;
 use crate::validate::{object, parse, string};
 
@@ -34,10 +34,12 @@ pub const LOGIN_RATE_LIMIT: RateLimitRule = RateLimitRule {
     key: login_rate_key,
 };
 
-/// routes/auth.ts `authRoutes` (`/api/auth`)
+/// routes/auth.ts `authRoutes` (`/api/auth`). 데스크톱 로컬 창은 늘 로컬 사용자라 로그인·로그아웃이 없다
 pub fn routes(scope: &mut Scope<'_>) {
-    scope.post("/login", login).rate_limit(LOGIN_RATE_LIMIT);
-    scope.post("/logout", logout);
+    if !matches!(scope.listener(), Listener::DesktopLocal(_)) {
+        scope.post("/login", login).rate_limit(LOGIN_RATE_LIMIT);
+        scope.post("/logout", logout);
+    }
     scope.get("/me", me).guard(Guard::Login);
 }
 
@@ -67,10 +69,24 @@ async fn login(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
             .to_owned()
     };
     let (username, password) = (text("username"), text("password"));
-    // 비밀번호 칸을 기다리는 동안(대기열 한도 없음) 파싱한 본문을 쥐고 있지 않게 필요한 두 값만 남기고 버린다
+    // LAN 의 admin 은 검증을 그대로 돌린 뒤 틀린 계정과 같은 401 이다 (판정 D14). LAN 은 평문 HTTP 라 Secure 를 붙이지 않는다
+    let is_lan = matches!(req.listener, Listener::DesktopLan(_));
+    // 비밀번호 칸을 기다리는 동안(대기열 한도 없음) 파싱한 본문을 쥐고 있지 않게 필요한 값만 남기고 버린다
     drop((body, req));
-    let (user, token) = login_user(&ctx, &username, &password, verify_password_limited).await?;
-    let cookie = session_cookie(&token, ctx.config.cookie_secure)?;
+    let may_log_in: fn(&User) -> bool = if is_lan {
+        |user| !user.is_admin()
+    } else {
+        |_| true
+    };
+    let (user, token) = login_user_if(
+        &ctx,
+        &username,
+        &password,
+        verify_password_limited,
+        may_log_in,
+    )
+    .await?;
+    let cookie = session_cookie(&token, ctx.config.cookie_secure && !is_lan)?;
     let mut response = json_reply(user.public());
     response.headers_mut().append(header::SET_COOKIE, cookie);
     Ok(response)
@@ -88,12 +104,30 @@ where
     F: FnOnce(String, String) -> Fut,
     Fut: Future<Output = Result<bool, Box<dyn Error + Send + Sync>>>,
 {
-    let candidate = find_login_candidate(&ctx.db.lock(), username)?;
+    login_user_if(ctx, username, password, verify, |_| true).await
+}
+
+/// [`login_user`] 에 `may_log_in` 이 거짓인 사용자를 더 막는다: 검증은 그대로 돌리고 틀린 계정과 같은 401 이다.
+/// 데스크톱 로컬 사용자(판정 D13)는 없는 사용자처럼 dummy 해시와 비교한다(로그인할 수 없고 걸리는 시간도 같다)
+pub async fn login_user_if<F, Fut>(
+    ctx: &AppContext,
+    username: &str,
+    password: &str,
+    verify: F,
+    may_log_in: fn(&User) -> bool,
+) -> Result<(User, String), ApiError>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<bool, Box<dyn Error + Send + Sync>>>,
+{
+    let candidate = find_login_candidate(&ctx.db.lock(), username)?
+        .filter(|c| c.password_hash != LOCAL_PASSWORD_HASH);
     let stored = candidate
         .as_ref()
         .map_or_else(|| dummy_hash().to_owned(), |c| c.password_hash.clone());
     let valid = verify(password.to_owned(), stored).await?;
-    let Some(candidate) = candidate.filter(|c| valid && !c.user.disabled) else {
+    let allowed = |c: &LoginCandidate| valid && !c.user.disabled && may_log_in(&c.user);
+    let Some(candidate) = candidate.filter(allowed) else {
         return Err(login_failed());
     };
     let now = now_ms();
@@ -143,8 +177,13 @@ async fn logout(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
     Ok(response)
 }
 
+/// 데스크톱 로컬 창에만 `desktop: { lanOn }` 이 붙는다. 서버판·LAN 에는 그 키가 아예 없다
 async fn me(_ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
-    Ok(json_reply(require_login(req.user.as_ref())?.public()))
+    let mut body = require_login(req.user.as_ref())?.public();
+    if let Listener::DesktopLocal(state) = &req.listener {
+        body["desktop"] = json!({"lanOn": state.lan_status().on});
+    }
+    Ok(json_reply(body))
 }
 
 #[cfg(test)]

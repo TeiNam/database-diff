@@ -5,6 +5,7 @@
 ![WebAssembly](https://img.shields.io/badge/WebAssembly-wasm32-654FF0.svg)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB.svg)
 ![axum](https://img.shields.io/badge/axum-0.8-000000.svg)
+![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
@@ -61,7 +62,7 @@ ALTER 문 몇 개 때문에 실제 DB에 적용하고 td-export로 다시 뽑는
 
 ## 내보내기·가져오기
 
-이 도구가 설치된 두 곳 사이에서 Database를 옮깁니다. 예를 들어 운영 서버에서 프로젝트 현장의 임시 설치본으로 옮겨 작업한 뒤 다시 가져옵니다. admin이나 dba가 Database 하나 이상을 `.tdm` 파일(암호로 암호화한 SQLite 파일)로 내보내고, 반대편에서 가져옵니다. 데스크톱 버전은 계획 중이며 아직 없습니다.
+이 도구가 설치된 두 곳 사이에서 Database를 옮깁니다. 예를 들어 운영 서버에서 프로젝트 현장의 임시 설치본으로 옮겨 작업한 뒤 다시 가져옵니다. admin이나 dba가 Database 하나 이상을 `.tdm` 파일(암호로 암호화한 SQLite 파일)로 내보내고, 반대편에서 가져옵니다. [데스크톱 앱](#데스크톱-앱)도 같은 파일을 씁니다.
 
 | 항목 | 내용 |
 |---|---|
@@ -110,6 +111,44 @@ COOKIE_SECURE=false WEB_DIST=apps/web/dist cargo run --release -p tdm-server -- 
 루트 스크립트(`npm run build`, `npm test`, `npm run typecheck`, `npm run dev:web`)는 WebAssembly를 먼저 빌드합니다(`npm run build:wasm`). `npm test -w @tdm/core` 같은 워크스페이스 스크립트를 돌리기 전에는 `npm run build:wasm`을 직접 실행하세요.
 
 환경변수(`HOST`, `PORT`, `DATA_DIR`, `COOKIE_SECURE`, `WEB_DIST`, `TRUST_PROXY`)와 API 목록은 [crates/tdm-server/README.ko.md](crates/tdm-server/README.ko.md)에 있습니다.
+
+## 데스크톱 앱
+
+데스크톱 앱은 같은 서버와 웹을 PC 한 대에서 자체 창으로 실행합니다. Docker나 Node.js가 필요 없고 로그인하지 않습니다. 창은 늘 `127.0.0.1`의 로컬 admin으로 열립니다. 데이터는 그 PC에 남습니다([데이터 폴더](#데이터-폴더) 참고). [서버를 켜 둔](#서버-켜기) 동안에는 같은 네트워크의 동료도 쓸 수 있습니다.
+
+### 내려받기와 첫 실행
+
+[GitHub Releases](https://github.com/TeiNam/database-diff-manager/releases)의 `desktop-vX.Y.Z` Release에서 설치 파일을 내려받습니다. 서버판 Release `vX.Y.Z`와 같은 커밋으로 빌드하며, latest로 표시하지 않습니다. 설치 파일에 서명이 없어 처음 실행할 때 OS가 경고합니다.
+
+| OS | 파일 | 처음 실행 |
+|---|---|---|
+| macOS 13+ (Apple Silicon) | `tdm-desktop-X.Y.Z-macos-arm64.dmg` | dmg를 열고 **Database Diff**를 응용 프로그램(Applications) 폴더로 끌어 놓습니다. 처음에는 macOS가 열지 않습니다. 경고를 닫고 **시스템 설정 > 개인정보 보호 및 보안**에서 Database Diff 안내 옆의 **그래도 열기**를 누르세요(열려고 한 뒤 약 1시간 동안 보입니다). 또는 `xattr -dr com.apple.quarantine "/Applications/Database Diff.app"`을 한 번 실행합니다 |
+| Windows 10/11 (x64) | `tdm-desktop-X.Y.Z-windows-x64-setup.exe` | SmartScreen의 **Windows의 PC 보호** 창에서 **추가 정보**를 누른 뒤 **실행**을 누릅니다. 스마트 앱 컨트롤(Smart App Control)이 켜진 PC에서는 설치 파일이 막히고, 앱별로 허용할 방법이 없습니다. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없습니다 |
+
+Windows 앱에는 Microsoft Edge WebView2 런타임이 필요합니다. Windows 11과 업데이트된 대부분의 Windows 10에는 이미 있고, 없으면 설치 파일이 내려받습니다(인터넷 연결 필요). 인터넷이 안 되는 PC에서는 먼저 [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/)의 **Evergreen Standalone Installer**(x64)로 WebView2를 설치하세요.
+
+### 서버 켜기
+
+서버를 켜기 전에는 이 PC에서만 앱에 접속할 수 있습니다. 네트워크에 공유하려면 상단의 **서버**를 누르고 포트(기본 3000)를 정한 뒤 **켜기**를 누릅니다. 켜지면 네트워크 인터페이스마다 접속 주소가 보입니다. 다른 사람은 **계정 관리**에서 만든 계정으로 로그인합니다. 계정 관리는 서버가 켜져 있을 때만 상단에 보입니다. 여기서 admin 계정은 만들 수 없고, admin은 네트워크로 로그인할 수 없습니다.
+
+> **위험**: 서버는 암호화되지 않은 HTTP를 씁니다. 같은 네트워크의 누구나 로그인 화면에 접속할 수 있고, 로그인 비밀번호·세션 쿠키·`.tdm` 파일 암호·DDL이 암호화되지 않은 채 오가므로 네트워크의 다른 사람이 볼 수 있습니다. 믿을 수 있는 네트워크에서만 켜세요.
+
+- 앱은 늘 서버가 꺼진 채로 시작합니다. 서버를 끄거나 앱을 끝내면 포트가 닫히고 모든 사람이 로그아웃됩니다.
+- 서버가 켜져 있으면 창을 닫아도 앱이 메뉴 막대(macOS)나 알림 영역(Windows)에 남고, **열기**·**서버 끄기**·**종료** 메뉴가 있습니다. 서버가 꺼져 있으면 창을 닫을 때 앱도 끝납니다. 창이 없을 때 **서버 끄기**를 눌러도 앱이 끝납니다.
+- 방화벽: 서버를 처음 켤 때 Windows Defender 방화벽이 앱을 허용할지 묻습니다. 개인 네트워크에서 허용하세요. 관리자 권한이 필요하고, 회사 정책이 막을 수 있습니다. macOS는 방화벽이 켜져 있을 때만 묻고, 업데이트한 뒤 다시 물을 수 있습니다. 서버가 꺼져 있는 동안에는 `127.0.0.1`에만 열어 두므로 확인 창이 뜨지 않습니다.
+
+### 데이터 폴더
+
+| OS | 폴더 |
+|---|---|
+| macOS | `~/Library/Application Support/io.github.teinam.database-diff-manager/` |
+| Windows | `%LOCALAPPDATA%\io.github.teinam.database-diff-manager\` |
+
+폴더에는 데이터베이스(`tdm.db`), 설정(`desktop.json`: 서버 포트와 로컬 포트), 로그(`logs/`)가 있습니다. 데이터를 백업하려면 앱을 끝낸 뒤 `tdm.db`를 복사하고, `tdm.db-wal`·`tdm.db-shm`이 있으면 함께 복사하세요. 최근 변경이 `tdm.db-wal`에 남아 있을 수 있습니다. 데스크톱 앱에는 백업 명령이 없습니다.
+
+앱이 뜨지 않으면 `<데이터 폴더>/logs/tdm.<UTC 날짜>.log`를 보세요. 로그 파일 날짜는 UTC입니다. 날마다 UTC 0시에 새 파일을 만들고 최근 7개만 남깁니다.
+
+macOS에서는 앱에서 내려받은 파일을 묻지 않고 다운로드 폴더에 저장하고, 같은 이름의 파일이 있으면 이름에 ` (1)` 같은 번호를 붙입니다.
 
 ## 백업
 
@@ -164,6 +203,7 @@ Schema·Database 삭제는 이름을 직접 입력해야 진행되며, 그 아�
 | `crates/` | Rust core(`tdm-core`)와 WebAssembly 바인딩(`tdm-core-wasm`). `npm run build:wasm`이 `packages/core`에 넣음 |
 | `crates/tdm-server` | Rust API 서버(axum + SQLite), 인증, 업로드, 빌드된 웹 서빙. `tdm-core`를 직접 부름 — [README](crates/tdm-server/README.ko.md) |
 | `apps/web` | React 화면 (트리, GitHub 스타일 diff, DDL, 업로드, 이력, 계정) |
+| `apps/desktop` | Tauri 데스크톱 앱. `tdm-server`와 웹을 창 하나에서 돌리고 트레이·데이터 폴더를 맡음. 따로 둔 Cargo workspace(`src-tauri`) — [데스크톱 앱](#데스크톱-앱) |
 | `docker/` | Dockerfile, compose.yaml |
 
 ## 개발
@@ -184,6 +224,8 @@ npm run test:mysql -w @tdm/core   # 생성 DDL과 ALTER 적용 결과를 MySQL 8
 `main` 브랜치에 푸시할 때마다 GitHub Actions가 타입 검사·테스트·빌드를 거친 뒤 제품 버전을 계산하고, `linux/amd64` 이미지를 한 번 띄워 healthy가 되는지 확인한 다음 그 버전을 붙인 Docker 이미지(`linux/amd64`, `linux/arm64`)를 GHCR에 올리고, 마지막에 `vX.Y.N` 태그와 GitHub Release를 만듭니다. 같은 커밋을 다시 실행하면 그 커밋의 태그를 재사용하고, `latest`는 그 커밋이 아직 `main`의 HEAD일 때만 옮깁니다. `X.Y` 이미지 태그는 그 버전이 원격 `vX.Y.*` 태그 중 가장 큰 패치일 때만 옮기고, `X.Y.Z`와 짧은 SHA 태그는 항상 올립니다. 원격의 `vX.Y.Z` 태그가 다른 커밋을 가리키면(실패한 잡만 재실행하는 사이 다른 커밋이 그 버전을 먼저 출시한 경우) image·release 잡이 push 전에 실패하니, 워크플로 전체를 다시 실행해 버전을 새로 계산하세요. 다른 브랜치에서 `workflow_dispatch`로 실행하면 테스트만 돕니다. 문서(`*.md`, `docs/`)만 바뀐 푸시에는 실행하지 않습니다.
 
 **버전 규칙**: `major.minor`는 `apps/web/package.json`에서 가져오고, 패치 번호는 같은 `vX.Y.*` 태그 중 가장 큰 값 + 1입니다(처음은 0). 계산은 `scripts/next-version.mjs`가 합니다. 마이너·메이저를 올리려면 `apps/web/package.json`의 version을 바꾸면 됩니다. 상단·푸터에 보이는 버전은 빌드 때 넣은 값(`APP_VERSION`)이고, 로컬 빌드는 git 태그로 정합니다(`scripts/local-version.mjs`). 태그가 붙은 커밋이면 `0.1.2`, 태그 뒤로 커밋이 3개 더 있으면 `0.1.2-dev+3.44e9b27`(커밋하지 않은 변경이 있으면 끝에 `.dirty`), git이나 태그가 없으면(예: 로컬 `docker compose` 빌드) `<package.json 버전>-dev`로 표시됩니다. `v*` 태그를 직접 푸시하면(형식은 `vX.Y.Z`) 새 버전을 만들지 않고 그 태그 버전으로 이미지를 빌드하며, Release가 없으면 만듭니다.
+
+**데스크톱 앱**: `docker` 워크플로가 `main`(또는 푸시한 `v*` 태그)에서 서버판 Release를 만든 뒤 같은 버전으로 `desktop` 워크플로를 부르므로, 서버판을 릴리즈할 때마다 데스크톱판도 함께 릴리즈됩니다. `desktop` 워크플로는 웹을 한 번 빌드하고, 데스크톱 crate의 `cargo fmt --check`·clippy·테스트를 돌린 뒤(루트 workspace에 들어 있지 않음), macOS dmg는 `macos-26`에서, Windows 설치 파일은 `windows-latest`에서 빌드합니다. 두 파일은 `desktop-vX.Y.Z` Release에 올리고, 이 Release는 latest로 두지 않습니다. 다시 실행하면 파일을 바꿔 올립니다. 직접 실행(`workflow_dispatch`)할 수도 있습니다. `main`에서는 그 커밋의 `vX.Y.Z` 태그로 버전을 정하고(태그가 없으면 실패합니다), 다른 브랜치나 태그에서는 버전 `0.0.0`으로 빌드해 워크플로 아티팩트로만 남깁니다.
 
 ---
 

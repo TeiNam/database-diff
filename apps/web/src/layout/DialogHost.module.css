@@ -1,0 +1,5 @@
+/* 확인창은 문구 한두 줄이라 다른 대화상자(760px)보다 좁다 */
+.dialog { width: min(440px, calc(100% - 32px)); }
+.form { display: grid; gap: var(--space-3); }
+/* 문구 안의 줄바꿈(\n)을 그대로 보인다 */
+.message { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }

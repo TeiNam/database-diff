@@ -1,11 +1,11 @@
 import { diffSchemas } from '@tdm/core';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { DiffResponse } from '../src/api/types';
 import { MigrationTab } from '../src/features/migration/MigrationTab';
 import { asIsModel, fixtureFlow, toBeModel } from './dms-fixture';
-import { mockApi, renderWithProviders } from './render';
+import { answerDialog, mockApi, renderWithProviders } from './render';
 
 const meta = (id: number, schemaId: number, schemaName: string) => ({
   id, schemaId, schemaName, databaseId: 1, databaseName: 'db', versionNo: 1, sourceFormat: 'sql' as const,
@@ -137,10 +137,13 @@ describe('MigrationTab: 매핑 있음', () => {
     const list = await screen.findByRole('table', { name: '전환 매핑 리비전' });
     expect(within(list).getAllByRole('columnheader').at(-1)).toHaveTextContent('동작');
     expect(within(list).getAllByRole('link', { name: '원본' })[1]).toHaveAttribute('href', '/api/migrations/4/source');
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     await user.click(within(list).getByRole('button', { name: 'r2 삭제' }));
+    expect(await screen.findByRole('dialog', { name: '전환 매핑 r2을(를) 삭제할까요? 최신 리비전을 지우면 바로 이전 리비전이 적용됩니다.' })).toBeInTheDocument();
+    await answerDialog(user, '취소');
+    expect(calls.some((c) => c.init.method === 'DELETE')).toBe(false);
+    await user.click(within(list).getByRole('button', { name: 'r2 삭제' }));
+    await answerDialog(user, '확인');
     await waitFor(() => expect(calls.some((c) => c.url === '/api/migrations/5' && c.init.method === 'DELETE')).toBe(true));
-    confirm.mockRestore();
   });
 
   it('리비전 목록: dba 는 삭제할 수 있고 viewer 는 원본만 받는다', async () => {

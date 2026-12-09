@@ -7,6 +7,8 @@ export class ApiError extends Error {
 }
 
 export const UNAUTHORIZED_EVENT = 'tdm:unauthorized';
+// 데스크톱 macOS 셸이 내려받기에 실패하면 창에 보낸다 (apps/desktop/src-tauri/src/window.rs 의 DOWNLOAD_FAILED_SCRIPT)
+export const DOWNLOAD_FAILED_EVENT = 'tdm:download-failed';
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export async function api<T>(path: string, init: { method?: string; json?: unknown; form?: FormData } = {}): Promise<T> {

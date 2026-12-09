@@ -1,11 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { HistoryPage } from '../src/pages/HistoryPage';
 import { HomePage } from '../src/pages/HomePage';
 import { ObjectHistoryPage } from '../src/pages/ObjectHistoryPage';
 import { UsersPage } from '../src/pages/UsersPage';
-import { mockApi, renderWithProviders } from './render';
+import { answerDialog, mockApi, renderWithProviders } from './render';
 
 const VERSIONS = [
   { id: 12, versionNo: 2, uploadedAt: '2026-10-02T09:00:00Z', uploadedBy: 'admin', note: '컬럼 추가', sourceFormat: 'md', sourceFilename: 'shop(db).md', changedObjects: 1 },
@@ -16,45 +16,48 @@ const DBA = { '/api/auth/me': { id: 3, username: 'park', role: 'dba' } };
 
 describe('HistoryPage', () => {
   it('버전 표·비교 링크·원본 다운로드·삭제(admin)', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const calls = mockApi({ ...ADMIN, '/api/schemas/7': { id: 7, name: 'shop', databaseId: 1, databaseName: 'db' }, '/api/schemas/7/versions': VERSIONS, 'DELETE /api/versions/12': { ok: true } });
     renderWithProviders(<HistoryPage />, { route: '/db/1/schema/7/history', path: '/db/:dbId/schema/:schemaId/history' });
     const row = (await screen.findByText('v2')).closest('tr')!;
     expect(within(row).getByText('컬럼 추가')).toBeInTheDocument();
     expect(within(row).getByRole('link', { name: 'v1과 비교' })).toHaveAttribute('href', '/db/1/schema/7?base=11&target=12');
     expect(within(row).getByRole('link', { name: '원본' })).toHaveAttribute('href', '/api/versions/12/source');
-    await userEvent.setup().click(within(row).getByRole('button', { name: 'v2 삭제' }));
+    const user = userEvent.setup();
+    await user.click(within(row).getByRole('button', { name: 'v2 삭제' }));
+    await answerDialog(user, '확인');
     await waitFor(() => expect(calls.some((c) => c.init.method === 'DELETE' && c.url === '/api/versions/12')).toBe(true));
   });
 
   it('Schema 삭제는 이름이 맞을 때만 요청하고, 끝나면 홈으로 이동한다', async () => {
-    const prompt = vi.spyOn(window, 'prompt').mockReturnValueOnce('wrong').mockReturnValueOnce('shop');
-    vi.spyOn(window, 'alert').mockImplementation(() => undefined);
     const calls = mockApi({ ...ADMIN, '/api/schemas/7': { id: 7, name: 'shop', databaseId: 1, databaseName: 'db' }, '/api/schemas/7/versions': VERSIONS, 'DELETE /api/schemas/7': { ok: true } });
     renderWithProviders(<HistoryPage />, { route: '/db/1/schema/7/history', path: '/db/:dbId/schema/:schemaId/history' });
     const user = userEvent.setup();
     const button = await screen.findByRole('button', { name: 'Schema 삭제' });
     expect(screen.getByRole('button', { name: 'Database 삭제' })).toBeInTheDocument();
     await user.click(button);
+    await answerDialog(user, '확인', 'wrong');
+    expect(await screen.findByRole('dialog', { name: '이름이 일치하지 않아 삭제하지 않았습니다' })).toBeInTheDocument();
+    await answerDialog(user, '확인');
     expect(calls.some((c) => c.init.method === 'DELETE')).toBe(false);
     await user.click(button);
+    await answerDialog(user, '확인', 'shop');
     // 홈('/')으로 이동하면 이 라우트(:schemaId/history)를 벗어나 페이지가 사라진다
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Schema 삭제' })).not.toBeInTheDocument());
     const del = calls.find((c) => c.init.method === 'DELETE')!;
     expect([del.url, del.init.body]).toEqual(['/api/schemas/7', JSON.stringify({ confirmName: 'shop' })]);
-    expect(prompt).toHaveBeenCalledTimes(2);
   });
 
   it('이름 앞뒤 공백은 무시하고, 새 삭제를 시작하면 이전 삭제의 오류를 지운다', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValueOnce(' shop ').mockReturnValueOnce('db  ');
     const fail = (error: string) => () => new Response(JSON.stringify({ error }), { status: 409, headers: { 'content-type': 'application/json' } });
     const calls = mockApi({ ...ADMIN, '/api/schemas/7': { id: 7, name: 'shop', databaseId: 1, databaseName: 'db' }, '/api/schemas/7/versions': VERSIONS,
       'DELETE /api/schemas/7': fail('스키마 삭제 실패'), 'DELETE /api/databases/1': fail('DB 삭제 실패') });
     renderWithProviders(<HistoryPage />, { route: '/db/1/schema/7/history', path: '/db/:dbId/schema/:schemaId/history' });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Schema 삭제' }));
+    await answerDialog(user, '확인', ' shop ');
     expect(await screen.findByText('스키마 삭제 실패')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Database 삭제' }));
+    await answerDialog(user, '확인', 'db  ');
     expect(await screen.findByText('DB 삭제 실패')).toBeInTheDocument();
     expect(screen.queryByText('스키마 삭제 실패')).not.toBeInTheDocument();
     expect(calls.filter((c) => c.init.method === 'DELETE').map((c) => c.init.body)).toEqual([JSON.stringify({ confirmName: 'shop' }), JSON.stringify({ confirmName: 'db' })]);
@@ -85,8 +88,6 @@ const TREE = [
 
 describe('HomePage', () => {
   it('admin 은 Database 목록에서 Schema 가 없는 Database 도 이름 확인 후 삭제한다', async () => {
-    const prompt = vi.spyOn(window, 'prompt').mockReturnValueOnce('wrong').mockReturnValueOnce(' stg-db-01 ');
-    vi.spyOn(window, 'alert').mockImplementation(() => undefined);
     const calls = mockApi({ ...ADMIN, '/api/tree': TREE, 'DELETE /api/databases/2': { ok: true } });
     renderWithProviders(<HomePage />);
     const table = await screen.findByRole('table', { name: 'Database 목록' });
@@ -95,12 +96,15 @@ describe('HomePage', () => {
     expect(within(within(table).getByText('prod-db-01').closest('tr')!).getByText('2')).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(within(row).getByRole('button', { name: 'stg-db-01 삭제' }));
+    await answerDialog(user, '확인', 'wrong');
+    expect(await screen.findByRole('dialog', { name: '이름이 일치하지 않아 삭제하지 않았습니다' })).toBeInTheDocument();
+    await answerDialog(user, '확인');
     expect(calls.some((c) => c.init.method === 'DELETE')).toBe(false);
     await user.click(within(row).getByRole('button', { name: 'stg-db-01 삭제' }));
+    await answerDialog(user, '확인', ' stg-db-01 ');
     await waitFor(() => expect(calls.some((c) => c.init.method === 'DELETE')).toBe(true));
     const del = calls.find((c) => c.init.method === 'DELETE')!;
     expect([del.url, del.init.body]).toEqual(['/api/databases/2', JSON.stringify({ confirmName: 'stg-db-01' })]);
-    expect(prompt).toHaveBeenCalledTimes(2);
   });
 
   it('dba 도 Database 목록에서 삭제할 수 있다', async () => {
@@ -215,11 +219,12 @@ describe('UsersPage', () => {
   });
 
   it('10자 미만 비밀번호 재설정은 API를 호출하지 않고 오류를 보여 준다', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('short');
     const calls = mockApi({ ...ADMIN, '/api/users': [{ id: 2, username: 'kim', role: 'viewer', disabled: false, createdAt: '' }] });
     renderWithProviders(<UsersPage />);
     const row = (await screen.findByText('kim')).closest('tr')!;
-    await userEvent.setup().click(within(row).getByRole('button', { name: 'kim 비밀번호 재설정' }));
+    const user = userEvent.setup();
+    await user.click(within(row).getByRole('button', { name: 'kim 비밀번호 재설정' }));
+    await answerDialog(user, '확인', 'short');
     expect(await screen.findByText('비밀번호는 10자 이상이어야 합니다')).toBeInTheDocument();
     expect(calls.some((c) => c.init.method === 'PATCH')).toBe(false);
   });

@@ -70,6 +70,12 @@ pub fn delete_session(conn: &Connection, token: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// 모든 세션을 지운다. 데스크톱판은 앱 시작·종료 때와 LAN 을 끌 때 부른다 (3단계 계획 Global Constraints)
+pub fn delete_all_sessions(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM sessions", [])?;
+    Ok(())
+}
+
 /// 만료된 세션을 지운다 (ISO 문자열 비교)
 pub fn purge_expired_sessions(conn: &Connection, now_ms: i64) -> rusqlite::Result<()> {
     conn.execute(

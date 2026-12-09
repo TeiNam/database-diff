@@ -1,0 +1,163 @@
+# 데스크톱판(Tauri) 빌드·릴리즈 (3단계 계획 Task 5, 정찰 B9). docker.yml 이 서버판 Release 를 만든 뒤 workflow_call 로 부르고(version 을 넘김),
+# 손으로 workflow_dispatch 해도 된다.
+# main 에서 돌리면 이 커밋의 서버판 태그(vX.Y.Z, docker.yml 이 만든다)와 같은 버전으로 macOS dmg·Windows 설치 파일을 빌드해
+# desktop-vX.Y.Z Release 에 올린다. 그 Release 는 latest 로 두지 않는다 (latest 는 서버판 Release 다).
+# 다른 브랜치는 버전 0.0.0 으로 빌드해 아티팩트로만 남긴다 (Release 를 만들지 않는다).
+# desktop-v* 태그는 docker.yml 의 tags: ['v*'] 와 next-version.mjs 의 vX.Y.Z 규칙에 걸리지 않는다
+name: desktop
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: 서버판 버전 X.Y.Z (docker.yml 이 넘긴다. 이 커밋에 vX.Y.Z 태그가 이미 있다)
+        type: string
+        required: true
+
+# 기본은 읽기 전용. 쓰기 권한은 release 잡에서만 올린다
+permissions:
+  contents: read
+
+# wasm-bindgen CLI: docker.yml 과 같다 (crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판과 함께 바꾼다)
+env:
+  WASM_BINDGEN_VERSION: '0.2.130'
+  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: v
+        name: 버전 정하기 (main 은 이 커밋의 서버판 태그, 다른 브랜치는 0.0.0)
+        env:
+          CALLER_VERSION: ${{ inputs.version }}
+        run: |
+          # docker.yml 이 부르면 그 버전을 그대로 쓴다 (태그 푸시로 돈 경우도 포함)
+          if [ -n "${CALLER_VERSION}" ]; then
+            echo "version=${CALLER_VERSION}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${GITHUB_REF}" != refs/heads/main ]; then
+            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 한 커밋에 여럿이면 가장 큰 것 (next-version.mjs 와 같다). 없어도 pipefail 로 여기서 끝나지 않게 || true
+          tag="$(git tag --points-at "${GITHUB_SHA}" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [ -z "${tag}" ]; then
+            echo "::error::서버판 태그(vX.Y.Z)가 이 커밋에 있어야 합니다"
+            exit 1
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  # 웹 빌드는 한 번만 한다. 데스크톱 잡이 OS 마다 wasm-bindgen CLI 를 받지 않아도 된다
+  web:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
+      - name: Rust 툴체인 · wasm-bindgen 준비
+        run: |
+          rustup toolchain install --no-self-update
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
+      - run: npm ci
+      # 화면에 보이는 버전도 앱 버전과 같게 한다 (CI 는 APP_VERSION 을 넘긴다, apps/web/vite.config.ts)
+      - run: npm run build
+        env:
+          APP_VERSION: ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: apps/web/dist
+          if-no-files-found: error
+
+  build:
+    needs: [version, web]
+    strategy:
+      # Windows 는 이 잡이 처음 빌드한다. 한쪽이 실패해도 다른 쪽 결과를 본다
+      fail-fast: false
+      matrix:
+        include:
+          # built: tauri-bundler 가 만드는 이름 (정찰 B9) → asset: 올릴 이름 (productName 의 공백을 뺀다)
+          - os: macos-26
+            bundle: dmg
+            built: dmg/Database Diff_${{ needs.version.outputs.version }}_aarch64.dmg
+            asset: tdm-desktop-${{ needs.version.outputs.version }}-macos-arm64.dmg
+          - os: windows-latest
+            bundle: nsis
+            built: nsis/Database Diff_${{ needs.version.outputs.version }}_x64-setup.exe
+            asset: tdm-desktop-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+    runs-on: ${{ matrix.os }}
+    # Windows 에서도 bash 로 돌린다 (--config 의 따옴표, mv)
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      # tauri.conf.json 의 bundle.resources 가 이 폴더를 넣는다. 데스크톱 crate 의 build.rs 도 컴파일 때 이 폴더가 있어야 하므로 test·clippy 보다 먼저 받는다
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: apps/web/dist
+      - name: Rust 툴체인 준비
+        run: rustup toolchain install --no-self-update
+      # Tauri CLI(apps/desktop 의 @tauri-apps/cli)
+      - run: npm ci
+      # 데스크톱 crate 는 루트 workspace 밖이라 루트 fmt·clippy·test 가 보지 않는다 (판정 D12)
+      - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
+      - run: cargo clippy --locked --all-targets --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+      - run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: 설치 파일 빌드 (${{ matrix.bundle }})
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npx tauri build --bundles ${{ matrix.bundle }} --config "{\"version\":\"${VERSION}\"}"
+      - run: mv "apps/desktop/src-tauri/target/release/bundle/${{ matrix.built }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.bundle }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  # 재실행해도 된다: Release 가 있으면 만들지 않고, 파일은 --clobber 로 덮어쓴다
+  release:
+    needs: [version, build]
+    if: github.ref == 'refs/heads/main' || inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          path: assets
+          merge-multiple: true
+      - name: Release 만들기 (이미 있으면 건너뜀) · 설치 파일 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tag="desktop-v${VERSION}"
+          gh release view "${tag}" > /dev/null 2>&1 \
+            || gh release create "${tag}" --target "${GITHUB_SHA}" --title "${tag}" --latest=false \
+              --notes "Desktop app for server v${VERSION} (unsigned). See https://github.com/${GITHUB_REPOSITORY}#desktop-app"
+          gh release upload "${tag}" assets/* --clobber

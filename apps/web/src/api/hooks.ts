@@ -2,7 +2,7 @@ import type { RenameMapping } from '@tdm/core';
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api, ApiError } from './client';
-import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
+import type { AlterDefaultsSuggestion, AlterRequest, AlterResponse, DesktopServer, Derivation, DiffResponse, ImportChoice, ImportReport, Me, MigrationFlowResponse, MigrationMeta, MigrationUploadInput, MigrationUploadResult, ObjectHistory, Role, SchemaInfo, TreeDatabase, UploadMeta, UploadResult, User, VersionDetail, VersionSummary } from './types';
 
 export const queryKeys = {
   me: ['me'] as const,
@@ -14,10 +14,16 @@ export const queryKeys = {
   alterDefaults: (id?: number) => ['alter-defaults', id] as const,
   diff: (base?: number, target?: number) => ['diff', base, target] as const,
   users: ['users'] as const,
+  desktopServer: ['desktop-server'] as const,
   objectHistory: (id?: number) => ['object-history', id] as const,
   migrationFlow: (base?: number, target?: number) => ['migration-flow', base, target] as const,
   migrations: (from?: number, to?: number) => ['migrations', from, to] as const,
 };
+
+// 데스크톱에서 LAN 이 켜져 있는 동안 me 와 서버 대화상자의 상태를 다시 읽는 주기. 트레이(창 밖)가 LAN 을 끄면 상단바·계정 관리·
+// 열린 서버 대화상자가 따라 바뀐다.
+// 트레이는 끄기만 하고 켜기는 서버 대화상자의 PUT 으로만 되므로, 꺼져 있을 때와 서버판(desktop 없음)에서는 다시 읽지 않는다
+export const LAN_STATUS_POLL_MS = 5_000;
 
 export function useMe() {
   return useQuery({
@@ -27,6 +33,7 @@ export function useMe() {
       throw e;
     }),
     staleTime: 60_000,
+    refetchInterval: (query) => (query.state.data?.desktop?.lanOn ? LAN_STATUS_POLL_MS : false),
   });
 }
 
@@ -216,6 +223,32 @@ export function usePatchUser() {
   return useMutation({
     mutationFn: ({ id, ...patch }: { id: number; role?: Role; disabled?: boolean; password?: string }) => api<User>(`/users/${id}`, { method: 'PATCH', json: patch }),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.users }),
+  });
+}
+
+// 데스크톱 앱 창에서만 있는 API 다 (LAN·서버판에는 없다). 켜져 있는 동안 다시 읽어 트레이로 끈 것을 대화상자도 따른다
+export const useDesktopServer = () =>
+  useQuery({
+    queryKey: queryKeys.desktopServer,
+    queryFn: () => api<DesktopServer>('/desktop/server'),
+    refetchInterval: (query) => (query.state.data?.on ? LAN_STATUS_POLL_MS : false),
+  });
+
+export function useSetDesktopServer() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { on: boolean; port?: number }) => api<DesktopServer>('/desktop/server', { method: 'PUT', json: body }),
+    // 응답은 GET 과 같은 모양이다
+    onSuccess: (server) => client.setQueryData(queryKeys.desktopServer, server),
+    // 실패해도 서버 상태는 바뀌었을 수 있다(LAN 을 열고 그 뒤에 실패 등). 대화상자도 실제 상태를 다시 읽는다
+    onError: () => {
+      client.invalidateQueries({ queryKey: queryKeys.desktopServer });
+    },
+    // 결과와 상관없이 상단바(me.desktop.lanOn)와 계정 관리(users)가 실제 LAN 상태를 따르게 다시 읽는다
+    onSettled: () => {
+      client.invalidateQueries({ queryKey: queryKeys.me });
+      client.invalidateQueries({ queryKey: queryKeys.users });
+    },
   });
 }
 

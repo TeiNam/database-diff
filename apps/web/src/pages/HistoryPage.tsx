@@ -4,6 +4,7 @@ import { useDeleteDatabase, useDeleteSchema, useDeleteVersion, useDerivation, us
 import { AlterDialog } from '../features/alter/AlterDialog';
 import { positive } from '../hooks/useSchemaContext';
 import { confirmByName } from '../lib/confirm-name';
+import { askConfirm } from '../lib/dialogs';
 import { formatDateTime } from '../lib/format';
 import { canEdit } from '../lib/roles';
 import s from './Page.module.css';
@@ -24,8 +25,8 @@ export function HistoryPage() {
   const info = schema.data;
   // 대화상자는 연 스키마의 것이다. 주소가 다른 스키마로 바뀌면 닫아, 보고 있는 스키마와 다른 스키마의 버전에 저장하지 않게 한다
   if (alterFor !== undefined && alterFor !== schemaId) setAlterFor(undefined);
-  const confirmDelete = (target: typeof removeSchema, id: number, label: string, name: string) => {
-    if (!confirmByName(label, name)) return;
+  const confirmDelete = async (target: typeof removeSchema, id: number, label: string, name: string) => {
+    if (!(await confirmByName(label, name))) return;
     // 같은 오류 영역을 쓰므로 이전 삭제의 실패 메시지를 지운다
     removeSchema.reset();
     removeDatabase.reset();
@@ -79,7 +80,7 @@ export function HistoryPage() {
                         <a className={s.btn} href={`/api/versions/${v.id}/source`} download>원본</a>
                         {isEditor && (
                           <button type="button" className={`${s.btn} ${s.danger}`} aria-label={`v${v.versionNo} 삭제`} disabled={remove.isPending}
-                            onClick={() => window.confirm(`v${v.versionNo}을(를) 삭제할까요? 다른 버전에는 영향이 없습니다.`) && remove.mutate(v.id, { onSuccess: () => closeScriptOf(v.id) })}>
+                            onClick={async () => { if (await askConfirm(`v${v.versionNo}을(를) 삭제할까요? 다른 버전에는 영향이 없습니다.`)) remove.mutate(v.id, { onSuccess: () => closeScriptOf(v.id) }); }}>
                             삭제
                           </button>
                         )}

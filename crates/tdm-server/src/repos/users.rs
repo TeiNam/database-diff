@@ -18,6 +18,9 @@ const UNIQUE_ERRCODES: [c_int; 3] = [
 ];
 const LAST_ADMIN: &str = "마지막 관리자는 강등하거나 비활성화할 수 없습니다";
 
+/// 데스크톱 로컬 사용자의 password_hash (판정 D13). scrypt 형식이 아니라 어떤 비밀번호로도 맞지 않는다. 로컬 사용자는 이 표시로 찾는다
+pub const LOCAL_PASSWORD_HASH: &str = "!local";
+
 /// repos/users.ts `User`. role 은 `admin`·`dba`·`viewer` 가운데 하나다 (CHECK 제약)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct User {
@@ -131,6 +134,16 @@ pub fn get_user(conn: &Connection, id: i64) -> rusqlite::Result<Option<User>> {
         &format!("SELECT {COLUMNS} FROM users WHERE id = ?"),
         [id],
         |row| user_from_row(row, 0),
+    )
+    .optional()
+}
+
+/// 로컬 사용자 ([`LOCAL_PASSWORD_HASH`] 인 사용자 가운데 먼저 만든 것)
+pub fn find_local_user_id(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT id FROM users WHERE password_hash = ? ORDER BY id LIMIT 1",
+        [LOCAL_PASSWORD_HASH],
+        |row| row.get(0),
     )
     .optional()
 }
