@@ -1,0 +1,420 @@
+//! PostgreSQL 덤프(td-export SQL)용 lexer 와 문장 나누기. MySQL lexer 와 별개다.
+//! 위치는 모두 바이트 단위이고, `tokens()` 는 입력의 모든 바이트를 빈틈없이 덮는다.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    Comment,
+    Statement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanItem {
+    pub kind: ItemKind,
+    pub text: String,
+    /// 첫 글자의 1-기준 줄 번호
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scan {
+    pub items: Vec<ScanItem>,
+    /// 문자열·인용 식별자·달러 인용·블록 주석 안에서 입력이 끝났다
+    pub unterminated: bool,
+    /// 마지막 문장이 `;` 없이 끝났다
+    pub cut: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKind {
+    Word,
+    QuotedIdent,
+    String,
+    DollarString,
+    Number,
+    Punct,
+    Operator,
+    Comment,
+    Space,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub start: usize,
+    pub end: usize,
+}
+
+const OPERATOR_CHARS: &[u8] = b"+-*/<>=~!@#%^&|`?:";
+
+fn is_word_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+}
+
+fn is_word_part(b: u8) -> bool {
+    is_word_start(b) || b.is_ascii_digit() || b == b'$'
+}
+
+/// `'` 로 시작하는 문자열의 끝(exclusive)과 닫혔는지. `escapes` 면 `\x` 를 건너뛴다 (E'…')
+fn scan_quoted(b: &[u8], open: usize, quote: u8, escapes: bool) -> (usize, bool) {
+    let mut i = open + 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if escapes => i += 2,
+            c if c == quote => {
+                if b.get(i + 1) == Some(&quote) {
+                    i += 2;
+                } else {
+                    return (i + 1, true);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    (b.len(), false)
+}
+
+/// `$$` 또는 `$tag$` 여는 표지의 길이. `$1` 같은 것은 None
+fn dollar_tag_len(b: &[u8], at: usize) -> Option<usize> {
+    let mut i = at + 1;
+    if b.get(i) == Some(&b'$') {
+        return Some(2);
+    }
+    if !b
+        .get(i)
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+    {
+        return None;
+    }
+    while b
+        .get(i)
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    {
+        i += 1;
+    }
+    (b.get(i) == Some(&b'$')).then_some(i + 1 - at)
+}
+
+fn scan_block_comment(b: &[u8], at: usize) -> (usize, bool) {
+    let mut depth = 0usize;
+    let mut i = at;
+    while i < b.len() {
+        if b[i..].starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else if b[i..].starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return (i, true);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    (b.len(), false)
+}
+
+fn scan_number(b: &[u8], at: usize) -> usize {
+    let digits = |mut i: usize| {
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    let mut i = digits(at);
+    if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        i = digits(i + 1);
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(b.get(i + 1), Some(b'+' | b'-')));
+        if b.get(i + 1 + sign).is_some_and(u8::is_ascii_digit) {
+            i = digits(i + 1 + sign);
+        }
+    }
+    i
+}
+
+fn scan_operator(b: &[u8], at: usize) -> usize {
+    let mut i = at;
+    while i < b.len() && OPERATOR_CHARS.contains(&b[i]) {
+        // 연산자 문자열 속에서도 주석 시작은 연산자가 아니다
+        if i > at && (b[i..].starts_with(b"--") || b[i..].starts_with(b"/*")) {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// 토큰으로 나누고, 닫히지 않은 채 끝났는지 함께 돌려준다
+fn lex(s: &str) -> (Vec<Token>, bool) {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut unterminated = false;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let (kind, end) = if c.is_ascii_whitespace() {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            (TokenKind::Space, j)
+        } else if b[i..].starts_with(b"--") {
+            let j = b[i..]
+                .iter()
+                .position(|&x| x == b'\n')
+                .map_or(b.len(), |p| i + p);
+            (TokenKind::Comment, j)
+        } else if b[i..].starts_with(b"/*") {
+            let (j, closed) = scan_block_comment(b, i);
+            unterminated |= !closed;
+            (TokenKind::Comment, j)
+        } else if c == b'\'' {
+            let (j, closed) = scan_quoted(b, i, b'\'', false);
+            unterminated |= !closed;
+            (TokenKind::String, j)
+        } else if matches!(c, b'e' | b'E') && b.get(i + 1) == Some(&b'\'') {
+            let (j, closed) = scan_quoted(b, i + 1, b'\'', true);
+            unterminated |= !closed;
+            (TokenKind::String, j)
+        } else if c == b'"' {
+            let (j, closed) = scan_quoted(b, i, b'"', false);
+            unterminated |= !closed;
+            (TokenKind::QuotedIdent, j)
+        } else if c == b'$'
+            && let Some(n) = dollar_tag_len(b, i)
+        {
+            let tag = &b[i..i + n];
+            match b[i + n..].windows(n).position(|w| w == tag) {
+                Some(p) => (TokenKind::DollarString, i + n + p + n),
+                None => {
+                    unterminated = true;
+                    (TokenKind::DollarString, b.len())
+                }
+            }
+        } else if c == b'$' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let mut j = i + 1;
+            while b.get(j).is_some_and(u8::is_ascii_digit) {
+                j += 1;
+            }
+            (TokenKind::Number, j)
+        } else if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
+            // `.5` 는 앞의 `.` 을 소수점으로 읽는다
+            let j = if c == b'.' {
+                scan_number(b, i + 1)
+            } else {
+                scan_number(b, i)
+            };
+            (TokenKind::Number, j)
+        } else if is_word_start(c) {
+            let mut j = i + 1;
+            while j < b.len() && is_word_part(b[j]) {
+                j += 1;
+            }
+            (TokenKind::Word, j)
+        } else if matches!(c, b'(' | b')' | b'[' | b']' | b',' | b';' | b'.') {
+            (TokenKind::Punct, i + 1)
+        } else if OPERATOR_CHARS.contains(&c) {
+            (TokenKind::Operator, scan_operator(b, i))
+        } else {
+            // 그 밖의 글자(`{` `\` `$` 홀로 등)는 한 글자 연산자로 둔다
+            (TokenKind::Operator, i + 1)
+        };
+        out.push(Token {
+            kind,
+            start: i,
+            end,
+        });
+        i = end;
+    }
+    (out, unterminated)
+}
+
+/// 입력의 모든 바이트를 덮는 토큰열 (Space·Comment 포함)
+pub fn tokens(s: &str) -> Vec<Token> {
+    lex(s).0
+}
+
+fn line_at(s: &str, pos: usize) -> usize {
+    s.as_bytes()[..pos].iter().filter(|&&c| c == b'\n').count() + 1
+}
+
+/// 최상위 주석과 `;` 로 끝나는 문장으로 나눈다
+pub fn scan(text: &str) -> Scan {
+    let (toks, unterminated) = lex(text);
+    let mut items = Vec::new();
+    let mut open: Option<usize> = None; // 열린 문장의 시작 바이트
+    let mut cut = false;
+    for t in &toks {
+        match (open, t.kind) {
+            (None, TokenKind::Space) => {}
+            (None, TokenKind::Comment) => items.push(ScanItem {
+                kind: ItemKind::Comment,
+                text: text[t.start..t.end].to_string(),
+                line: line_at(text, t.start),
+            }),
+            (None, _) => {
+                if is_semicolon(text, t) {
+                    // 빈 문장 `;` 도 문장으로 낸다
+                    items.push(statement(text, t.start, t.end));
+                } else {
+                    open = Some(t.start);
+                }
+            }
+            (Some(start), _) if is_semicolon(text, t) => {
+                items.push(statement(text, start, t.end));
+                open = None;
+            }
+            (Some(_), _) => {}
+        }
+    }
+    if let Some(start) = open {
+        // 뒤따르는 공백·주석은 문장이 아니므로 떼어 낸다
+        let end = toks
+            .iter()
+            .rev()
+            .find(|t| t.start >= start && !matches!(t.kind, TokenKind::Space | TokenKind::Comment))
+            .map_or(text.len(), |t| t.end);
+        items.push(statement(text, start, end));
+        cut = true;
+    }
+    Scan {
+        items,
+        unterminated,
+        cut,
+    }
+}
+
+fn is_semicolon(text: &str, t: &Token) -> bool {
+    t.kind == TokenKind::Punct && &text[t.start..t.end] == ";"
+}
+
+fn statement(text: &str, start: usize, end: usize) -> ScanItem {
+    ScanItem {
+        kind: ItemKind::Statement,
+        text: text[start..end].to_string(),
+        line: line_at(text, start),
+    }
+}
+
+/// 괄호 깊이 0 의 `,` 로 나누고 각 조각을 trim 한다
+pub fn split_top_level(s: &str) -> Vec<String> {
+    if s.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut from = 0;
+    for t in tokens(s) {
+        if t.kind != TokenKind::Punct {
+            continue;
+        }
+        match &s[t.start..t.end] {
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth = depth.saturating_sub(1),
+            "," if depth == 0 => {
+                parts.push(s[from..t.start].trim().to_string());
+                from = t.end;
+            }
+            _ => {}
+        }
+    }
+    parts.push(s[from..].trim().to_string());
+    parts
+}
+
+/// 깊이 0·인용 밖에서 단어 하나인 `keyword` 가 처음 나오는 바이트 위치 (대소문자 무시)
+pub fn find_top_level_keyword(s: &str, keyword: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for t in tokens(s) {
+        let piece = &s[t.start..t.end];
+        match t.kind {
+            TokenKind::Punct if piece == "(" || piece == "[" => depth += 1,
+            TokenKind::Punct if piece == ")" || piece == "]" => depth = depth.saturating_sub(1),
+            TokenKind::Word if depth == 0 && piece.eq_ignore_ascii_case(keyword) => {
+                return Some(t.start);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 앞의 식별자 하나와 소비한 바이트 수. 따옴표 없는 것은 소문자로 접는다
+pub fn read_ident(s: &str) -> Option<(String, usize)> {
+    let b = s.as_bytes();
+    match b.first()? {
+        b'"' => {
+            let (end, closed) = scan_quoted(b, 0, b'"', false);
+            closed.then(|| (s[1..end - 1].replace("\"\"", "\""), end))
+        }
+        &c if is_word_start(c) => {
+            let end = b.iter().position(|&x| !is_word_part(x)).unwrap_or(b.len());
+            Some((s[..end].to_lowercase(), end))
+        }
+        _ => None,
+    }
+}
+
+/// `[schema.]name` 을 읽는다
+pub fn read_qualified(s: &str) -> Option<(Option<String>, String, usize)> {
+    let (first, n) = read_ident(s)?;
+    if s.as_bytes().get(n) == Some(&b'.')
+        && let Some((second, m)) = read_ident(&s[n + 1..])
+    {
+        return Some((Some(first), second, n + 1 + m));
+    }
+    Some((None, first, n))
+}
+
+pub fn quote_ident(s: &str) -> String {
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+pub fn quote_literal(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// `'…'` 또는 `E'…'` 하나를 값으로 푼다. 뒤에 다른 것이 붙었거나 모르는 이스케이프면 None
+pub fn unquote_literal(s: &str) -> Option<String> {
+    let (body, is_e) = match s.strip_prefix(['e', 'E']) {
+        Some(rest) => (rest, true),
+        None => (s, false),
+    };
+    let b = body.as_bytes();
+    if b.first() != Some(&b'\'') {
+        return None;
+    }
+    let (end, closed) = scan_quoted(b, 0, b'\'', is_e);
+    if !closed || end != b.len() {
+        return None;
+    }
+    let inner = body[1..end - 1].replace("''", "'");
+    if !is_e {
+        return Some(inner);
+    }
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        out.push(match chars.next()? {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            // 8·16진수·유니코드 이스케이프는 다루지 않는다
+            'x' | 'u' | 'U' | '0'..='7' => return None,
+            other => other,
+        });
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests;
