@@ -247,6 +247,8 @@ fn drops_of(absent: &[AbsenceDrop], kind: Kind, name: &str) -> bool {
                 Kind::View => a.kind == AbsenceKind::View,
                 Kind::Function => a.kind == AbsenceKind::Function,
                 Kind::Procedure => a.kind == AbsenceKind::Procedure,
+                // MySQL 부재 목록에 없는 PG 종류
+                Kind::MaterializedView | Kind::Sequence | Kind::Type | Kind::Extension => false,
             }
     })
 }
@@ -672,7 +674,12 @@ fn guard(stmts: &[Statement], tables: &Conflicts, views: &Conflicts) -> Vec<Stat
         match st.kind {
             Kind::Table => st.names().iter().filter_map(|n| tables.get(n)).collect(),
             Kind::View => views.get(&st.object).into_iter().collect(),
-            Kind::Function | Kind::Procedure => vec![],
+            Kind::Function
+            | Kind::Procedure
+            | Kind::MaterializedView
+            | Kind::Sequence
+            | Kind::Type
+            | Kind::Extension => vec![],
         }
     };
     let guarded = stmts.iter().map(|st| {

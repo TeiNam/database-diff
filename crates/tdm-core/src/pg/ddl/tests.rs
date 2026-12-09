@@ -1,0 +1,233 @@
+//! PG DDL 시험. 시나리오는 `packages/core/test/fixtures/pg-scenarios/<이름>/` 의 base.sql·target.sql(td-export 형식,
+//! 끝 표시가 있으면 complete)·renames.json 으로 만든 DDL 을 expected.sql 과 바이트 비교한다 (MySQL ddl/tests.rs 방식).
+//! expected.sql 은 `UPDATE_EXPECTED=1` 로 돌릴 때만 다시 쓴다
+use std::fs;
+
+use super::generate_pg_ddl;
+use crate::ddl::{Kind, Statement, render_ddl, statement_header};
+use crate::diff::{Change, Op, RenameMapping};
+use crate::pg::diff::{PgTableDiff, diff_pg_schemas};
+use crate::pg::model::PgSchemaModel;
+use crate::pg::parse::parse_pg_dump;
+
+const ROOT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../packages/core/test/fixtures/pg-scenarios"
+);
+const SCENARIO_COUNT: usize = 27;
+const MANUAL_HEAD: &str = "-- [수동 확인 필요] ";
+
+fn read(name: &str, file: &str) -> Option<String> {
+    fs::read_to_string(format!("{ROOT}/{name}/{file}")).ok()
+}
+
+fn model(name: &str, file: &str) -> PgSchemaModel {
+    let text = read(name, file).unwrap_or_else(|| panic!("{name}/{file} 없음"));
+    let parsed = parse_pg_dump(&text);
+    assert!(
+        parsed.warnings.is_empty(),
+        "{name}/{file}: {:#?}",
+        parsed.warnings
+    );
+    parsed.model
+}
+
+fn statements(name: &str) -> Vec<Statement> {
+    let renames: Vec<RenameMapping> = read(name, "renames.json")
+        .map(|text| serde_json::from_str(&text).unwrap())
+        .unwrap_or_default();
+    let diff = diff_pg_schemas(
+        &model(name, "base.sql"),
+        &model(name, "target.sql"),
+        &renames,
+    );
+    assert!(
+        diff.ignored_renames.is_empty(),
+        "{name}: {:?}",
+        diff.ignored_renames
+    );
+    generate_pg_ddl(&diff)
+}
+
+fn find<'a>(stmts: &'a [Statement], sql: &str) -> &'a Statement {
+    (stmts.iter())
+        .find(|st| st.body.sql.contains(sql))
+        .unwrap_or_else(|| panic!("{sql} 없음: {stmts:#?}"))
+}
+
+fn is_manual(st: &Statement) -> bool {
+    st.body.comment && st.body.sql.starts_with(MANUAL_HEAD)
+}
+
+#[test]
+fn pg_scenarios_match_expected_sql() {
+    let mut names: Vec<String> = fs::read_dir(ROOT)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), SCENARIO_COUNT, "{names:?}");
+    let update = std::env::var("UPDATE_EXPECTED").is_ok_and(|v| v == "1");
+    let failed: Vec<&String> = (names.iter())
+        .filter(|name| {
+            let ddl = render_ddl(&statements(name), false);
+            if update {
+                fs::write(format!("{ROOT}/{name}/expected.sql"), &ddl).unwrap();
+            }
+            read(name, "expected.sql").as_deref() != Some(ddl.as_str())
+        })
+        .collect();
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// 끝 표시 없는 TARGET 에서는 없어진 컬럼의 DROP 이 수동 확인 + evidenceHold, 끝 표시가 있으면 실행 문장이다
+#[test]
+fn absence_drop_waits_for_complete_target() {
+    let held = statements("drop-column-held");
+    let st = find(&held, "DROP COLUMN \"c\"");
+    assert!(is_manual(st), "{st:#?}");
+    assert_eq!(st.evidence_hold, Some(true));
+    assert!(
+        st.body
+            .sql
+            .contains("TARGET 이 완전한 덤프인지 확인할 수 없음: td-export 0.1.59 이하"),
+        "{}",
+        st.body.sql
+    );
+    let complete = statements("drop-column-complete");
+    let st = find(&complete, "DROP COLUMN \"c\"");
+    assert_eq!(st.body.sql, "ALTER TABLE \"s\".\"t\" DROP COLUMN \"c\"");
+    assert!(!st.body.comment && st.evidence_hold.is_none());
+    assert_eq!(
+        (st.object.as_str(), st.kind, st.op),
+        ("t", Kind::Table, Op::Modify)
+    );
+}
+
+/// 따옴표 밖 `\` 가 든 기본값은 수동이고, 같은 타입 변경 묶음(DROP DEFAULT·TYPE·SET DEFAULT)도 수동이다. 묶음 밖 문장은 그대로 실행한다
+#[test]
+fn backslash_default_holds_its_bundle() {
+    let stmts = statements("guard-backslash-in-default");
+    for sql in ["DROP DEFAULT", "TYPE bigint", "SET DEFAULT 0 \\! echo x"] {
+        let st = find(&stmts, sql);
+        assert!(is_manual(st), "{sql}: {st:#?}");
+    }
+    let add = find(&stmts, "ADD COLUMN \"memo\" text");
+    assert!(!add.body.comment, "{add:#?}");
+}
+
+#[test]
+fn routine_statement_turns_off_body_check() {
+    let stmts = statements("function-body-replace");
+    let st = find(&stmts, "CREATE OR REPLACE FUNCTION s.f(p integer)");
+    assert!(
+        st.body
+            .sql
+            .starts_with("SET check_function_bodies = false;\nCREATE OR REPLACE FUNCTION"),
+        "{}",
+        st.body.sql
+    );
+    assert_eq!((st.kind, st.op), (Kind::Function, Op::Modify));
+    assert_eq!(st.object, "f(integer)");
+}
+
+/// MV 를 만들 때마다(새것·재생성) 인덱스·코멘트 뒤에 따로 된 REFRESH 문장을 낸다
+#[test]
+fn materialized_views_are_refreshed_after_create() {
+    let stmts = statements("mv-recreate-refreshes");
+    let refresh = (stmts.iter())
+        .filter(|st| st.body.sql.starts_with("REFRESH MATERIALIZED VIEW"))
+        .map(|st| (st.object.as_str(), st.kind, st.op))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refresh,
+        [
+            ("m", Kind::MaterializedView, Op::Modify),
+            ("m2", Kind::MaterializedView, Op::Modify)
+        ]
+    );
+    let at = |sql: &str| stmts.iter().position(|st| st.body.sql.starts_with(sql));
+    assert!(at("COMMENT ON MATERIALIZED VIEW") < at("REFRESH MATERIALIZED VIEW \"s\".\"m\""));
+}
+
+/// FK 문장은 참조 테이블을 fk_drops·fk_adds 로, 뷰 생성 문장은 읽는 같은 스키마 테이블·뷰를 reads 로 싣는다
+#[test]
+fn card_metadata_names_referenced_objects() {
+    let fk = statements("fk-on-delete-change");
+    let drop = find(&fk, "DROP CONSTRAINT \"c_p_id_fkey\"");
+    assert_eq!(drop.fk_drops.as_deref(), Some(&["p".to_owned()][..]));
+    let add = find(&fk, "ADD CONSTRAINT \"c_p_id_fkey\"");
+    assert_eq!(add.fk_adds.as_deref(), Some(&["p".to_owned()][..]));
+    let views = statements("view-change-recreates-dependents");
+    let create = find(&views, "CREATE VIEW \"s\".\"v2\"");
+    assert_eq!(create.reads.as_deref(), Some(&["v1".to_owned()][..]));
+}
+
+/// 머리 주석과 JSON 의 PG 종류 글자 (MySQL 종류는 그대로)
+#[test]
+fn pg_kinds_have_snake_case_names() {
+    let kinds = [
+        (Kind::Table, "table"),
+        (Kind::View, "view"),
+        (Kind::Function, "function"),
+        (Kind::Procedure, "procedure"),
+        (Kind::MaterializedView, "materialized_view"),
+        (Kind::Sequence, "sequence"),
+        (Kind::Type, "type"),
+        (Kind::Extension, "extension"),
+    ];
+    for (kind, text) in kinds {
+        assert_eq!(serde_json::to_value(kind).unwrap(), text);
+        assert_eq!(kind.as_str(), text);
+        assert_eq!(serde_json::from_value::<Kind>(text.into()).unwrap(), kind);
+    }
+    assert_eq!(
+        statement_header(Op::Modify, Kind::MaterializedView, "m"),
+        "-- [~] MATERIALIZED VIEW m"
+    );
+}
+
+/// PG18 `NOT NULL … NO INHERIT` 변경(T5 의 컬럼 필드 `notNullNoInherit`)은 자동으로 만들지 않는다
+#[test]
+fn no_inherit_change_is_manual() {
+    let base = model("not-null-set-and-drop", "base.sql");
+    let target = model("not-null-set-and-drop", "target.sql");
+    let diff = diff_pg_schemas(&base, &target, &[]);
+    let table = (base.tables.first()).unwrap();
+    let column = (table.columns.iter()).find(|c| c.name == "a").unwrap();
+    let change = Change {
+        op: Op::Modify,
+        name: column.name.clone(),
+        old_name: None,
+        from: Some(column.clone()),
+        to: Some(crate::pg::model::PgColumn {
+            not_null_no_inherit: true,
+            ..column.clone()
+        }),
+        fields: vec!["notNullNoInherit".to_owned()],
+    };
+    let tables = vec![PgTableDiff {
+        op: Op::Modify,
+        name: table.name.clone(),
+        old_name: None,
+        from: Some(table.clone()),
+        to: Some(table.clone()),
+        fields: vec![],
+        columns: vec![change],
+        constraints: vec![],
+        indexes: vec![],
+        partitions: vec![],
+    }];
+    let stmts = generate_pg_ddl(&crate::pg::diff::PgSchemaDiff { tables, ..diff });
+    let held: Vec<&Statement> = stmts.iter().filter(|st| is_manual(st)).collect();
+    assert_eq!(held.len(), 1, "{stmts:#?}");
+    assert!(
+        held[0]
+            .body
+            .sql
+            .contains("NOT NULL 의 NO INHERIT 변경은 자동으로 만들지 않습니다"),
+        "{:#?}",
+        held[0]
+    );
+    assert_eq!(held[0].object, "t");
+}

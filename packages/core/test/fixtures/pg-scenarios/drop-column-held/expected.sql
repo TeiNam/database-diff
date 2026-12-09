@@ -1,0 +1,3 @@
+-- [~] TABLE t
+-- [수동 확인 필요] TARGET 이 완전한 덤프인지 확인할 수 없음: td-export 0.1.59 이하의 PostgreSQL 정의서에는 끝 표시가 없어 끝까지 내보냈는지 확인할 수 없습니다 — 끝 표시(/\* PostgreSQL database dump complete *\/)를 쓰는 td-export 로 다시 내보내면 DROP 문장을 SQL 로 냅니다
+-- ALTER TABLE "s"."t" DROP COLUMN "c"

@@ -11,7 +11,7 @@ use super::lexer::{quote_ident, quote_literal};
 use super::model::*;
 use crate::model::literal;
 
-fn qualified(schema: &str, name: &str) -> String {
+pub(crate) fn qualified(schema: &str, name: &str) -> String {
     format!("{}.{}", quote_ident(schema), quote_ident(name))
 }
 
@@ -80,7 +80,7 @@ fn comment_statements<'a>(
 }
 
 /// 컬럼 줄: 타입 → COLLATE → NOT NULL → identity → 생성식|DEFAULT (td-export 순서, pg_dump 와 반대)
-fn column_line(c: &PgColumn) -> String {
+pub(crate) fn column_line(c: &PgColumn) -> String {
     let not_null = c.not_null.then(|| {
         let name = c
             .not_null_name
@@ -109,7 +109,7 @@ fn column_line(c: &PgColumn) -> String {
     ])
 }
 
-fn identity_clause(id: &PgIdentity) -> String {
+pub(crate) fn identity_clause(id: &PgIdentity) -> String {
     let kind = if id.always { "ALWAYS" } else { "BY DEFAULT" };
     let sequence = match (&id.sequence_name, &id.options) {
         (Some(name), Some(options)) => format!(" (SEQUENCE NAME {name} {options})"),
@@ -141,7 +141,7 @@ fn create_table(target: &str, t: &PgTable) -> String {
 }
 
 /// 하위 파티션 하나: PARTITION OF → 외부 컬럼 옵션 → 자체 제약(FK 빼고) → 코멘트 (partition.rs)
-fn partition_statements(schema: &str, p: &PgPartition) -> Vec<String> {
+pub(crate) fn partition_statements(schema: &str, p: &PgPartition) -> Vec<String> {
     let target = qualified(schema, &p.name);
     let (keyword, object) = match p.server {
         Some(_) => ("CREATE FOREIGN TABLE", "FOREIGN TABLE"),
