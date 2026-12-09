@@ -327,8 +327,8 @@ pub fn print_extension(e: &PgExtension) -> String {
     )
 }
 
-/// 테이블 블록 + Foreign Keys 문장들
-fn print_table(schema: &str, t: &PgTable, sequences: &[PgSequence]) -> String {
+/// 테이블 블록 + Foreign Keys 문장들 (파서가 테이블 원문과 견주는 글)
+pub fn print_table(schema: &str, t: &PgTable, sequences: &[PgSequence]) -> String {
     let (block, deferred) = print_table_blocks(schema, t, sequences);
     once(block).chain(deferred).collect::<Vec<_>>().join("\n")
 }
