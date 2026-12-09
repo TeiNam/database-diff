@@ -5,6 +5,8 @@ secret:
   ignored_paths:
     # Node 서버에서 뽑은 골든 자료(KAT 벡터, 골든 계정 암호)
     - testdata/golden/**
+    # 골든 자료를 뽑던 스크립트(0.2 전환 때 지웠지만 기록 검사에는 남는다)
+    - scripts/golden-capture.mjs
     # 통합 시험과 src 안의 시험 모듈 폴더
     - crates/**/tests/**
     # src 에서 떼어 낸 #[cfg(test)] 시험 모듈
