@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- 앱 아이콘 원본. 바꾸면 apps/desktop 에서 `npx tauri icon src-tauri/icons/icon.svg -o <임시 폴더>` 로 만든 뒤
+       tauri.conf.json 의 bundle.icon 다섯 파일만 이 폴더에 복사한다 -->
+  <defs>
+    <!-- 배경과 배지 테두리가 같은 그라데이션을 써서 배지가 원기둥을 도려낸 것처럼 보인다 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0ea5e9" />
+      <stop offset="1" stop-color="#075985" />
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)" />
+  <!-- 데이터베이스 원기둥 (lucide database 와 같은 꼴, 24 격자 ×26) -->
+  <g transform="translate(72 98) scale(26)" fill="none" stroke="#f8fafc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="12" cy="5" rx="9" ry="3" />
+    <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+    <path d="M3 12a9 3 0 0 0 18 0" />
+  </g>
+  <!-- 우하단 앞쪽 배지: 웹 로고(favicon.svg)의 두 화살표 -->
+  <circle cx="712" cy="712" r="262" fill="url(#bg)" />
+  <circle cx="712" cy="712" r="226" fill="#f8fafc" />
+  <g transform="translate(520 520) scale(16)">
+    <path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" fill="none" stroke="#0369a1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>
