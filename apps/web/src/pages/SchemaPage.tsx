@@ -35,17 +35,18 @@ export function SchemaPage() {
 
   const changed = changeCount(diff.data.diff);
   const isPg = diff.data.target.dialect === 'postgresql'; // 전환(DMS)은 MySQL 전용
+  const tab: Tab = isPg && ctx.tab === 'migration' ? 'diff' : ctx.tab; // 북마크된 ?tab=migration 방어
   return (
     <section className={s.page} aria-label="스키마 비교">
-      <Tabs<Tab> value={ctx.tab} onChange={(tab) => set({ tab })}
+      <Tabs<Tab> value={tab} onChange={(next) => set({ tab: next })}
         items={[{ id: 'summary', label: '요약', badge: changed }, { id: 'diff', label: '객체 diff' }, { id: 'ddl', label: 'DDL' }, ...(isPg ? [] : [{ id: 'migration' as const, label: '전환' }])]}
         actions={<ExportReportButton data={diff.data} mode={ctx.mode} layout={ctx.layout} generatedBy={me.data?.username} />} />
       {isPartialDiff(diff.data.diff) && <Banner tone="warn">{PARTIAL_MESSAGE}</Banner>}
       <RenameBanner data={diff.data} />
-      {ctx.tab === 'summary' && <SummaryTab data={diff.data} onOpen={(kind, name) => set({ tab: 'diff', obj: name, kind })} />}
-      {ctx.tab === 'diff' && <DiffTab data={diff.data} />}
-      {ctx.tab === 'ddl' && <DdlTab data={diff.data} />}
-      {ctx.tab === 'migration' && !isPg && !isPgResponse(diff.data) && <MigrationTab data={diff.data} />}
+      {tab === 'summary' && <SummaryTab data={diff.data} onOpen={(kind, name) => set({ tab: 'diff', obj: name, kind })} />}
+      {tab === 'diff' && <DiffTab data={diff.data} />}
+      {tab === 'ddl' && <DdlTab data={diff.data} />}
+      {tab === 'migration' && !isPg && !isPgResponse(diff.data) && <MigrationTab data={diff.data} />}
     </section>
   );
 }

@@ -50,45 +50,66 @@ const kindOfChange = (c: { from?: Named; to?: Named }, fallback?: ObjectKind) =>
 
 export const pgChangeCount = (diff: PgSchemaDiff): number => changeLists(diff).reduce((n, l) => n + l.list.length, 0);
 
+// 종류가 바뀐 객체(뷰↔MV, 함수↔프로시저)는 BASE 쪽 종류로도 찾는다
+const fromKindOf = (c: { from?: Named }, fallback: ObjectKind) => (c.from?.kind ?? fallback) as ObjectKind;
+
+// 그룹(종류 묶음)에 드는 변경 수. 목록 길이로 세므로 rename·종류 바뀜을 두 번 세지 않는다
+export const pgGroupChangeCount = (diff: PgSchemaDiff, kinds: ObjectKind[]): number =>
+  changeLists(diff).reduce((n, l) => n + l.list.filter((c) => kinds.includes(kindOfChange(c, l.kind))).length, 0);
+
 export function pgOpOf(diff: PgSchemaDiff, kind: ObjectKind, name: string): Op | undefined {
   for (const l of changeLists(diff)) {
-    const hit = l.list.find((c) => kindOfChange(c, l.kind) === kind && (c.name === name || (kind === 'table' && c.op === 'rename' && c.oldName === name)));
+    const hit = l.list.find((c) => (kindOfChange(c, l.kind) === kind || fromKindOf(c, kindOfChange(c, l.kind)) === kind) && (c.name === name || (kind === 'table' && c.op === 'rename' && c.oldName === name)));
     if (hit) return hit.op;
   }
   return undefined;
 }
 
-function entryOf(kind: ObjectKind, name: string, op: Op | 'same', base: PgSchemaModel, target: PgSchemaModel, oldName?: string): Omit<ObjectEntry, 'pg'> {
-  return { key: `${kind}:${name}`, kind, name, oldName, op, baseText: textOf(base, kind, oldName ?? name), targetText: textOf(target, kind, name) };
+function entryOf(kind: ObjectKind, name: string, op: Op | 'same', base: PgSchemaModel, target: PgSchemaModel, oldName?: string, baseKind: ObjectKind = kind): Omit<ObjectEntry, 'pg'> {
+  return { key: `${kind}:${name}`, kind, name, oldName, op, baseText: textOf(base, baseKind, oldName ?? name), targetText: textOf(target, kind, name) };
 }
 
-export function pgChangedObjects(base: PgSchemaModel, target: PgSchemaModel, diff: PgSchemaDiff): ObjectEntry[] {
-  return changeLists(diff).flatMap((l) => l.list.map((c): ObjectEntry => {
+// 변경 항목마다 (카드 항목, BASE 쪽 종류). 종류가 바뀐 객체는 두 종류가 다르다
+function changedWithBaseKind(base: PgSchemaModel, target: PgSchemaModel, diff: PgSchemaDiff): { entry: ObjectEntry; baseKind: ObjectKind }[] {
+  return changeLists(diff).flatMap((l) => l.list.map((c) => {
     const kind = kindOfChange(c, l.kind);
-    const isTable = kind === 'table';
-    const td = isTable ? (c as PgTableDiff) : undefined;
-    return { ...entryOf(kind, c.name, c.op, base, target, c.oldName), pg: { table: td, from: td?.from, to: td?.to } };
+    const baseKind = fromKindOf(c, kind);
+    const td = kind === 'table' ? (c as PgTableDiff) : undefined;
+    const entry: ObjectEntry = { ...entryOf(kind, c.name, c.op, base, target, c.oldName, baseKind), pg: { table: td, from: td?.from, to: td?.to } };
+    return { entry, baseKind };
   }));
 }
 
-const tableOf = (m: PgSchemaModel, name: string): PgTable | undefined => m.tables.find((t) => t.name === name);
+export const pgChangedObjects = (base: PgSchemaModel, target: PgSchemaModel, diff: PgSchemaDiff): ObjectEntry[] =>
+  changedWithBaseKind(base, target, diff).map((x) => x.entry);
 
-// 변경 없는 객체 한 개 (TARGET 에 있는 것)
-function sameEntry(kind: ObjectKind, name: string, base: PgSchemaModel, target: PgSchemaModel): ObjectEntry | undefined {
-  const inTarget = pgObjectsOf(target, kind).some((o) => o.name === name);
-  if (!inTarget && !pgObjectsOf(base, kind).some((o) => o.name === name)) return undefined;
+const tablesByName = (m: PgSchemaModel): Map<string, PgTable> => new Map(m.tables.map((t) => [t.name, t]));
+
+// 변경 없는 객체 한 개. 테이블 조회는 이름→테이블 Map 으로 한다
+function sameOf(kind: ObjectKind, name: string, base: PgSchemaModel, target: PgSchemaModel, baseTables: Map<string, PgTable>, targetTables: Map<string, PgTable>): ObjectEntry {
   const entry = entryOf(kind, name, 'same', base, target);
-  const from = kind === 'table' ? tableOf(base, name) : undefined;
-  return { ...entry, baseText: entry.baseText || entry.targetText, pg: { from: from ?? tableOf(target, name), to: tableOf(target, name) } };
+  const from = kind === 'table' ? baseTables.get(name) : undefined;
+  const to = targetTables.get(name);
+  return { ...entry, baseText: entry.baseText || entry.targetText, pg: { from: from ?? to, to } };
+}
+
+// TARGET 이나 BASE 에 있는 객체 한 개 (변경 없는 쪽)
+function sameEntry(kind: ObjectKind, name: string, base: PgSchemaModel, target: PgSchemaModel): ObjectEntry | undefined {
+  const exists = (m: PgSchemaModel) => pgObjectsOf(m, kind).some((o) => o.name === name);
+  if (!exists(target) && !exists(base)) return undefined;
+  return sameOf(kind, name, base, target, tablesByName(base), tablesByName(target));
 }
 
 const ALL_KINDS: ObjectKind[] = ['table', 'view', 'materialized_view', 'function', 'procedure', 'sequence', 'type', 'extension'];
 
 export function pgUnchangedObjects(base: PgSchemaModel, target: PgSchemaModel, diff: PgSchemaDiff): ObjectEntry[] {
   const changed = new Set(pgChangedObjects(base, target, diff).map((e) => e.key));
-  return ALL_KINDS.flatMap((kind) => pgObjectsOf(target, kind).filter((o) => !changed.has(`${kind}:${o.name}`)).map((o) => sameEntry(kind, o.name, base, target)!));
+  const baseTables = tablesByName(base);
+  const targetTables = tablesByName(target);
+  return ALL_KINDS.flatMap((kind) => pgObjectsOf(target, kind).filter((o) => !changed.has(`${kind}:${o.name}`)).map((o) => sameOf(kind, o.name, base, target, baseTables, targetTables)));
 }
 
 export function pgObjectEntry(kind: ObjectKind, name: string, base: PgSchemaModel, target: PgSchemaModel, diff: PgSchemaDiff): ObjectEntry | undefined {
-  return pgChangedObjects(base, target, diff).find((e) => e.kind === kind && e.name === name) ?? sameEntry(kind, name, base, target);
+  const hit = changedWithBaseKind(base, target, diff).find((x) => x.entry.name === name && (x.entry.kind === kind || x.baseKind === kind));
+  return hit?.entry ?? sameEntry(kind, name, base, target);
 }

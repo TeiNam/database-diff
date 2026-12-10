@@ -1,6 +1,8 @@
 import { objectStatements, pgDiffSchemas, pgGenerateDdl, pgParseDump } from '@tdm/core';
 import { render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { PgDiffResponse, VersionMeta } from '../src/api/types';
 import { ObjectBody } from '../src/features/diff/ObjectBody';
@@ -13,7 +15,7 @@ import { ObjectHistoryPage } from '../src/pages/ObjectHistoryPage';
 import userEvent from '@testing-library/user-event';
 import { mockApi, renderWithProviders } from './render';
 
-const load = (v: string) => pgParseDump(readFileSync(`../../testdata/pg/td-export-0.1.59/pg17/${v}/sales(127.0.0.1_55417@shop).sql`, 'utf8')).model;
+const load = (v: string) => pgParseDump(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), `../../../testdata/pg/td-export-0.1.59/pg17/${v}/sales(127.0.0.1_55417@shop).sql`), 'utf8')).model;
 const meta = (id: number, versionNo: number): VersionMeta => ({
   id, schemaId: 7, databaseId: 1, databaseName: 'shop', schemaName: 'sales', versionNo, sourceFormat: 'sql', sourceFilename: `sales_v${versionNo}.sql`,
   note: null, uploadedBy: 'kim', uploadedAt: '2026-10-15T01:02:00.000Z', dialect: 'postgresql',
