@@ -706,3 +706,47 @@ fn not_null_column_without_default_warns() {
         assert_eq!(notes(column), None, "{column}");
     }
 }
+
+/// 최종 리뷰 B-M8: numeric scale·시간 정밀도가 줄면 값이 조용히 반올림된다는 알림을 단다. 늘리기와 길이 typmod 좁히기(대입 캐스트가
+/// 오류로 멈춘다)에는 달지 않는다
+#[test]
+fn narrowing_scale_or_precision_warns_about_rounding() {
+    let pairs = [
+        ("numeric(12,2)", "numeric(12,0)", true),
+        ("numeric", "numeric(10,2)", true),
+        ("numeric(12,2)[]", "numeric(12,1)[]", true),
+        (
+            "timestamp(6) without time zone",
+            "timestamp(0) without time zone",
+            true,
+        ),
+        ("time with time zone", "time(3) with time zone", true),
+        ("interval", "interval(0)", true),
+        ("numeric(12,0)", "numeric(12,2)", false),
+        ("numeric(12,2)", "numeric(8,2)", false),
+        (
+            "timestamp(0) without time zone",
+            "timestamp without time zone",
+            false,
+        ),
+        ("character varying(20)", "character varying(10)", false),
+    ];
+    let table = |types: Vec<&str>| {
+        let columns: Vec<String> = (types.iter().enumerate())
+            .map(|(i, ty)| format!("    \"c{i}\" {ty}"))
+            .collect();
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n{}\n);\n\n\n",
+            columns.join(",\n")
+        ))
+    };
+    let base = table(pairs.iter().map(|p| p.0).collect());
+    let target = table(pairs.iter().map(|p| p.1).collect());
+    let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+    for (i, (from, to, rounds)) in pairs.iter().enumerate() {
+        let st = find(&s, &format!("ALTER COLUMN \"c{i}\" TYPE"));
+        let notes = st.body.notes.clone().unwrap_or_default();
+        let warned = notes.iter().any(|n| n.contains("반올림"));
+        assert_eq!(warned, *rounds, "{from} → {to}: {notes:?}");
+    }
+}

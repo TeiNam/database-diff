@@ -10,6 +10,10 @@ use crate::pg::model::{PgColumn, PgIdentity};
 use crate::pg::print::{column_line, identity_clause};
 
 const USING_NOTE: &str = "자동 형변환이 없으면 USING 식을 붙여야 합니다";
+const ROUNDING_NOTE: &str =
+    "numeric 소수 자릿수나 시간 소수 초 정밀도가 줄어 기존 값이 오류 없이 반올림됩니다";
+/// typmod 가 없을 때 time·timestamp·interval 의 소수 초 정밀도
+const DEFAULT_SECOND_PRECISION: u32 = 6;
 const NOT_NULL_ADD_NOTE: &str = "DEFAULT 없는 NOT NULL 컬럼은 행이 있는 테이블에 더할 수 없습니다 — 기본값을 주거나, NOT NULL 없이 더해 값을 채운 뒤 SET NOT NULL 하세요";
 const NO_INHERIT_REASON: &str = "NOT NULL 의 NO INHERIT 변경은 자동으로 만들지 않습니다";
 const FDW_REASON: &str = "외부 테이블 컬럼 옵션 변경은 자동으로 만들지 않습니다";
@@ -168,6 +172,39 @@ fn base_type(t: &str) -> String {
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 첫 `(…)` 의 숫자들 (`numeric(12,2)` → [12, 2], `interval day to second(3)` → [3])
+fn typmod(t: &str) -> Vec<u32> {
+    let inner = (t.split_once('(')).and_then(|(_, rest)| rest.split_once(')'));
+    (inner.into_iter())
+        .flat_map(|(mods, _)| mods.split(','))
+        .filter_map(|n| n.trim().parse().ok())
+        .collect()
+}
+
+/// 기본 타입이 같고 값이 오류 없이 반올림되도록 좁힌다: numeric 소수 자릿수(typmod 가 없으면 제한 없음, `numeric(p)` 는 0),
+/// time·timestamp·interval 소수 초 정밀도. 길이 typmod(`varchar(n)` 등)·numeric 전체 자릿수는 넘치면 오류로 멈추므로 아니다
+fn rounds(x: &str, y: &str) -> bool {
+    let base = base_type(x);
+    if base != base_type(y) {
+        return false;
+    }
+    let (a, b) = (typmod(x), typmod(y));
+    if base == "numeric" {
+        let scale = |m: &[u32]| m.first().map(|_| m.get(1).copied().unwrap_or(0));
+        return match (scale(&a), scale(&b)) {
+            (None, Some(_)) => true,
+            (Some(from), Some(to)) => to < from,
+            _ => false,
+        };
+    }
+    // `time with time zone`·`timestamp without time zone`·`interval day to second` 처럼 뒤에 낱말이 붙는다
+    let timed = ["time", "timestamp", "interval"]
+        .iter()
+        .any(|p| base.split(' ').next() == Some(p));
+    let precision = |m: &[u32]| m.first().copied().unwrap_or(DEFAULT_SECOND_PRECISION);
+    timed && precision(&b) < precision(&a)
+}
+
 /// 타입·콜레이션 변경 묶음: [DROP DEFAULT] → TYPE … [COLLATE …] → [SET DEFAULT]. 타입이 같아도 기본값 변경은 여기서 낸다
 fn retype(
     t: &Table,
@@ -192,11 +229,18 @@ fn retype(
         .as_ref()
         .map(|co| format!(" COLLATE {co}"))
         .unwrap_or_default();
-    let note = (base_type(&x.r#type) != base_type(&y.r#type)).then_some(USING_NOTE);
+    let notes: Vec<&str> = [
+        (base_type(&x.r#type) != base_type(&y.r#type), USING_NOTE),
+        (rounds(&x.r#type, &y.r#type), ROUNDING_NOTE),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, note)| note)
+    .collect();
     let drop_default = x.default.is_some().then(|| t.draft(alter("DROP DEFAULT")));
     let retyped = t
         .draft(alter(&format!("TYPE {}{collate}", y.r#type)))
-        .notes(&note.into_iter().collect::<Vec<_>>());
+        .notes(&notes);
     let retyped = match used_by_generated(t, x) {
         true => retyped.held(GENERATED_USE_REASON),
         false => retyped,
