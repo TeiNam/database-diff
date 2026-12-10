@@ -92,16 +92,28 @@ fn column_fragments_cannot_add_clauses() {
         "\"c\" integer DEFAULT 1. primary key",
         "\"c\" integer DEFAULT .5 check (true)",
         "\"c\" integer DEFAULT 1e5 references s.u",
+        // 7차: 예약어는 `.` 뒤·숫자 뒤에서도 낱말이다 (PG16+ 는 밑줄 숫자 `1_0.` 을 숫자 상수 하나로 읽는다)
+        "\"c\" integer DEFAULT 1_0. references s.u on delete cascade",
+        "\"c\" integer DEFAULT 0_1. primary key",
+        "\"c\" integer DEFAULT -1_0. check (true)",
+        "\"c\" integer DEFAULT 1_0./**/unique",
+        "\"c\" integer DEFAULT 1_0.--x\n    references s.u",
+        "\"c\" integer DEFAULT 1. references s.u",
+        "\"c\" integer DEFAULT s.references",
+        "\"c\" s.check",
         // 생성식 글: 괄호 안 글의 맨 위
         "\"c\" integer GENERATED ALWAYS AS (a REFERENCES s.u) STORED",
         "\"c\" integer GENERATED ALWAYS AS (a check (false)) STORED",
         "\"c\" integer GENERATED ALWAYS AS (a, b) STORED",
         "\"c\" integer GENERATED ALWAYS AS (1. check (false)) STORED",
+        "\"c\" integer GENERATED ALWAYS AS (1_0. check (false)) STORED",
     ] {
         assert_unread(&table(line, ""), line);
     }
     for sql in [
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1. references s.u on delete cascade;",
+        "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1_0. references s.u on delete cascade;",
+        "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT s.references;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1 REFERENCES s.u ON DELETE CASCADE;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1 UNIQUE;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";",
@@ -126,19 +138,37 @@ fn column_fragments_cannot_add_clauses() {
             "{text}"
         );
     }
-    // 한정 이름의 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다
+    // 7차: 예약어(CHECK 등)는 `.` 뒤에서도 낱말이다 — td-export(quote_identifier)는 이름으로 쓴 예약어를 늘 인용한다
+    for text in [
+        "s.check",
+        "\"s\" . check",
+        "(x).check",
+        "x[1].check",
+        "1.check",
+        "1. check",
+        "1./**/check",
+        "'a'.check",
+        "1_0. check",
+        "1_0./**/check",
+    ] {
+        assert!(
+            relation::adds_clause(text, &relation::EXPR_CLAUSES),
+            "{text}"
+        );
+    }
+    // unreserved 낱말(EXCLUDE·GENERATED·CASCADE)은 한정 이름의 `.` 뒤에서 이름이다 — `.` 앞이 이름이나 `)`·`]` 일 때만이다
     for (text, adds) in [
-        ("s.check", false),
-        ("\"s\" . check", false),
-        ("(x).check", false),
-        ("x[1].check", false),
-        ("1.check", true),
-        ("1. check", true),
-        ("1./**/check", true),
-        ("'a'.check", true),
+        ("s.exclude", false),
+        ("\"s\" . cascade", false),
+        ("(x).generated", false),
+        ("x[1].exclude", false),
+        ("s.\"check\"", false),
+        ("1.exclude", true),
+        ("1./**/cascade", true),
+        ("'a'.cascade", true),
     ] {
         assert_eq!(
-            relation::adds_clause(text, &relation::EXPR_CLAUSES),
+            relation::adds_clause(text, &relation::TYPE_CLAUSES),
             adds,
             "{text}"
         );
@@ -180,6 +210,8 @@ fn legitimate_column_fragments_stay_readable() {
         // 6차: 비예약어 EXCLUDE·GENERATED 는 한정 이름 뒤나 기본값에 인용 없이 온다
         ("s.exclude", Some("s.exclude()")),
         ("s.generated", Some("s.generated()")),
+        // 7차: 이름으로 쓴 예약어는 인용되어 온다
+        ("\"s\".\"unique\"", Some("s.\"check\"()")),
     ] {
         let line = match default {
             Some(d) => format!("\"c\" {data_type} DEFAULT {d}"),

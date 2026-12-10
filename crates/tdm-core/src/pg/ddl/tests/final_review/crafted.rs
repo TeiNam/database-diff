@@ -287,6 +287,97 @@ fn crafted_column_fragments_never_execute() {
     }
 }
 
+/// 최종 리뷰 B-C1 (7차): 예약어는 `.` 뒤·숫자 뒤에서도 낱말이다 — PG16+ 는 밑줄 숫자 `1_0.` 을 숫자 상수 하나로 읽어 그 뒤
+/// 낱말이 키워드다. 컬럼 더하기·새 테이블·기본값 바꾸기, 미룬 기본값, 외부 테이블의 컬럼 더하기·새로 만들기 어느 길에서도 그
+/// 객체 문장은 모두 수동이고 끼운 글이 실행 문장에 없다. 인용한 예약어와 unreserved 낱말은 두 길 모두 실행 문장이다
+#[test]
+fn reserved_words_after_a_dot_never_execute() {
+    let u = "/* Table : u */\nCREATE TABLE \"s\".\"u\" (\n    \"id\" integer NOT NULL,\n    CONSTRAINT \"u_pkey\" PRIMARY KEY (id)\n);\n\n\n";
+    let column = |c: Option<&str>| c.map_or(String::new(), |c| format!(",\n    \"c\" {c}"));
+    let t = |c: Option<&str>, foreign_keys: &str| {
+        let c = column(c);
+        format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"b\" integer{c}\n);\n\n\n{u}{foreign_keys}"
+        )
+    };
+    let f = |c: Option<&str>| {
+        let c = column(c);
+        format!(
+            "/* Table : f */\nCREATE FOREIGN TABLE \"s\".\"f\" (\n    \"b\" integer{c}\n) SERVER \"rs\" OPTIONS (\"table_name\" 'f');\n\n\n{u}"
+        )
+    };
+    // BASE: t 에 c 가 없다(ADD COLUMN) · t 가 없다(CREATE TABLE) · c 가 기본값 없이 있다(SET DEFAULT) / f 도 같다
+    let table_bases = [dump(&t(None, "")), dump(u), dump(&t(Some("integer"), ""))];
+    let foreign_bases = [dump(&f(None)), dump(u)];
+    let held = |text: &str, object: &str, injected: &str, bases: &[PgSchemaModel]| {
+        let parsed = parse_pg_dump(&format!("{HEAD}{text}{TRAILER}"));
+        let codes: Vec<_> = (parsed.warnings.iter())
+            .map(|w| (w.code, w.object.as_str()))
+            .collect();
+        assert_eq!(codes, [(ParseWarningCode::ParseError, object)], "{text}");
+        for base in bases {
+            let s = generate_pg_ddl(&diff_pg_schemas(base, &parsed.model, &[]));
+            assert!(
+                !executable(&s)
+                    .iter()
+                    .any(|sql| sql.to_lowercase().contains(injected)),
+                "{text}: {s:#?}"
+            );
+            let statements: Vec<_> = s.iter().filter(|st| st.object == object).collect();
+            assert!(!statements.is_empty(), "{text}: {s:#?}");
+            assert!(
+                statements.iter().all(|st| st.body.comment),
+                "{text}: {s:#?}"
+            );
+        }
+    };
+    for (c, injected) in [
+        (
+            "integer DEFAULT 1_0. references s.u on delete cascade",
+            "references s.u",
+        ),
+        ("integer DEFAULT 0_1. primary key", "primary key"),
+        ("integer DEFAULT -1_0. check (true)", "check (true)"),
+        ("integer DEFAULT 1_0./**/unique", "unique"),
+        ("integer DEFAULT 1. references s.u", "references s.u"),
+        ("integer DEFAULT s.references", "s.references"),
+        ("s.check", "s.check"),
+    ] {
+        held(&t(Some(c), ""), "t", injected, &table_bases);
+        held(&f(Some(c)), "f", injected, &foreign_bases);
+        if let Some(default) = c.strip_prefix("integer DEFAULT ") {
+            let sql = format!("ALTER TABLE \"s\".\"t\" ALTER COLUMN \"c\" SET DEFAULT {default};");
+            let deferred = t(Some("integer"), &format!("/* Foreign Keys */\n{sql}\n\n"));
+            held(&deferred, "t", injected, &table_bases);
+        }
+    }
+    for c in [
+        "\"s\".\"unique\" DEFAULT s.\"check\"()",
+        "s.cascade DEFAULT s.generated()",
+        "s.exclude DEFAULT s.exclude()",
+    ] {
+        let added = format!(" ADD COLUMN \"c\" {c}");
+        let created = format!("\n    \"c\" {c}\n)");
+        for (text, base) in [
+            (t(Some(c), ""), &table_bases[0]),
+            (f(Some(c)), &foreign_bases[0]),
+        ] {
+            let s = generate_pg_ddl(&diff_pg_schemas(base, &dump(&text), &[]));
+            assert!(
+                executable(&s).iter().any(|sql| sql.ends_with(&added)),
+                "{c}: {s:#?}"
+            );
+        }
+        for text in [t(Some(c), ""), f(Some(c))] {
+            let s = generate_pg_ddl(&diff_pg_schemas(&dump(u), &dump(&text), &[]));
+            assert!(
+                executable(&s).iter().any(|sql| sql.contains(&created)),
+                "{c}: {s:#?}"
+            );
+        }
+    }
+}
+
 /// 최종 리뷰 B-C1 (5차) 음성 대조: 정상 타입·기본값·생성식·이름 있는 NOT NULL 컬럼은 컬럼 더하기와 새 테이블 모두 실행 문장이다
 #[test]
 fn legitimate_column_fragments_stay_executable() {
@@ -309,6 +400,9 @@ fn legitimate_column_fragments_stay_executable() {
         "s.exclude DEFAULT s.exclude()",
         "boolean GENERATED ALWAYS AS (generated) STORED",
         "integer GENERATED ALWAYS AS (CASE\n    WHEN exclude THEN 1\n    ELSE 0\nEND) STORED",
+        // 7차: 인용한 예약어와 unreserved CASCADE·GENERATED
+        "\"s\".\"unique\" DEFAULT s.\"check\"()",
+        "s.cascade DEFAULT s.generated()",
     ] {
         let target = t(Some(c));
         let add = generate_pg_ddl(&diff_pg_schemas(&t(None), &target, &[]));

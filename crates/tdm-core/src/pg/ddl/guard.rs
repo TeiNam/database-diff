@@ -280,18 +280,11 @@ fn created_table_end(p: &[Piece]) -> Option<usize> {
     head.and_then(|k| name_end(p, k))
 }
 
-/// 컬럼 정의 조각의 그 깊이 낱말에 제약이 없다 (이름 있는 `CONSTRAINT "n" NOT NULL` 만 된다). 한정 이름의 `.` 뒤 낱말은
-/// 이름이다 — 파서와 같이 `.` 앞이 이름이나 `)`·`]` 일 때만이다 (숫자 뒤 `.` 은 숫자 상수 `1.` 의 끝이다)
+/// 컬럼 정의 조각의 그 깊이 낱말에 제약이 없다 (이름 있는 `CONSTRAINT "n" NOT NULL` 만 된다). 이 낱말은 모두 PG 예약어라
+/// `.` 뒤에서도 센다 — 이름으로 쓴 예약어는 인용되어 온다(`s."check"`)
 fn column_ok(column: &[Piece], depth: usize) -> bool {
-    let named = |x: &Piece| {
-        matches!(x.kind, TokenKind::Word | TokenKind::QuotedIdent) || x.punct(")") || x.punct("]")
-    };
-    let qualified = |i: usize| {
-        i.checked_sub(2)
-            .is_some_and(|k| column[k + 1].punct(".") && named(&column[k]))
-    };
     (0..column.len())
-        .filter(|&i| column[i].depth == depth && !qualified(i))
+        .filter(|&i| column[i].depth == depth)
         .all(|i| {
             let named_not_null = (column.get(i + 1))
                 .is_some_and(|x| x.kind == TokenKind::QuotedIdent)
@@ -559,6 +552,16 @@ mod tests {
             "\"c\" integer DEFAULT 1. references s.u on delete cascade",
             "\"c\" integer DEFAULT 1./**/unique",
             "\"c\" integer DEFAULT 1.check (false)",
+            // 7차: 예약어는 `.` 뒤·숫자 뒤에서도 낱말이다 (PG16+ 는 밑줄 숫자 `1_0.` 을 숫자 상수 하나로 읽는다)
+            "\"c\" integer DEFAULT 1_0. references s.u on delete cascade",
+            "\"c\" integer DEFAULT 0_1. primary key",
+            "\"c\" integer DEFAULT -1_0. check (true)",
+            "\"c\" integer DEFAULT 1_0./**/unique",
+            "\"c\" integer DEFAULT 1. references s.u",
+            "\"c\" integer DEFAULT s.references",
+            "\"c\" s.check",
+            "\"c\" s.check DEFAULT (x).unique",
+            "\"c\" s.references DEFAULT \"s\".primary(1)",
             "\"c\" integer CONSTRAINT \"k\" CHECK (false)",
             "\"c\" integer CONSTRAINT \"k\" DEFAULT 1",
             "\"c\" integer CONSTRAINT k NOT NULL",
@@ -568,6 +571,13 @@ mod tests {
             let add = format!("ALTER TABLE \"s\".\"t\" ADD COLUMN {column}");
             assert!(!is_safe(&add, false), "{add}");
             let create = format!("CREATE TABLE \"s\".\"t\" (\n    \"a\" integer,\n    {column}\n)");
+            assert!(!is_safe(&create, false), "{create}");
+            // 7차: 외부 테이블의 컬럼 더하기·새로 만들기도 같다
+            let add = format!("ALTER FOREIGN TABLE \"s\".\"f\" ADD COLUMN {column}");
+            assert!(!is_safe(&add, false), "{add}");
+            let create = format!(
+                "CREATE FOREIGN TABLE \"s\".\"f\" (\n    \"a\" integer,\n    {column}\n) SERVER \"srv\""
+            );
             assert!(!is_safe(&create, false), "{create}");
         }
         for sql in [
@@ -589,10 +599,15 @@ mod tests {
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"total\" integer GENERATED ALWAYS AS (((a + b) + c)) STORED",
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" boolean DEFAULT NOT false",
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.cascade",
-            // 6차: EXCLUDE 는 컬럼 제약이 아니고, 한정 이름의 `.` 뒤 낱말은 이름이다
+            // 6차: EXCLUDE 는 컬럼 제약이 아니다. 7차: 인용한 예약어와 unreserved 낱말(EXCLUDE·GENERATED·CASCADE)은 이름이다
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.exclude DEFAULT s.exclude()",
-            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.check DEFAULT (x).unique",
-            "CREATE TABLE \"s\".\"t\" (\n    \"c\" s.references DEFAULT \"s\".primary(1)\n)",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" \"s\".\"unique\" DEFAULT s.\"check\"()",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.generated DEFAULT s.generated()",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"g\" boolean GENERATED ALWAYS AS (generated) STORED",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"g\" integer GENERATED ALWAYS AS (CASE\n    WHEN exclude THEN 1\n    ELSE 0\nEND) STORED",
+            "CREATE TABLE \"s\".\"t\" (\n    \"c\" s.\"references\" DEFAULT \"s\".\"primary\"(1)\n)",
+            "ALTER FOREIGN TABLE \"s\".\"f\" ADD COLUMN \"c\" s.cascade DEFAULT s.\"check\"()",
+            "CREATE FOREIGN TABLE \"s\".\"f\" (\n    \"c\" s.exclude DEFAULT s.exclude()\n) SERVER \"srv\"",
             "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_fk\" FOREIGN KEY (a) REFERENCES s.u(id) ON DELETE CASCADE",
             "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_c\" CHECK ((a > 0))",
             "CREATE TABLE \"s\".\"t\" (\n    \"id\" integer CONSTRAINT \"nn_id\" NOT NULL,\n    \"a\" integer DEFAULT 0,\n    CONSTRAINT \"t_pkey\" PRIMARY KEY (id),\n    CONSTRAINT \"t_a_check\" CHECK ((a > 0)),\n    CONSTRAINT \"t_a_key\" UNIQUE (a)\n)",

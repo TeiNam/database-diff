@@ -509,9 +509,14 @@ fn expression(s: &str) -> Option<&str> {
     (!adds_clause(s, &EXPR_CLAUSES)).then_some(s)
 }
 
+/// 목록 낱말 가운데 PG 의 unreserved 키워드다 (kwlist.h REL_13·17·18). 나머지는 reserved 라 이름으로 쓰면 td-export 가 늘
+/// 인용한다 (ruleutils.c `quote_identifier`)
+const UNRESERVED: [&str; 3] = ["EXCLUDE", "GENERATED", "CASCADE"];
+
 /// 컬럼 정의 조각(타입·기본값·생성식 글)이 괄호·인용 밖에서 `words` 낱말(대소문자 무시)이나 `,` 를 쓰거나 괄호가 맞지 않는다 —
-/// 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 한정 이름의 `.` 뒤 낱말은 이름이다.
-/// 그 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다 — PG 는 `1.` 을 숫자 상수로 읽어 뒤 낱말이 키워드다
+/// 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 예약어는 `.` 뒤에서도 낱말로 센다 — `.` 앞
+/// 토큰을 PG 처럼 읽지 않아도 된다(PG16+ 는 `1_0.` 을 숫자 상수 하나로 읽는다). 한정 이름의 `.` 뒤 unreserved 낱말만 이름이고,
+/// 그 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다
 pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
     let mut depth = 0usize;
     let mut after_dot = false;
@@ -528,8 +533,8 @@ pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
             TokenKind::Punct if piece == "," && depth == 0 => return true,
             TokenKind::Word
                 if depth == 0
-                    && !after_dot
-                    && words.iter().any(|w| piece.eq_ignore_ascii_case(w)) =>
+                    && words.iter().any(|w| piece.eq_ignore_ascii_case(w))
+                    && !(after_dot && UNRESERVED.iter().any(|w| piece.eq_ignore_ascii_case(w))) =>
             {
                 return true;
             }
