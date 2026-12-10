@@ -750,3 +750,31 @@ fn narrowing_scale_or_precision_warns_about_rounding() {
         assert_eq!(warned, *rounds, "{from} → {to}: {notes:?}");
     }
 }
+
+/// 최종 리뷰 B-M6: identity 시퀀스 이름만 다르면(따로 만든 두 DB) 사유가 "읽지 못함" 이 아니라 이름이 다르다는 것이다
+#[test]
+fn identity_sequence_rename_says_names_differ() {
+    let table = |seq: &str| {
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" bigint NOT NULL GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"{seq}\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1)\n);\n\n\n"
+        ))
+    };
+    let s = generate_pg_ddl(&diff_pg_schemas(
+        &table("a_id_seq"),
+        &table("t_id_seq"),
+        &[],
+    ));
+    let [st] = s.as_slice() else { panic!("{s:#?}") };
+    assert!(is_manual(st), "{st:#?}");
+    assert!(
+        st.body
+            .sql
+            .contains("identity 시퀀스 이름이 BASE 와 다릅니다"),
+        "{st:#?}"
+    );
+    let notes = st.body.notes.clone().unwrap_or_default();
+    assert!(
+        notes.contains(&"시퀀스 \"s\".\"a_id_seq\" → \"s\".\"t_id_seq\"".to_owned()),
+        "{notes:?}"
+    );
+}
