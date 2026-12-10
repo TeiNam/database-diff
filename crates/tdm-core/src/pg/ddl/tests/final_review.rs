@@ -528,14 +528,13 @@ fn crafted_dump_clauses_never_execute() {
         foreign_keys(
             "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_fk\" FOREIGN KEY (id) REFERENCES s.u(id), DROP COLUMN \"a\";",
         ),
-        foreign_keys("ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";"),
     ]
     .map(|fk| dump(&format!("{}{fk}", tables(identity, "bigint"))));
-    let retyped = dump(&tables(identity, "integer using null"));
-    for target in crafted.into_iter().chain([retyped]) {
+    // 미룬 기본값의 `, DROP COLUMN` 과 타입 글의 `using null` 은 5차부터 파서가 막는다 (crafted_column_fragments_never_execute)
+    for target in crafted {
         let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
         let run = executable(&s);
-        let injected = ["DROP COLUMN \"a\"", "using null"];
+        let injected = ["DROP COLUMN \"a\""];
         assert!(
             !run.iter()
                 .any(|sql| injected.iter().any(|i| sql.contains(i))),
@@ -547,6 +546,130 @@ fn crafted_dump_clauses_never_execute() {
             first,
             Some("-- [수동 확인 필요] 안전하게 실행할 수 없는 글이 들어 있습니다"),
             "{s:#?}"
+        );
+    }
+}
+
+/// 최종 리뷰 B-C1 (5차): 꾸민 원문의 컬럼 타입·기본값·생성식 글(미룬 기본값 포함)이 제약·절을 더하면 그 테이블은 읽지 못한
+/// 테이블이다 — 컬럼 더하기(있는 테이블)와 새 테이블 어느 쪽에서도 그 테이블 문장은 모두 수동이고 끼운 글이 실행 문장에 없다
+#[test]
+fn crafted_column_fragments_never_execute() {
+    let u = "/* Table : u */\nCREATE TABLE \"s\".\"u\" (\n    \"id\" integer NOT NULL,\n    CONSTRAINT \"u_pkey\" PRIMARY KEY (id)\n);\n\n\n";
+    let t = |a: &str, c: Option<&str>, foreign_keys: &str| {
+        let c = c.map_or(String::new(), |c| format!(",\n    \"c\" {c}"));
+        format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"a\" {a},\n    \"b\" integer{c}\n);\n\n\n{u}{foreign_keys}"
+        )
+    };
+    let foreign_keys = |sql: &str| format!("/* Foreign Keys */\n{sql}\n\n");
+    let bases = [dump(&t("bigint", None, "")), dump(u)];
+    let crafted = [
+        (
+            t(
+                "bigint",
+                Some("integer references s.u on delete cascade"),
+                "",
+            ),
+            "references s.u",
+        ),
+        (
+            t("bigint", Some("integer check (false)"), ""),
+            "check (false)",
+        ),
+        (
+            t(
+                "bigint",
+                Some("integer DEFAULT 1 REFERENCES s.u ON DELETE CASCADE"),
+                "",
+            ),
+            "references s.u",
+        ),
+        (
+            t("bigint", Some("integer DEFAULT 1 CHECK (false)"), ""),
+            "check (false)",
+        ),
+        (
+            t(
+                "bigint",
+                Some("integer GENERATED ALWAYS AS (b REFERENCES s.u) STORED"),
+                "",
+            ),
+            "references s.u",
+        ),
+        (
+            t(
+                "bigint",
+                Some("integer"),
+                &foreign_keys(
+                    "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"c\" SET DEFAULT 1 REFERENCES s.u ON DELETE CASCADE;",
+                ),
+            ),
+            "references s.u",
+        ),
+        // 3차 시험에서 옮긴 두 경우 (가드가 막던 것을 이제 파서가 먼저 막는다)
+        (
+            t(
+                "bigint",
+                None,
+                &foreign_keys(
+                    "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";",
+                ),
+            ),
+            "drop column \"a\"",
+        ),
+        (t("integer using null", None, ""), "using null"),
+    ];
+    for (text, injected) in crafted {
+        let parsed = parse_pg_dump(&format!("{HEAD}{text}{TRAILER}"));
+        let codes: Vec<_> = (parsed.warnings.iter())
+            .map(|w| (w.code, w.object.as_str()))
+            .collect();
+        assert_eq!(codes, [(ParseWarningCode::ParseError, "t")], "{text}");
+        for base in &bases {
+            let s = generate_pg_ddl(&diff_pg_schemas(base, &parsed.model, &[]));
+            let run = executable(&s);
+            assert!(
+                !run.iter().any(|sql| sql.to_lowercase().contains(injected)),
+                "{text}: {s:#?}"
+            );
+            let t_statements: Vec<_> = s.iter().filter(|st| st.object == "t").collect();
+            assert!(!t_statements.is_empty(), "{text}: {s:#?}");
+            assert!(
+                t_statements.iter().all(|st| st.body.comment),
+                "{text}: {s:#?}"
+            );
+        }
+    }
+}
+
+/// 최종 리뷰 B-C1 (5차) 음성 대조: 정상 타입·기본값·생성식·이름 있는 NOT NULL 컬럼은 컬럼 더하기와 새 테이블 모두 실행 문장이다
+#[test]
+fn legitimate_column_fragments_stay_executable() {
+    let t = |c: Option<&str>| {
+        let c = c.map_or(String::new(), |c| format!(",\n    \"c\" {c}"));
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"a\" integer,\n    \"b\" integer{c}\n);\n\n\n"
+        ))
+    };
+    for c in [
+        "character varying(20) DEFAULT 'none'::character varying",
+        "timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP",
+        "interval day to second(3)",
+        "integer[] DEFAULT ARRAY[1, 2]",
+        "boolean DEFAULT NOT false",
+        "integer DEFAULT NULL::integer",
+        "integer GENERATED ALWAYS AS ((a + b)) STORED",
+        "integer CONSTRAINT \"t_c_not_null\" NOT NULL DEFAULT 0",
+    ] {
+        let target = t(Some(c));
+        let add = generate_pg_ddl(&diff_pg_schemas(&t(None), &target, &[]));
+        let column = format!("ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" {c}");
+        assert!(executable(&add).contains(&column.as_str()), "{c}: {add:#?}");
+        let create = generate_pg_ddl(&diff_pg_schemas(&dump(""), &target, &[]));
+        let line = format!("\n    \"c\" {c}\n)");
+        assert!(
+            (executable(&create).iter()).any(|sql| sql.ends_with(&line)),
+            "{c}: {create:#?}"
         );
     }
 }

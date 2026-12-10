@@ -44,6 +44,8 @@ const FLAG_OPTIONS: [&[&str]; 4] = [
 ];
 /// R3: identity 종류를 바꾸는 동작 (`SET` 뒤)
 const IDENTITY_KINDS: [&[&str]; 2] = [&["GENERATED", "ALWAYS"], &["GENERATED", "BY", "DEFAULT"]];
+/// R4: 컬럼 정의에 올 수 없는 제약 낱말. 생성기는 컬럼 줄에 제약을 쓰지 않는다 — PG18 의 `CONSTRAINT "n" NOT NULL` 만 쓴다
+const COLUMN_CONSTRAINTS: [&str; 5] = ["REFERENCES", "CHECK", "PRIMARY", "UNIQUE", "EXCLUDE"];
 
 pub(super) fn finish(drafts: Vec<Draft>, diff: &PgSchemaDiff) -> Vec<Statement> {
     let checked: Vec<Draft> = (hold_rename_conflicts(drafts, &diff.ignored_renames).into_iter())
@@ -226,7 +228,7 @@ fn pieces(sql: &str) -> Vec<Piece<'_>> {
     out
 }
 
-/// 원문 글로 끼운 절 (설계 §8.3 R1–R3). 생성기는 ALTER 문장마다 동작 하나를 내고 USING 을 내지 않는다
+/// 원문 글로 끼운 절 (설계 §8.3 R1–R4). 생성기는 ALTER 문장마다 동작 하나를 내고 USING 을 내지 않는다
 fn injects_clause(sql: &str) -> bool {
     let p = pieces(sql);
     let alter = p.first().is_some_and(|x| x.word("ALTER"));
@@ -235,7 +237,47 @@ fn injects_clause(sql: &str) -> bool {
     // R2: 괄호·인용 밖 TYPE 뒤의 USING 은 컬럼 값을 모두 바꾼다 (타입 글 `integer using null`)
     let top = p.iter().filter(|x| x.depth == 0);
     let using = alter && top.skip_while(|x| !x.word("TYPE")).any(|x| x.word("USING"));
-    joined || using || !sequence_clauses_ok(&p)
+    joined || using || !sequence_clauses_ok(&p) || !columns_ok(&p)
+}
+
+/// R4: 깊이 0 `ADD COLUMN` 뒤와 `CREATE [FOREIGN] TABLE 이름 (` 괄호 안의 컬럼 항목(인용 이름으로 시작 — `CONSTRAINT …` 제약
+/// 항목은 아니다)에 제약이 없다
+fn columns_ok(p: &[Piece]) -> bool {
+    let added = (0..p.len()).filter(|&k| p[k].depth == 0 && words_at(p, k, &["ADD", "COLUMN"]));
+    let head = match (word_at(p, 0, "CREATE"), word_at(p, 1, "TABLE")) {
+        (true, true) => Some(2),
+        (true, false) => words_at(p, 1, &["FOREIGN", "TABLE"]).then_some(3),
+        _ => None,
+    };
+    let open = head
+        .and_then(|k| name_end(p, k))
+        .filter(|&k| p.get(k).is_some_and(|x| x.punct("(")));
+    let created = open.map_or(&p[..0], |k| {
+        let close = (k + 1..p.len())
+            .find(|&i| p[i].depth == 0)
+            .unwrap_or(p.len());
+        &p[k + 1..close]
+    });
+    let mut entries = (created.split(|x| x.depth == 1 && x.punct(","))).filter(|entry| {
+        entry
+            .first()
+            .is_some_and(|x| x.kind == TokenKind::QuotedIdent)
+    });
+    let mut added = added.map(|k| &p[k + 2..]);
+    added.all(|column| column_ok(column, 0)) && entries.all(|column| column_ok(column, 1))
+}
+
+/// 컬럼 정의 조각의 그 깊이 낱말에 제약이 없다 (이름 있는 `CONSTRAINT "n" NOT NULL` 만 된다)
+fn column_ok(column: &[Piece], depth: usize) -> bool {
+    (0..column.len())
+        .filter(|&i| column[i].depth == depth)
+        .all(|i| {
+            let named_not_null = (column.get(i + 1))
+                .is_some_and(|x| x.kind == TokenKind::QuotedIdent)
+                && words_at(column, i + 2, &["NOT", "NULL"]);
+            let constraint = column[i].word("CONSTRAINT") && !named_not_null;
+            !constraint && !COLUMN_CONSTRAINTS.iter().any(|w| column[i].word(w))
+        })
 }
 
 /// R3: 시퀀스·identity 옵션 자리에는 생성기가 내는 꼴만 온다. 낱말은 lexer 토큰이라 빈칸·탭·줄바꿈·주석은 구분일 뿐이다.
@@ -479,6 +521,57 @@ mod tests {
             format!("CREATE SEQUENCE \"s\".\"q\" {numbers} OWNED BY NONE"),
         ] {
             assert!(!is_safe(&sql, false), "{sql}");
+        }
+    }
+
+    /// 최종 리뷰 B-C1 (5차): 컬럼 정의(깊이 0 `ADD COLUMN` 뒤, CREATE TABLE 괄호 안의 컬럼 항목)에 끼운 제약은 수동이다.
+    /// 생성기는 컬럼 줄에 제약을 쓰지 않는다 — PG18 의 `CONSTRAINT "n" NOT NULL` 만 쓴다
+    #[test]
+    fn injected_column_constraints_never_execute() {
+        for column in [
+            "\"c\" integer references s.u on delete cascade",
+            "\"c\" integer check (false)",
+            "\"c\" integer DEFAULT 1 REFERENCES s.u ON DELETE CASCADE",
+            "\"c\" integer DEFAULT 1 PRIMARY KEY",
+            "\"c\" integer DEFAULT 1 UNIQUE",
+            "\"c\" integer exclude",
+            "\"c\" integer CONSTRAINT \"k\" CHECK (false)",
+            "\"c\" integer CONSTRAINT \"k\" DEFAULT 1",
+            "\"c\" integer CONSTRAINT k NOT NULL",
+            // 생성식 글이 제 괄호를 일찍 닫았다
+            "\"g\" integer GENERATED ALWAYS AS (a) STORED REFERENCES s.u ON DELETE CASCADE CHECK (true) STORED",
+        ] {
+            let add = format!("ALTER TABLE \"s\".\"t\" ADD COLUMN {column}");
+            assert!(!is_safe(&add, false), "{add}");
+            let create = format!("CREATE TABLE \"s\".\"t\" (\n    \"a\" integer,\n    {column}\n)");
+            assert!(!is_safe(&create, false), "{create}");
+        }
+        for sql in [
+            // 생성식 글이 제 괄호를 일찍 닫아 CREATE TABLE 에 컬럼 항목을 더했다
+            "CREATE TABLE \"s\".\"t\" (\n    \"g\" integer GENERATED ALWAYS AS (a) STORED, \"x\" integer REFERENCES s.u ON DELETE CASCADE, \"y\" integer GENERATED ALWAYS AS (1) STORED\n)",
+            "CREATE FOREIGN TABLE \"s\".\"f\" (\n    \"c\" integer check (false)\n) SERVER \"srv\"",
+        ] {
+            assert!(!is_safe(sql, false), "{sql}");
+        }
+    }
+
+    /// 최종 리뷰 B-C1 (5차) 음성 대조: 이름 있는 NOT NULL, 인용 안의 제약 낱말, ADD CONSTRAINT, CREATE TABLE 의 제약 항목은 실행 문장이다
+    #[test]
+    fn legitimate_column_definitions_stay_executable() {
+        for sql in [
+            "ALTER TABLE \"public\".\"customers\" ADD COLUMN \"display_name\" character varying(100) CONSTRAINT \"customers_full_name_not_null\" NOT NULL",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" integer CONSTRAINT \"nn\" NOT NULL NO INHERIT",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"check\" text NOT NULL DEFAULT 'references, unique'::text",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"total\" integer GENERATED ALWAYS AS (((a + b) + c)) STORED",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" boolean DEFAULT NOT false",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.cascade",
+            "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_fk\" FOREIGN KEY (a) REFERENCES s.u(id) ON DELETE CASCADE",
+            "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_c\" CHECK ((a > 0))",
+            "CREATE TABLE \"s\".\"t\" (\n    \"id\" integer CONSTRAINT \"nn_id\" NOT NULL,\n    \"a\" integer DEFAULT 0,\n    CONSTRAINT \"t_pkey\" PRIMARY KEY (id),\n    CONSTRAINT \"t_a_check\" CHECK ((a > 0)),\n    CONSTRAINT \"t_a_key\" UNIQUE (a)\n)",
+            "CREATE TABLE \"s\".\"p\" (\n    \"a\" integer\n) PARTITION BY RANGE (a)",
+            "CREATE TABLE \"s\".\"c1\" PARTITION OF \"s\".\"p\" FOR VALUES IN ('a', 'b')",
+        ] {
+            assert!(is_safe(sql, false), "{sql}");
         }
     }
 

@@ -6,7 +6,9 @@ use super::{
 };
 use crate::model::Fidelity;
 use crate::parse_dump::ParseWarningKind;
-use crate::pg::lexer::{ScanItem, read_ident, read_qualified, split_top_level, unquote_literal};
+use crate::pg::lexer::{
+    ScanItem, TokenKind, read_ident, read_qualified, split_top_level, tokens, unquote_literal,
+};
 use crate::pg::model::*;
 
 /// 다른 객체에 딸린 문장이 하는 일. 글은 그 부분부터 문장 끝(`;` 포함)까지의 원문이다
@@ -185,7 +187,7 @@ fn apply_table(t: &mut PgTable, name: &str, action: Action, deferred: bool) -> O
             }
         }
         Action::Default(column, expr) => {
-            let expr = expr.strip_suffix(';')?;
+            let expr = expression(expr.strip_suffix(';')?)?;
             match target(t, name) {
                 Target::Itself(t) => {
                     let c = column_mut(t, &column)?;
@@ -412,7 +414,7 @@ fn column(entry: &str) -> Option<PgColumn> {
     let (generated, tail) = generated(tail)?;
     let default = match tail {
         "" => None,
-        tail => Some(tail.strip_prefix(" DEFAULT ")?.to_owned()),
+        tail => Some(expression(tail.strip_prefix(" DEFAULT ")?)?.to_owned()),
     };
     let (not_null_name, not_null_no_inherit) =
         (not_null.as_ref()).map_or((None, false), |n| (n.name.clone(), n.no_inherit));
@@ -432,11 +434,78 @@ fn column(entry: &str) -> Option<PgColumn> {
     })
 }
 
-/// format_type 글인가: 비어 있지 않고 앞뒤 빈칸이 없으며 괄호·인용 밖 단어에 대문자가 없다. PG 는 대문자 이름을 인용해
-/// 내고, 괄호 안 typmod(`public.geometry(Point,4326)`)는 확장이 정하는 글이라 보지 않는다
+/// format_type 글인가: 비어 있지 않고 앞뒤 빈칸이 없으며 괄호·인용 밖 단어에 대문자가 없고 절을 더하지 않는다. PG 는 대문자
+/// 이름을 인용해 내고, 괄호 안 typmod(`public.geometry(Point,4326)`)는 확장이 정하는 글이라 보지 않는다
 fn is_format_type(s: &str) -> bool {
     let has_upper = |word: &str| word.bytes().any(|b| b.is_ascii_uppercase());
-    !s.is_empty() && s.trim() == s && find_top_word(s, has_upper).is_none()
+    !s.is_empty()
+        && s.trim() == s
+        && find_top_word(s, has_upper).is_none()
+        && !adds_clause(s, &TYPE_CLAUSES)
+}
+
+/// 타입 글에 올 수 없는 낱말: 컬럼 제약·절의 머리와 FK 동작. format_type 은 예약어 이름을 인용하고 사용자 타입은 스키마로
+/// 한정해 내므로(`s.cascade`) 맞지 않는다
+pub(super) const TYPE_CLAUSES: [&str; 14] = [
+    "REFERENCES",
+    "CHECK",
+    "DEFAULT",
+    "NOT",
+    "NULL",
+    "CONSTRAINT",
+    "PRIMARY",
+    "UNIQUE",
+    "EXCLUDE",
+    "GENERATED",
+    "COLLATE",
+    "USING",
+    "ON",
+    "CASCADE",
+];
+
+/// 기본값·생성식 글에 올 수 없는 낱말: 컬럼 제약의 머리. NOT·NULL·COLLATE 는 식에 쓰인다(`NOT false`, `NULL::integer`)
+pub(super) const EXPR_CLAUSES: [&str; 7] = [
+    "REFERENCES",
+    "CHECK",
+    "CONSTRAINT",
+    "PRIMARY",
+    "UNIQUE",
+    "EXCLUDE",
+    "GENERATED",
+];
+
+/// 기본값·생성식 글. 절을 더하면 None — 그 테이블은 읽지 못한 테이블이다
+fn expression(s: &str) -> Option<&str> {
+    (!adds_clause(s, &EXPR_CLAUSES)).then_some(s)
+}
+
+/// 컬럼 정의 조각(타입·기본값·생성식 글)이 괄호·인용 밖에서 `words` 낱말(대소문자 무시)이나 `,` 를 쓰거나 괄호가 맞지 않는다 —
+/// 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 한정 이름의 `.` 뒤 낱말은 이름이다
+pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
+    let mut depth = 0usize;
+    let mut after_dot = false;
+    for t in tokens(s) {
+        let piece = &s[t.start..t.end];
+        match t.kind {
+            TokenKind::Space | TokenKind::Comment => continue,
+            TokenKind::Punct if matches!(piece, "(" | "[") => depth += 1,
+            TokenKind::Punct if matches!(piece, ")" | "]") => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return true,
+            },
+            TokenKind::Punct if piece == "," && depth == 0 => return true,
+            TokenKind::Word
+                if depth == 0
+                    && !after_dot
+                    && words.iter().any(|w| piece.eq_ignore_ascii_case(w)) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        after_dot = piece == ".";
+    }
+    depth != 0
 }
 
 /// ` COLLATE x` (x 는 `pg_catalog."C"` 같은 한정 이름 원문)
@@ -528,7 +597,7 @@ fn generated(tail: &str) -> Option<(Option<PgGenerated>, &str)> {
         (None, Some(rest)) => (false, rest),
         (None, None) => return None,
     };
-    let expr = tail[HEAD.len() + 1..close].to_owned();
+    let expr = expression(&tail[HEAD.len() + 1..close])?.to_owned();
     Some((Some(PgGenerated { expr, stored }), rest))
 }
 
