@@ -186,7 +186,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 | 컬럼 더하기 | `ALTER TABLE t ADD COLUMN "c" type [COLLATE] [NOT NULL] [GENERATED …] [DEFAULT …]`. DEFAULT 없는 NOT NULL(identity·생성 컬럼 아님)이면 "행이 있는 테이블에 더할 수 없다 — 기본값을 주거나 나눠 실행하라" 알림 |
 | 컬럼 타입 | `ALTER COLUMN "c" TYPE type` (USING 없음 — 명시 캐스트는 `varchar(n)` 을 좁힐 때 값을 조용히 자르지만, 대입 캐스트는 길이 typmod(`varchar(n)` 등)와 numeric 전체 자릿수가 넘치는 값에서 오류로 멈춘다). 기본 타입이 바뀌면(typmod·배열 표시를 뺀 이름이 다름) "자동 형변환이 없으면 USING 식을 붙여야 합니다" 알림. 기본 타입이 같고 numeric 소수 자릿수(scale, typmod 없음은 제한 없음)나 time·timestamp·interval 소수 초 정밀도(typmod 없음은 6)가 줄면 대입 캐스트가 값을 오류 없이 반올림하므로 "기존 값이 오류 없이 반올림됩니다" 알림. 기본값이 있으면 앞에 `DROP DEFAULT`, 뒤에 `SET DEFAULT`. 생성 컬럼이 쓰는 컬럼이면 수동(§8.4) |
 | 기본값 / NOT NULL | `SET DEFAULT`·`DROP DEFAULT` / `SET NOT NULL`·`DROP NOT NULL` |
-| identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등. 시퀀스 이름이 다르면(따로 만든 두 DB) 수동 확인 — 사유는 이름이 다르다는 것이고 두 이름을 알린다 |
+| identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등. 시퀀스 이름이 다르면(따로 만든 두 DB) 수동 확인 — 사유는 이름이 다르다는 것이고 두 이름을 알린다. 한쪽에 시퀀스 글이 없으면(괄호 없는 identity) 이름을 몰라 "시퀀스 이름·옵션 글을 읽지 못함" 사유다 |
 | 생성 컬럼 식 | BASE 도 생성 컬럼이면 컬럼을 지우고 다시 더한다(계산 값이라 잃는 데이터가 없다). STORED → 일반은 `DROP EXPRESSION`. 일반 → 생성은 수동(§8.4) |
 | 제약·인덱스 정의 변경 | 지우고 다시 만든다. 매핑으로 이름을 바꾼 인덱스의 정의(ON 대상·UNIQUE·`USING` 뒤 글)도 다르면 4단계 RENAME 뒤 새 이름으로 지우고 TARGET 정의로 만든다 |
 | PG18 NOT NULL 이름 | 양쪽에 이름이 있고 실효 이름이 다르면 `RENAME CONSTRAINT` |
@@ -200,7 +200,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 ### 8.3 안전 검사
 
 - 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(알려진 머리만 허용 — 아래), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다, 탭·줄바꿈 말고 제어 문자(`\r`, NUL 등)가 없다(서버·psql 이 lexer 와 다르게 줄을 끊거나 글을 자르는 틈을 막는다). lexer 의 인용 경계는 PG·psql 과 같다: `--` 주석을 `\r`·`\n` 에서 끝내고, 달러 인용 태그는 0x80 이상 바이트도 받는다(`[A-Za-z\200-\377_][A-Za-z\200-\377_0-9]*`). 어기면 수동 확인이다. 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 명령을 끼워 넣는 것을 막는다.
-- 검사는 출력기가 객체마다 낸 문장 그대로 한다(출력 글을 `;` 로 다시 나누지 않는다). 모델 글 칸(뷰 본문, 기본값, 생성식, CHECK·EXCLUDE·FK def, 인덱스 def, 파티션 경계, 타입 정의, 루틴 def 등)에 여분의 문장·메타명령을 끼우면 출력기가 낸 한 문장 안에 남아 "문장이 하나다" 검사에 걸린다. PG `.tdm` 가져오기는 모델을 다시 파싱하지 않으므로 이 검사가 그 경로의 방어다. 같은 객체에서 나온 문장(새 테이블 블록과 미룬 문장, 새 하위 파티션의 `PARTITION OF`·외부 컬럼 옵션·자체 제약·코멘트와 미룬 제약, 뷰 만들기·인덱스·코멘트·REFRESH, 새 타입 문장)은 한 묶음이다.
+- 검사는 출력기가 객체마다 낸 문장 그대로 한다(출력 글을 `;` 로 다시 나누지 않는다). 모델 글 칸(뷰 본문, 기본값, 생성식, CHECK·EXCLUDE·FK def, 인덱스 def, 파티션 경계, 타입 정의, 루틴 def 등)에 여분의 문장·메타명령을 끼우면 출력기가 낸 한 문장 안에 남아 "문장이 하나다" 검사에 걸린다. PG `.tdm` 가져오기의 방어는 가져오기 경계다(§9.1: 저장 모델이 원문을 다시 읽은 모델과 다르면 파일을 거부한다). 이 검사는 겹 방어다 — 문장 수만 보므로 문장 하나 전체가 실리는 칸(타입·인덱스·루틴 def)이나 ALTER 절 조각(기본값·CHECK def 의 `, DROP COLUMN …`)을 바꾼 모델은 잡지 못한다. 같은 객체에서 나온 문장(새 테이블 블록과 미룬 문장, 새 하위 파티션의 `PARTITION OF`·외부 컬럼 옵션·자체 제약·코멘트와 미룬 제약, 뷰 만들기·인덱스·코멘트·REFRESH, 새 타입 문장)은 한 묶음이다.
 - 머리는 가드가 안전 검사 뒤에 붙인다(알려진 머리만 나간다). 일반 문자열 `'…'` 안에 `\` 가 든 실행 문장에는 `SET standard_conforming_strings = on;` 을 붙인다 — off 세션에서는 `\'` 가 문자열을 닫지 않아 서버·psql 이 문장 경계를 다르게 읽는다(정규식 CHECK 처럼 흔한 글이라 수동으로 돌리지 않는다). 함수·프로시저 문장에는 `SET check_function_bodies = false;` 를 붙인다. 둘 다면 `standard_conforming_strings` 가 먼저다.
 - 지우고 다시 만드는 묶음(뷰·MV 재생성, 제약·인덱스 교체, 함수 DROP+CREATE, 생성 컬럼 재생성, 타입 변경의 DROP DEFAULT·TYPE·SET DEFAULT)은 한 문장이 수동이면 묶음 전체가 수동이다. 함께 실패하는 문장도 묶는다: 이름이 다른 PK·UNIQUE 로 바꿀 때 옛 키 DROP 과 새 키 ADD(옛 PK 가 남은 채 새 PK 를 더하면 실패한다), 없어진 뷰·MV 의 DROP 과 그 뷰가 읽는 테이블의 컬럼 타입·콜레이션 변경·컬럼 지우기(뷰가 남으면 PG 가 거부한다). 한 문장이 여러 묶음에 들면 묶음끼리 이어진다.
 - 파싱하지 못한 객체(`parseError`)의 문장은 모두 수동이다.
@@ -226,12 +226,12 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 - `GET /api/diff`: 두 버전의 dialect 가 다르면 400 이다. 둘 다 PG 인데 스키마 이름이 다르면 400 이다(§4.2 와 같은 까닭, `tenant_a` 와 `tenant_template` 비교 같은 경우는 이번 범위 밖). 둘 다 PG 면 `pg::diff_schemas` → `pg::generate_ddl` → 공용 `hold_all_statements`·`render_ddl` 로 계산한다. 응답 키는 같다.
 - 이름 바꾸기 목적지 충돌 검사(`PUT /api/diff/renames`)는 PG 에서 대소문자를 구분한다.
 - PG 에서 400 으로 막는 것: ALTER 적용(`check_base`, `alter-defaults`), DMS 매핑 업로드, 전환 흐름.
-- `.tdm`: 내보내기는 `dialect` 열을 그대로 싣는다. 가져오기의 `plan_all`·`create_copy` 가 dialect 를 옮긴다. 이어 붙이기·덮어쓰기 대상과 dialect 가 다르면 그 Database 를 거부한다. 객체 모델 검증은 dialect 에 맞는 타입으로 푼다.
+- `.tdm`: 내보내기는 `dialect` 열을 그대로 싣는다. 가져오기의 `plan_all`·`create_copy` 가 dialect 를 옮긴다. 이어 붙이기·덮어쓰기 대상과 dialect 가 다르면 그 Database 를 거부한다. 객체 모델 검증은 dialect 에 맞는 타입으로 푼다. PG 버전은 업로드와 같은 신뢰로 받는다: `open_bundle` 의 검증(미리보기·적용, 만들기·이어 붙이기·덮어쓰기 모두 지난다)이 버전마다 원문(`schema_version_sources`)을 지금 PG 파서로 다시 읽어, 스키마 이름과 객체마다 (kind, name)·canonical 모델 JSON 이 저장된 것과 같은지 본다(객체 순서·증거는 보지 않는다). 하나라도 다르면 파일 전체를 400 "가져온 파일의 PostgreSQL 모델이 원문과 다릅니다 — 내보낸 그대로의 .tdm 을 쓰세요" 로 거부하고, 다른 버전·객체는 서버 로그에만 남긴다. MySQL 버전은 보지 않는다. PG 파서가 바뀌어 `PG_JUDGE_REV` 를 올릴 때 이 규칙을 다시 정한다(옛 파일의 PG 버전이 지금 파서 모델과 달라진다).
 
 ### 9.2 core·WASM
 
 - `crates/tdm-core/src/pg/` 아래에 lexer, model, parse, print, diff, ddl, evidence 를 둔다. MySQL 모듈은 건드리지 않는다.
-- WASM 이름은 `pg` 접두어로 더한다: `pgParseDump`, `pgPrintObject`, `pgObjectKey`, `pgDiffSchemas`(시험용), `pgGenerateDdl`(시험용). `suggestTarget` 은 PG 파일에 `dialect: "postgresql"` 을 더해 돌려준다(MySQL 결과는 그대로).
+- WASM 이름은 `pg` 접두어로 더한다: `pgParseDump`, `pgPrintModel`(모델의 객체마다 객체 키 → 출력 글), `pgObjectKey`, `pgDiffSchemas`(시험용), `pgGenerateDdl`(시험용). `suggestTarget` 은 PG 파일에 `dialect: "postgresql"` 을 더해 돌려준다(MySQL 결과는 그대로).
 - `packages/core` 에 같은 이름의 TS 래퍼와 타입(`PgSchemaModel` 등)을 더한다.
 
 ### 9.3 웹
@@ -239,7 +239,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 - 업로드: PG 파일이면 미리보기를 `pgParseDump` 로 하고 Database 이름을 §4.2 로 제안한다.
 - Home·트리: PG Database 에 `PostgreSQL` 표시를 붙인다. 트리 그룹은 테이블·뷰·MV·함수·프로시저·시퀀스·타입·확장이다.
 - 비교 대상 고르기: 같은 dialect 의 Schema 만 보여 준다.
-- 비교: 요약에 PG 종류별 수를 보인다. 객체 카드의 SQL 보기는 `pgPrintObject`, 표 보기는 PG 열(이름·타입·NOT NULL·기본값·identity·생성식·collation·코멘트, 제약, 인덱스)을 쓴다. DDL 탭은 그대로 쓴다.
+- 비교: 요약에 PG 종류별 수를 보인다. 객체 카드의 SQL 보기는 `pgPrintModel`, 표 보기는 PG 열(이름·타입·NOT NULL·기본값·identity·생성식·collation·코멘트, 제약, 인덱스)을 쓴다. DDL 탭은 그대로 쓴다.
 - PG 스키마에서는 ALTER 적용 버튼과 전환 탭을 숨긴다.
 - 제품 표기 `MySQL ver.` 를 `MySQL · PostgreSQL` 로 바꾼다.
 
