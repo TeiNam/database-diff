@@ -540,3 +540,35 @@ fn routine_drop_and_create_warns_about_execute_privileges() {
         "{drop:#?}"
     );
 }
+
+fn renames(json: &str) -> Vec<RenameMapping> {
+    serde_json::from_str(json).unwrap()
+}
+
+/// 최종 리뷰 B-M1: 4단계가 컬럼 이름을 먼저 바꾸므로 생성식을 다시 만드는 DROP COLUMN 은 TARGET 이름이다
+#[test]
+fn regenerated_column_drops_by_its_new_name() {
+    let table = |name: &str, expr: &str| {
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"a\" integer,\n    \"{name}\" integer GENERATED ALWAYS AS ({expr}) STORED\n);\n\n\n"
+        ))
+    };
+    let mapping = renames(r#"[{"kind":"column","table":"t","from":"total","to":"sum"}]"#);
+    let diff = diff_pg_schemas(
+        &table("total", "(a * 2)"),
+        &table("sum", "(a * 3)"),
+        &mapping,
+    );
+    assert!(
+        diff.ignored_renames.is_empty(),
+        "{:?}",
+        diff.ignored_renames
+    );
+    let s = generate_pg_ddl(&diff);
+    let rename = position(&s, "RENAME COLUMN \"total\" TO \"sum\"");
+    assert!(rename < position(&s, "DROP COLUMN \"sum\""), "{s:#?}");
+    assert!(
+        !(s.iter()).any(|st| st.body.sql.contains("DROP COLUMN \"total\"")),
+        "{s:#?}"
+    );
+}

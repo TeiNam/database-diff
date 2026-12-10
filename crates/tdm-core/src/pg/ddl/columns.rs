@@ -115,7 +115,7 @@ fn change(t: &Table, c: &Change<PgColumn>) -> Vec<Draft> {
     let body = match generated(c) {
         _ if serial && has(c, "identity") => vec![hint(SERIAL_REASON)],
         Generated::Manual(reason) => vec![hint(reason)],
-        Generated::Recreate => recreate(t, c, y),
+        Generated::Recreate => recreate(t, y),
         plan => {
             let drop_expression =
                 (plan == Generated::DropExpression).then(|| t.draft(alter("DROP EXPRESSION")));
@@ -333,10 +333,10 @@ fn mentions(text: &str, column: &str) -> bool {
 }
 
 /// 생성식 변경: 컬럼을 지웠다가 TARGET 정의로 더하고, DROP COLUMN 이 함께 지운(그대로인) 인덱스·제약을 다시 만든다
-fn recreate(t: &Table, c: &Change<PgColumn>, y: &PgColumn) -> Vec<Draft> {
+/// 4단계가 이름을 이미 바꿨으므로 TARGET 이름으로 지운다
+fn recreate(t: &Table, y: &PgColumn) -> Vec<Draft> {
     let key = t.key("generated", &y.name);
-    let old = c.from.as_ref().map_or(y.name.as_str(), |x| x.name.as_str());
-    let drop = t.alter(&format!("DROP COLUMN {}", quote_ident(old)));
+    let drop = t.alter(&format!("DROP COLUMN {}", quote_ident(&y.name)));
     let add = t.alter(&format!("ADD COLUMN {}", add_line(y)));
     let untouched_index = |name: &str| !t.d.indexes.iter().any(|i| i.name == name);
     let untouched_constraint = |name: &str| !t.d.constraints.iter().any(|i| i.name == name);
