@@ -1,7 +1,8 @@
-//! 최종 리뷰 B-C1 (8차): lexer 가 서버와 다르게 끊을 수 있는 꼴은 흉내 내지 않고 거부한다 — 문자열 이어 쓰기, 숫자에 붙은
-//! 이름 글자. 어느 길에서도 끼운 글이 실행 문장이 되지 않는다
+//! 최종 리뷰 B-C1 (8차): lexer 가 서버·psql 과 다르게 끊을 수 있는 꼴은 흉내 내지 않고 거부한다 — 문자열 이어 쓰기, 숫자에
+//! 붙은 이름 글자, psql 변수, psql 13 이 끊는 BEGIN ATOMIC 본문의 `;`. 어느 길에서도 끼운 글이 실행 문장이 되지 않는다
 use super::*;
 use crate::parse_dump::ParseWarningCode;
+use crate::pg::ddl::guard::is_safe;
 
 const U: &str = "/* Table : u */\nCREATE TABLE \"s\".\"u\" (\n    \"id\" integer NOT NULL,\n    CONSTRAINT \"u_pkey\" PRIMARY KEY (id)\n);\n\n\n";
 
@@ -196,4 +197,67 @@ fn plain_numbers_stay_executable() {
             "{c}: {create:#?}"
         );
     }
+}
+
+/// psql 은 따옴표·주석 밖 `:이름` 을 변수 값으로 바꿔 다시 읽는다. 앞 문장의 오류 글이 채우는 LAST_ERROR_MESSAGE 로 문장·메타명령을
+/// 끼울 수 있다(psql 13.23·17.12·18.7 에서 DROP TABLE, 17·18 에서 `\!`). `:'이름'`·`:"이름"`·`:{?이름}` 도 글을 바꾼다.
+/// `::`·`:=` 와 숫자만인 이름(배열 조각 `[1:2]` — psql 은 숫자 이름 변수를 스스로 두지 않는다)은 된다
+#[test]
+fn psql_variables_never_execute() {
+    let view = |body: &str| format!("CREATE VIEW \"s\".\"v\" AS\n SELECT {body} AS a");
+    for body in [
+        ":LAST_ERROR_MESSAGE",
+        "1 +:x",
+        "x:::y",
+        ":'x'",
+        ":\"x\"",
+        ":{?x}",
+        "a[1:n]",
+        "a[1:2x]",
+        ":é",
+    ] {
+        assert!(!is_safe(&view(body), false), "{body}");
+    }
+    for body in [
+        "'a'::text",
+        "x::\"char\"",
+        "a[1:2]",
+        "'a:b'",
+        "\"a:b\"",
+        "/* :x */ 1",
+        "f(a := 1)",
+    ] {
+        assert!(is_safe(&view(body), false), "{body}");
+    }
+    // 덤프의 뷰 본문으로 와도 실행 문장이 아니다 (파서는 psql 을 거치지 않아 그대로 읽는다)
+    let text = format!(
+        "/* Table : v */\nCREATE VIEW \"s\".\"v\" AS\n SELECT :LAST_ERROR_MESSAGE AS a;\n\n\n{U}"
+    );
+    let s = generate_pg_ddl(&diff_pg_schemas(&dump(U), &dump(&text), &[]));
+    assert!(executable(&s).is_empty(), "{s:#?}");
+}
+
+/// psql 13 은 BEGIN ATOMIC 을 세지 않아(begin_depth 는 psql 14 부터) 본문의 `;` 에서 문장을 끊고 본문의 문장을 따로 보낸다
+/// (psql 13.23 + PG13 에서 DROP TABLE 확인). lexer·psql 14+ 는 한 문장으로 본다 — 모든 `;` 가 문장을 끝내야 실행 문장이다
+#[test]
+fn atomic_body_semicolons_never_execute() {
+    let routine = |body: &str| {
+        format!(
+            "SET check_function_bodies = false;\nCREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\n{body}"
+        )
+    };
+    for body in [
+        "BEGIN ATOMIC\n SELECT 1;\n DELETE FROM s.u;\nEND",
+        "BEGIN ATOMIC\n SELECT 1;\nEND",
+    ] {
+        assert!(!is_safe(&routine(body), true), "{body}");
+    }
+    for body in ["RETURN 1", "AS $function$ SELECT 1; SELECT 2; $function$"] {
+        assert!(is_safe(&routine(body), true), "{body}");
+    }
+    let text = format!(
+        "/* Extensions, Types, Sequences & Functions */\nCREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT 1;\n DELETE FROM s.u;\nEND;\n\n{U}"
+    );
+    let s = generate_pg_ddl(&diff_pg_schemas(&dump(U), &dump(&text), &[]));
+    assert!(executable(&s).is_empty(), "{s:#?}");
 }

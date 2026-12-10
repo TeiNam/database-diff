@@ -151,9 +151,9 @@ fn has_backslash_in_standard_string(sql: &str) -> bool {
 }
 
 /// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,
-/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, lexer 가 서버와
-/// 다르게 끊을 수 있는 꼴(문자열 이어 쓰기, 숫자에 붙은 이름 글자)이 없고, 끼운 절이 없다(R1–R5). 문자열은
-/// standard_conforming_strings = on 으로 읽는다
+/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, lexer 가 서버·psql 과
+/// 다르게 끊을 수 있는 꼴(문자열 이어 쓰기, 숫자에 붙은 이름 글자, psql 변수, 문장을 끝내지 않는 `;`)이 없고, 끼운 절이 없다
+/// (R1–R5). 문자열은 standard_conforming_strings = on 으로 읽는다
 pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
     let text = format!("{sql};");
     let s = scan(&text);
@@ -169,7 +169,46 @@ pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
         && !has_control_char(&text)
         && !has_stray_backslash(&text)
         && !has_unsafe_form(&text)
+        && !has_psql_variable(&text)
+        && semicolons(&text) == s.items.len()
         && !injects_clause(sql)
+}
+
+/// psql 변수 `:이름`·`:'이름'`·`:"이름"`·`:{?이름}` (psqlscan.l). psql 은 값을 끼워 다시 읽는다 — 앞 문장의 오류 글이 채우는
+/// LAST_ERROR_MESSAGE 도 그렇다. `::`·`:=` 와 숫자만인 이름(배열 조각 `[1:2]`)은 된다: psql 은 숫자 이름 변수를 스스로 두지
+/// 않고, 변수를 두는 메타명령은 위에서 막는다. 인용·주석 밖의 `:` 는 연산자 토큰에만 든다
+fn has_psql_variable(text: &str) -> bool {
+    let b = text.as_bytes();
+    let name_char = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_' || *c >= 0x80;
+    let mut operators = tokens(text)
+        .into_iter()
+        .filter(|t| t.kind == TokenKind::Operator);
+    operators.any(|t| {
+        let mut i = t.start;
+        while i < t.end {
+            match (b[i], b.get(i + 1)) {
+                (b':', Some(b':' | b'=')) => i += 2,
+                (b':', Some(b'\'' | b'"' | b'{')) => return true,
+                (b':', Some(c)) if name_char(c) => {
+                    let mut name = b[i + 1..].iter().take_while(|&c| name_char(c));
+                    if !name.all(u8::is_ascii_digit) {
+                        return true;
+                    }
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        false
+    })
+}
+
+/// 문장 끝이 아닌 것까지 센 `;` 수. psql 13 은 BEGIN ATOMIC 본문을 세지 않아(psqlscan.l 의 begin_depth 는 14 부터) 본문 안의
+/// `;` 에서도 끊고 본문 문장을 따로 보낸다 — 모든 `;` 가 문장을 끝내야 한다
+fn semicolons(text: &str) -> usize {
+    (tokens(text).iter())
+        .filter(|t| t.kind == TokenKind::Punct && &text[t.start..t.end] == ";")
+        .count()
 }
 
 /// 탭·줄바꿈 밖의 제어 문자(U+0000–U+001F, U+007F). td-export 출력에는 없다 — PG·psql 이 `\r` 로 주석을 끝내고
