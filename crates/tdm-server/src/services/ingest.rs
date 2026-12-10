@@ -264,6 +264,15 @@ pub fn parse_source(
     }
 }
 
+/// PG 원문을 업로드처럼 읽은 스키마 이름과 저장할 (객체 키, 모델 JSON) 목록 — `.tdm` 가져오기가 저장된 모델과 견준다
+pub(crate) fn pg_stored_objects(text: &str) -> serde_json::Result<(String, Vec<(String, String)>)> {
+    let model = serde_json::to_value(parse_pg_dump(text).model)?;
+    let objects = objects_of(Dialect::Postgresql, &model)
+        .map(|obj| (object_key(Dialect::Postgresql, obj), canonical_json(obj)))
+        .collect();
+    Ok((text_field(&model, "name").to_owned(), objects))
+}
+
 /// `source_format` 열의 값
 fn format_name(format: SourceFormat) -> &'static str {
     match format {

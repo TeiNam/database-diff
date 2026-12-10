@@ -27,7 +27,8 @@ impl JudgedBy {
 /// 검사가 실패한다 — Node 의 JUDGE_REV 와 함께 이 판을 올리고 스냅샷을 다시 만든다 (17회차 5)
 pub const JUDGE_REV: i64 = 2;
 /// PostgreSQL 버전의 판정 규칙 판. MySQL 판을 올리면 MySQL 버전 전체를 다시 판정하므로 따로 둔다 — PG 파서·완전성 판정 결과가 바뀌면
-/// tests/judge_rev.rs 의 PG 스냅샷 검사가 실패한다. 이 판을 올리고 스냅샷을 다시 만든다
+/// tests/judge_rev.rs 의 PG 스냅샷 검사가 실패한다. 이 판을 올리고 스냅샷을 다시 만든다. 올릴 때 `.tdm` 가져오기의 PG 모델 대조
+/// (transfer/bundle.rs `verify_pg_models`)도 다시 정한다 — 옛 파일의 PG 버전은 지금 파서 모델과 달라 거부된다
 pub const PG_JUDGE_REV: i64 = 1;
 
 const UNREADABLE_REASON: &str = "저장된 완전성 판정을 읽지 못했습니다";
