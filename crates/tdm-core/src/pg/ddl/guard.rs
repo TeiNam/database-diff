@@ -1,13 +1,18 @@
-//! 실행 문장 가드 (설계 §5·§8.3). 순서: 증거 가드 → 원문을 다 읽지 못한 객체 → 안전 검사 → 묶음 넓히기.
-//! 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 psql 메타명령이나 다른 문장을 끼워 넣지 못하게 한다
+//! 실행 문장 가드 (설계 §5·§8.3·§8.4). 순서: 무시·충돌한 rename 매핑 → 증거 가드 → 원문을 다 읽지 못한 객체 → 안전 검사 →
+//! 묶음 넓히기. 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 psql 메타명령이나 다른 문장을 끼워 넣지 못하게 한다
 use std::collections::HashSet;
+
+use indexmap::IndexMap;
 
 use super::Draft;
 use crate::completeness::{UNVERIFIED_PREFIX, holds_absence_drops};
-use crate::ddl::Statement;
+use crate::ddl::{Kind, Statement};
 use crate::ddl_alter::is_manual;
+use crate::ddl_guard::rename_conflict;
 use crate::model::SchemaEvidence;
+use crate::pg::diff::PgSchemaDiff;
 use crate::pg::lexer::{ItemKind, TokenKind, scan, tokens};
+use crate::rename_check::IgnoredRename;
 
 pub(super) const SAFETY_REASON: &str = "안전하게 실행할 수 없는 글이 들어 있습니다";
 pub(super) const UNREAD_REASON: &str =
@@ -19,9 +24,9 @@ const UNKNOWN_REASON: &str = "판정 정보가 없습니다";
 /// 루틴 문장의 머리 (td-export 파일 헤더와 같은 설정)
 pub(super) const ROUTINE_HEAD: &str = "SET check_function_bodies = false;";
 
-pub(super) fn finish(drafts: Vec<Draft>, evidence: &SchemaEvidence) -> Vec<Statement> {
-    let checked: Vec<Draft> = (drafts.into_iter())
-        .map(|d| hold_without_evidence(d, evidence))
+pub(super) fn finish(drafts: Vec<Draft>, diff: &PgSchemaDiff) -> Vec<Statement> {
+    let checked: Vec<Draft> = (hold_rename_conflicts(drafts, &diff.ignored_renames).into_iter())
+        .map(|d| hold_without_evidence(d, &diff.target_evidence))
         // 다 읽지 못한 원문은 안전 검사 전에 그 이유로 돌린다 (원문 글이 검사를 어겨도 이유는 이것이다)
         .map(|d| if d.unread { d.held(UNREAD_REASON) } else { d })
         .map(hold_unsafe)
@@ -34,6 +39,27 @@ pub(super) fn finish(drafts: Vec<Draft>, evidence: &SchemaEvidence) -> Vec<State
         .map(|d| match &d.bundle {
             Some(key) if held_bundles.contains(key) => d.held(BUNDLE_REASON).st,
             _ => d.st,
+        })
+        .collect()
+}
+
+/// 이름 충돌·매핑 충돌로 무시한 테이블·컬럼 rename 매핑의 테이블 문장 (§8.4, MySQL ddl_guard 와 같은 규칙·사유 글).
+/// 테이블마다 첫 매핑의 사유와 모든 매핑의 안내를 단다. 이미 수동인 문장은 그대로 둔다
+fn hold_rename_conflicts(drafts: Vec<Draft>, ignored: &[IgnoredRename]) -> Vec<Draft> {
+    let mut tables: IndexMap<&str, (String, Vec<String>)> = IndexMap::new();
+    for conflict in ignored.iter().filter_map(rename_conflict) {
+        for name in &conflict.names {
+            let entry = (tables.entry(name)).or_insert_with(|| (conflict.why(name), vec![]));
+            entry.1.push(conflict.note.clone());
+        }
+    }
+    (drafts.into_iter())
+        .map(|d| match tables.get(d.st.object.as_str()) {
+            Some((why, notes)) if d.st.kind == Kind::Table && !d.st.body.comment => {
+                let notes: Vec<&str> = notes.iter().map(String::as_str).collect();
+                d.notes(&notes).held(why)
+            }
+            _ => d,
         })
         .collect()
 }

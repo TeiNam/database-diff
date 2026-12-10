@@ -17,7 +17,7 @@ use crate::error::CoreError;
 use crate::fk_retype::retype_groups;
 use crate::lexer::object_references;
 use crate::model::RoutineKind;
-use crate::rename_check::MAPPING_CONFLICT;
+use crate::rename_check::{IgnoredRename, MAPPING_CONFLICT};
 use crate::replace_pairs::{
     PAIR_NOTE, PairKeys, half_blocked_pairs, is_routine_statement, pair_reason, routine_pair_key,
 };
@@ -369,29 +369,49 @@ fn conflict_note(reason: &str, label: &str) -> Option<String> {
     })
 }
 
+/// 값 대응을 사람이 정해야 해 그 테이블 문장을 막는 무시된 rename 매핑 (PG 가드도 같은 규칙·글을 쓴다)
+pub(crate) struct RenameConflict<'a> {
+    /// 막을 테이블 (컬럼 매핑은 TARGET 테이블, 테이블 매핑은 옛·새 이름)
+    pub names: IndexSet<&'a str>,
+    label: &'static str,
+    reason: &'a str,
+    pub note: String,
+}
+
+impl RenameConflict<'_> {
+    pub(crate) fn why(&self, name: &str) -> String {
+        let (label, reason) = (self.label, self.reason);
+        format!("{name}: {label} rename {reason} — 값 대응을 확인해 직접 작성하세요")
+    }
+}
+
+pub(crate) fn rename_conflict(ignored: &IgnoredRename) -> Option<RenameConflict<'_>> {
+    let (m, reason) = (&ignored.mapping, &ignored.reason);
+    let label = kind_label(m.kind)?;
+    let tail = conflict_note(reason, label)?;
+    let names: IndexSet<&str> = match (m.kind, &m.table) {
+        (RenameKind::Table, _) => [m.from.as_str(), m.to.as_str()].into_iter().collect(),
+        (_, Some(table)) => [table.as_str()].into_iter().collect(),
+        (_, None) => IndexSet::new(),
+    };
+    Some(RenameConflict {
+        names,
+        label,
+        reason,
+        note: format!("{label} rename {}→{} {tail}", m.from, m.to),
+    })
+}
+
 fn seed_conflicts(
     diff: &SchemaDiff,
     stmts: &[Statement],
     unsafe_stmts: &[&Statement],
 ) -> Conflicts {
     let mut out = Conflicts::new();
-    for ignored in &diff.ignored_renames {
-        let (m, reason) = (&ignored.mapping, &ignored.reason);
-        let Some(label) = kind_label(m.kind) else {
-            continue;
-        };
-        let Some(tail) = conflict_note(reason, label) else {
-            continue;
-        };
-        let names: IndexSet<&str> = match (m.kind, &m.table) {
-            (RenameKind::Table, _) => [m.from.as_str(), m.to.as_str()].into_iter().collect(),
-            (_, Some(table)) => [table.as_str()].into_iter().collect(),
-            (_, None) => IndexSet::new(),
-        };
-        for name in names {
-            let why = format!("{name}: {label} rename {reason} — 값 대응을 확인해 직접 작성하세요");
-            let note = format!("{label} rename {}→{} {tail}", m.from, m.to);
-            add_conflict(&mut out, name, why, note, false);
+    for conflict in diff.ignored_renames.iter().filter_map(rename_conflict) {
+        for name in &conflict.names {
+            let note = conflict.note.clone();
+            add_conflict(&mut out, name, conflict.why(name), note, false);
         }
     }
     for t in &diff.manual_tables {

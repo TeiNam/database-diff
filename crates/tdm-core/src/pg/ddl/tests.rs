@@ -14,7 +14,7 @@ const ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../packages/core/test/fixtures/pg-scenarios"
 );
-const SCENARIO_COUNT: usize = 34;
+const SCENARIO_COUNT: usize = 35;
 const MANUAL_HEAD: &str = "-- [수동 확인 필요] ";
 
 fn read(name: &str, file: &str) -> Option<String> {
@@ -41,8 +41,10 @@ fn statements(name: &str) -> Vec<Statement> {
         &model(name, "target.sql"),
         &renames,
     );
-    assert!(
-        diff.ignored_renames.is_empty(),
+    // 무시된 매핑은 그것을 시험하는 rename-conflict-* 시나리오에만 있다
+    assert_eq!(
+        !diff.ignored_renames.is_empty(),
+        name.starts_with("rename-conflict-"),
         "{name}: {:?}",
         diff.ignored_renames
     );
@@ -440,4 +442,34 @@ fn injected_statements_in_model_text_never_execute() {
     };
     assert!(reason("DEFAULT 0); DROP TABLE").contains("안전하게 실행할 수 없는 글"));
     assert!(reason("COMMENT ON TABLE \"s\".\"n\"").contains("함께 실행해야 하는 묶음"));
+}
+
+/// 최종 리뷰 B-I1 (§8.4): 끝 표시가 있어도(complete) 이름 충돌·매핑 충돌로 무시된 컬럼 매핑의 테이블 문장은 수동이다 —
+/// 사용자가 "a 는 b 로 갔다"고 한 값을 DROP COLUMN 이 지우지 않게 한다. 사유 글은 MySQL ddl_guard 와 같다
+#[test]
+fn ignored_rename_mapping_holds_its_table() {
+    let stmts = statements("rename-conflict-holds-table");
+    assert!(executable(&stmts).is_empty(), "{stmts:#?}");
+    let t = find(&stmts, "ALTER TABLE \"s\".\"t\" DROP COLUMN \"a\"");
+    assert!(t.evidence_hold.is_none(), "{t:#?}");
+    assert!(
+        (t.body.sql).starts_with(
+            "-- [수동 확인 필요] t: 컬럼 rename 이름 충돌 — 값 대응을 확인해 직접 작성하세요"
+        ),
+        "{}",
+        t.body.sql
+    );
+    assert_eq!(
+        t.body.notes.as_deref(),
+        Some(&["컬럼 rename a→b 이 다른 컬럼 이름과 겹쳐 적용하지 못했습니다".to_owned()][..])
+    );
+    for sql in ["DROP COLUMN \"c\"", "ADD COLUMN \"b\" integer"] {
+        let u = find(&stmts, sql);
+        assert!(
+            (u.body.sql).starts_with("-- [수동 확인 필요] u: 컬럼 rename 매핑 충돌"),
+            "{}",
+            u.body.sql
+        );
+        assert_eq!(u.body.notes.as_ref().map(Vec::len), Some(2), "{u:#?}");
+    }
 }

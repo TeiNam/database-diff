@@ -228,7 +228,7 @@ pub fn generate_pg_ddl(diff: &PgSchemaDiff) -> Vec<Statement> {
         table::drops(&ctx),
         objects::drops(&ctx),
     ];
-    guard::finish(steps.into_iter().flatten().collect(), &diff.target_evidence)
+    guard::finish(steps.into_iter().flatten().collect(), diff)
 }
 
 #[cfg(test)]
