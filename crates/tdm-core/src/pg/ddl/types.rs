@@ -1,5 +1,6 @@
 //! 사용자 타입의 문장: enum 값 더하기(`ADD VALUE … BEFORE|AFTER`), 도메인 `ALTER DOMAIN`, 만들기·지우기.
 //! enum 값 지우기·순서 바꾸기, 도메인 기본 타입, composite·range 정의 변경은 수동 확인이다 (설계 §8.4)
+use super::order::{dependency_order, references};
 use super::{Ctx, Draft, unreadable, without_semicolon};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
@@ -18,9 +19,37 @@ fn draft(c: &Change<PgType>, sql: String) -> Draft {
     Draft::new(&c.name, Kind::Type, c.op, sql)
 }
 
-/// §8.1-5 의 타입 부분: 만들기와 바꾸기
+/// 정의 글(딸린 문장 포함)이 쓰는 같은 스키마 이름: composite 속성·배열 원소·domain 기반·range subtype 타입과 캐스트 타입
+fn type_refs(schema: &str, t: &PgType) -> Vec<String> {
+    let text = (std::iter::once(&t.def).chain(&t.extra))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let r = references(schema, &text);
+    (r.relations.into_iter().chain(r.casts))
+        .filter(|n| *n != t.name)
+        .collect()
+}
+
+/// 이름 순서대로 그 이름의 변경들
+fn in_order<'a>(ctx: &'a Ctx, names: Vec<String>) -> Vec<&'a Change<PgType>> {
+    (names.into_iter())
+        .flat_map(|n| (ctx.diff.types.iter()).filter(move |c| c.name == n))
+        .collect()
+}
+
+/// §8.1-5 의 타입 부분: 만들기와 바꾸기. TARGET 정의가 쓰는 타입이 먼저다 (서버가 넘기는 목록은 의존 순서가 아닐 수 있다 —
+/// PG 객체는 처음 저장한 순서다). 서로 무관하면 입력 순서
 pub(super) fn type_changes(ctx: &Ctx) -> Vec<Draft> {
-    (ctx.diff.types.iter())
+    let names: Vec<String> = ctx.diff.types.iter().map(|c| c.name.clone()).collect();
+    let uses = |name: &str| -> Vec<String> {
+        (ctx.diff.types.iter())
+            .filter(|c| c.name == name)
+            .filter_map(|c| c.to.as_ref())
+            .flat_map(|t| type_refs(ctx.schema(), t))
+            .collect()
+    };
+    (in_order(ctx, dependency_order(&names, &uses)).into_iter())
         .flat_map(|c| match (c.op, &c.from, &c.to) {
             (_, _, Some(b)) if unreadable(&b.parse_error, &b.raw_ddl) => {
                 let raw = b.raw_ddl.clone().unwrap_or_default();
@@ -247,9 +276,20 @@ fn domain_changes(c: &Change<PgType>, target: &str, a: &Domain, b: &Domain) -> V
         .collect()
 }
 
-/// §8.1-12 의 타입 부분
+/// §8.1-12 의 타입 부분. 그 타입을 쓰는 지울 타입이 먼저다 (BASE 정의)
 pub(super) fn type_drops(ctx: &Ctx) -> Vec<Draft> {
-    (ctx.diff.types.iter())
+    let gone: Vec<&PgType> = (ctx.diff.types.iter())
+        .filter(|c| c.op == Op::Drop)
+        .filter_map(|c| c.from.as_ref())
+        .collect();
+    let names: Vec<String> = gone.iter().map(|t| t.name.clone()).collect();
+    let users = |name: &str| -> Vec<String> {
+        (gone.iter())
+            .filter(|t| type_refs(ctx.schema(), t).iter().any(|n| n == name))
+            .map(|t| t.name.clone())
+            .collect()
+    };
+    (in_order(ctx, dependency_order(&names, &users)).into_iter())
         .filter(|c| c.op == Op::Drop)
         .filter_map(|c| {
             let t = c.from.as_ref()?;

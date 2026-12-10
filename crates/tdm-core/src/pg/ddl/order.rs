@@ -12,11 +12,12 @@ const DEFINITION_FIELDS: [&str; 5] = ["kind", "options", "checkOption", "body", 
 /// 이 컬럼 변경이 있는 테이블을 읽는 뷰는 ALTER 를 막는다
 const BLOCKING_COLUMN_FIELDS: [&str; 3] = ["type", "collation", "generated"];
 
-/// 정의 글이 `{schema}.{이름}` 으로 가리키는 것. 이름 뒤에 `(` 가 오면 함수이고, `::` 뒤는 타입이라 뺀다
+/// 정의 글이 `{schema}.{이름}` 으로 가리키는 것. 이름 뒤에 `(` 가 오면 함수이고, `::` 뒤는 캐스트 타입이다
 #[derive(Debug, Default)]
 pub(super) struct Refs {
     pub relations: Vec<String>,
     pub functions: Vec<String>,
+    pub casts: Vec<String>,
 }
 
 pub(super) fn ident(kind: TokenKind, piece: &str) -> Option<String> {
@@ -35,24 +36,44 @@ pub(super) fn references(schema: &str, text: &str) -> Refs {
         .map(|t| (t.kind, &text[t.start..t.end]))
         .collect();
     let piece = |k: usize| words.get(k).map(|w| w.1);
-    let found = (0..words.len()).filter_map(|k| {
-        let (kind, word) = words[k];
-        let prev = k.checked_sub(1).and_then(piece);
-        let is_qualifier = ident(kind, word).as_deref() == Some(schema)
-            && piece(k + 1) == Some(".")
-            && !matches!(prev, Some(".") | Some("::"));
-        if !is_qualifier {
-            return None;
-        }
-        let (name_kind, name) = *words.get(k + 2)?;
-        Some((ident(name_kind, name)?, piece(k + 3) == Some("(")))
-    });
-    let (functions, relations): (Vec<_>, Vec<_>) = found.partition(|(_, is_call)| *is_call);
-    let names = |list: Vec<(String, bool)>| unique(list.into_iter().map(|(n, _)| n));
+    let found: Vec<(String, Ref)> = (0..words.len())
+        .filter_map(|k| {
+            let (kind, word) = words[k];
+            let prev = k.checked_sub(1).and_then(piece);
+            let is_qualifier = ident(kind, word).as_deref() == Some(schema)
+                && piece(k + 1) == Some(".")
+                && prev != Some(".");
+            if !is_qualifier {
+                return None;
+            }
+            let (name_kind, name) = *words.get(k + 2)?;
+            let what = match (prev, piece(k + 3)) {
+                (Some("::"), _) => Ref::Cast,
+                (_, Some("(")) => Ref::Function,
+                _ => Ref::Relation,
+            };
+            Some((ident(name_kind, name)?, what))
+        })
+        .collect();
+    let names = |what: Ref| {
+        unique(
+            (found.iter())
+                .filter(|(_, w)| *w == what)
+                .map(|(n, _)| n.clone()),
+        )
+    };
     Refs {
-        relations: names(relations),
-        functions: names(functions),
+        relations: names(Ref::Relation),
+        functions: names(Ref::Function),
+        casts: names(Ref::Cast),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ref {
+    Relation,
+    Function,
+    Cast,
 }
 
 /// 처음 나온 순서를 지켜 겹친 것을 뺀다
@@ -261,6 +282,7 @@ mod tests {
         let r = references("s", body);
         assert_eq!(r.relations, ["Big", "t", "v 2"]);
         assert_eq!(r.functions, ["f"]);
+        assert_eq!(r.casts, ["t"]);
     }
 
     #[test]

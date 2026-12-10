@@ -42,7 +42,8 @@ const LINKS_SQL: &str = "
       JOIN objects o ON o.id = r.object_id
       JOIN schema_versions v ON v.id = vo.version_id WHERE v.schema_id = ?";
 
-/// MySQL 은 kind·이름 순이다. PG 는 객체를 만든 순서(td-export 출력 순서 — 새 타입·뷰를 의존 순서로 만든다)다
+/// MySQL 은 kind·이름 순이다. PG 는 객체 행을 처음 저장한 순서(`o.id`)라 그 버전 덤프의 순서와 다를 수 있다 —
+/// 새 뷰·MV·타입의 의존 순서는 core 가 정의 글의 참조로 맞춘다
 const OBJECTS_SQL: &str = "
     SELECT o.id AS object_id, o.kind, o.name, r.revision_no, r.model_json
       FROM version_objects vo
@@ -352,6 +353,7 @@ fn version_objects(
 ) -> Result<Vec<(VersionObject, Value)>, ApiError> {
     let order = match dialect {
         Dialect::Mysql => "o.kind, o.name",
+        // shortcut: 처음 저장한 순서라 새 루틴끼리의 의존(BEGIN ATOMIC 본문)은 어길 수 있다, core 가 루틴도 의존 정렬하면 없앤다
         Dialect::Postgresql => "o.id",
     };
     let mut stmt = conn.prepare(&format!("{OBJECTS_SQL}{order}"))?;

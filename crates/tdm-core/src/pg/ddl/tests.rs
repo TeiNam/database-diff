@@ -778,3 +778,36 @@ fn identity_sequence_rename_says_names_differ() {
         "{notes:?}"
     );
 }
+
+/// 타입 섹션 하나 (CREATE 문장들)
+fn types_section(statements: &[&str]) -> String {
+    format!(
+        "/* Extensions, Types, Sequences & Functions */\n{}\n\n",
+        statements.join("\n")
+    )
+}
+
+/// 최종 리뷰 C-M1·B-M3a: 같은 스키마 타입끼리 참조(composite 속성·배열 원소·domain 기반·range subtype)가 있으면 새 타입은 쓰이는
+/// 쪽을 먼저 만들고(서버는 PG 객체를 처음 저장한 순서로 넘긴다), 없어진 타입은 쓰는 쪽을 먼저 지운다
+#[test]
+fn types_follow_their_dependencies() {
+    let b = "CREATE TYPE \"s\".\"b\" AS (\"x\" s.c, \"y\" s.d[]);";
+    let d = "CREATE DOMAIN \"s\".\"d\" AS s.e;";
+    let r = "CREATE TYPE \"s\".\"r\" AS RANGE (SUBTYPE = s.d2, MULTIRANGE_TYPE_NAME = \"s\".\"r_multirange\");";
+    let c = "CREATE TYPE \"s\".\"c\" AS ENUM ('k');";
+    let e = "CREATE TYPE \"s\".\"e\" AS ENUM ('k');";
+    let d2 = "CREATE DOMAIN \"s\".\"d2\" AS integer;";
+    let none = dump("");
+    let scrambled = dump(&types_section(&[b, d, r, c, e, d2]));
+    let s = generate_pg_ddl(&diff_pg_schemas(&none, &scrambled, &[]));
+    let made = |name: &str| position(&s, &format!("\"s\".\"{name}\" AS"));
+    for (used, user) in [("c", "b"), ("d", "b"), ("e", "d"), ("d2", "r")] {
+        assert!(made(used) < made(user), "{used} → {user}: {s:#?}");
+    }
+    let ordered = dump(&types_section(&[c, e, d, d2, r, b]));
+    let s = generate_pg_ddl(&diff_pg_schemas(&ordered, &none, &[]));
+    let dropped = |name: &str| position(&s, &format!(" \"s\".\"{name}\""));
+    for (used, user) in [("c", "b"), ("d", "b"), ("e", "d"), ("d2", "r")] {
+        assert!(dropped(user) < dropped(used), "{user} → {used}: {s:#?}");
+    }
+}
