@@ -342,18 +342,43 @@ fn table_fields(t: &Table) -> Vec<Draft> {
         .collect()
 }
 
+fn is_key(c: &Change<PgConstraint>) -> bool {
+    side(c).is_some_and(|x| matches!(x.kind, PgConstraintKind::Primary | PgConstraintKind::Unique))
+}
+
+/// 이름이 다른 PK·UNIQUE 로 바꾸기(옛 키 Drop + 새 키 Add)의 묶음 열쇠. 옛 키 DROP 이 증거 가드로 수동이면 새 키 ADD 도 수동이다 —
+/// 옛 PK 가 남은 채 새 PK 를 더하면 `multiple primary keys` 로 실패한다
+fn key_swap(t: &Table) -> Option<String> {
+    let has = |op: Op| (t.d.constraints.iter()).any(|c| c.op == op && is_key(c));
+    (has(Op::Drop) && has(Op::Add)).then(|| t.key("key-swap", ""))
+}
+
+/// 바뀐 제약은 지우고 더하는 묶음, 이름이 다른 키로 바꾸는 PK·UNIQUE 는 `key_swap` 묶음이다
+fn constraint_bundle(t: &Table, c: &Change<PgConstraint>, name: &str) -> Option<String> {
+    match c.op {
+        Op::Modify => Some(t.key("constraint", name)),
+        Op::Drop | Op::Add if is_key(c) => key_swap(t),
+        _ => None,
+    }
+}
+
 fn constraint_drops(t: &Table) -> Vec<Draft> {
     (t.d.constraints.iter())
         .filter(|c| !is_fk(c) && matches!(c.op, Op::Drop | Op::Modify))
         .filter_map(|c| {
             let x = c.from.as_ref()?;
             let d = t.draft(t.alter(&format!("DROP CONSTRAINT {}", quote_ident(&x.name))));
-            Some(match c.op {
-                Op::Drop => d.absent(),
-                _ => d.in_bundle(&t.key("constraint", &x.name)),
-            })
+            let d = if c.op == Op::Drop { d.absent() } else { d };
+            Some(bundled(d, constraint_bundle(t, c, &x.name)))
         })
         .collect()
+}
+
+fn bundled(d: Draft, key: Option<String>) -> Draft {
+    match key {
+        Some(key) => d.in_bundle(&key),
+        None => d,
+    }
 }
 
 /// `late` 면 §8.1-11 의 FK·NOT VALID 제약, 아니면 §8.1-8 의 나머지
@@ -368,10 +393,7 @@ fn constraint_adds(t: &Table, late: bool) -> Vec<Draft> {
                 y.def
             )));
             let d = d.fk_adds(referenced(t.ctx, y, false));
-            Some(match c.op {
-                Op::Modify => d.in_bundle(&t.key("constraint", &y.name)),
-                _ => d,
-            })
+            Some(bundled(d, constraint_bundle(t, c, &y.name)))
         })
         .collect()
 }

@@ -363,10 +363,17 @@ fn executable(stmts: &[Statement]) -> Vec<&str> {
         .collect()
 }
 
-/// 머리 SET 다섯 줄 + 섹션들 (td-export 형식)
+/// 머리 SET 다섯 줄 + 섹션들 + 끝 표시 (td-export 형식, complete)
 fn dump(sections: &str) -> PgSchemaModel {
+    unfinished_dump(&format!(
+        "{sections}/* PostgreSQL database dump complete */\n"
+    ))
+}
+
+/// 끝 표시가 없는 덤프 (증거 unknown)
+fn unfinished_dump(sections: &str) -> PgSchemaModel {
     let text = format!(
-        "/* Database : s */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\nCREATE SCHEMA IF NOT EXISTS \"s\";\n\n{sections}/* PostgreSQL database dump complete */\n"
+        "/* Database : s */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\nCREATE SCHEMA IF NOT EXISTS \"s\";\n\n{sections}"
     );
     let parsed = parse_pg_dump(&text);
     assert!(parsed.warnings.is_empty(), "{:#?}", parsed.warnings);
@@ -571,4 +578,31 @@ fn regenerated_column_drops_by_its_new_name() {
         !(s.iter()).any(|st| st.body.sql.contains("DROP COLUMN \"total\"")),
         "{s:#?}"
     );
+}
+
+/// 최종 리뷰 B-M10a: 증거가 complete 가 아니라 이름이 다른 옛 PK·UNIQUE 의 DROP 이 수동이면 같은 테이블의 새 키 ADD 도 수동이다
+/// (옛 PK 가 남은 채 새 PK 를 더하면 `multiple primary keys` 로 실패한다). complete 면 둘 다 실행 문장이다
+#[test]
+fn held_key_drop_holds_its_replacement() {
+    let table = |key: &str| {
+        format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"a\" integer NOT NULL,\n    \"b\" integer NOT NULL,\n    {key}\n);\n\n\n"
+        )
+    };
+    let pairs = [
+        ("t_pkey", "PRIMARY KEY (a)", "t_pk", "PRIMARY KEY (a, b)"),
+        ("uq_a", "UNIQUE (a)", "uq_ab", "UNIQUE (a, b)"),
+    ];
+    for (old, old_def, new, new_def) in pairs {
+        let base = dump(&table(&format!("CONSTRAINT \"{old}\" {old_def}")));
+        let key = table(&format!("CONSTRAINT \"{new}\" {new_def}"));
+        let drop = format!("DROP CONSTRAINT \"{old}\"");
+        let add = format!("ADD CONSTRAINT \"{new}\"");
+        let held = generate_pg_ddl(&diff_pg_schemas(&base, &unfinished_dump(&key), &[]));
+        for sql in [&drop, &add] {
+            assert!(is_manual(find(&held, sql)), "{sql}: {held:#?}");
+        }
+        let complete = generate_pg_ddl(&diff_pg_schemas(&base, &dump(&key), &[]));
+        assert_eq!(executable(&complete).len(), 2, "{complete:#?}");
+    }
 }
