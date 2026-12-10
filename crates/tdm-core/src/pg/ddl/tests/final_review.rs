@@ -508,3 +508,49 @@ fn injected_partition_bound_holds_the_new_partition() {
         "{s:#?}"
     );
 }
+
+/// 최종 리뷰 B-C1 (3차): 원문을 꾸민 덤프는 업로드와 `.tdm` 대조를 모두 지난다. 파서가 원문 그대로 둔 글(Foreign Keys 섹션의 CHECK·FK·
+/// 미룬 기본값, identity 옵션 값, 컬럼 타입)로 끼운 ALTER 절은 가드가 수동으로 돌린다 (R1 `,`, R2 USING, R3 옵션 값)
+#[test]
+fn crafted_dump_clauses_never_execute() {
+    let identity = "GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"t_id_seq\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1)";
+    let tables = |identity: &str, a: &str| {
+        format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" integer NOT NULL {identity},\n    \"a\" {a},\n    \"b\" integer\n);\n\n\n/* Table : u */\nCREATE TABLE \"s\".\"u\" (\n    \"id\" integer NOT NULL,\n    CONSTRAINT \"u_pkey\" PRIMARY KEY (id)\n);\n\n\n"
+        )
+    };
+    let base = dump(&tables(identity, "bigint"));
+    let foreign_keys = |line: &str| format!("/* Foreign Keys */\n{line}\n\n");
+    let crafted = [
+        foreign_keys(
+            "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_c\" CHECK (true), DROP COLUMN \"a\" CASCADE;",
+        ),
+        foreign_keys(
+            "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_fk\" FOREIGN KEY (id) REFERENCES s.u(id), DROP COLUMN \"a\";",
+        ),
+        foreign_keys("ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";"),
+    ]
+    .map(|fk| dump(&format!("{}{fk}", tables(identity, "bigint"))));
+    let forged_identity = identity.replace("INCREMENT BY 1", "INCREMENT BY 2,DROP\"a\"");
+    let retyped = dump(&tables(identity, "integer using null"));
+    for target in crafted
+        .into_iter()
+        .chain([dump(&tables(&forged_identity, "bigint")), retyped])
+    {
+        let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+        let run = executable(&s);
+        let injected = ["DROP COLUMN \"a\"", "DROP\"a\"", "using null"];
+        assert!(
+            !run.iter()
+                .any(|sql| injected.iter().any(|i| sql.contains(i))),
+            "{s:#?}"
+        );
+        let held = (s.iter()).find(|st| injected.iter().any(|i| st.body.sql.contains(i)));
+        let first = held.and_then(|st| st.body.sql.lines().next());
+        assert_eq!(
+            first,
+            Some("-- [수동 확인 필요] 안전하게 실행할 수 없는 글이 들어 있습니다"),
+            "{s:#?}"
+        );
+    }
+}
