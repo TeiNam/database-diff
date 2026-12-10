@@ -318,7 +318,7 @@ fn not_null(
 }
 
 /// td-export identity 옵션 글 `START WITH n INCREMENT BY n MINVALUE n MAXVALUE n CACHE n[ CYCLE]` 의 값(정수)과 CYCLE.
-/// 빈칸·탭·줄바꿈으로 낱말을 나눠 이 꼴만 받는다 — 다른 낱말(RESTART·OWNED BY 등)이 끼면 None (설계 §8.3)
+/// 유니코드 공백 전부(`split_whitespace`)로 낱말을 나눠 이 꼴만 받는다 — 다른 낱말(RESTART·OWNED BY 등)이 끼면 None (설계 §8.3)
 fn identity_options(text: &str) -> Option<(Vec<(&'static str, String)>, bool)> {
     let mut words = text.split_whitespace();
     let mut values = vec![];
@@ -516,7 +516,7 @@ mod tests {
         assert!(identity_clauses(&a, &id("START 1")).is_none());
     }
 
-    /// 최종 리뷰 B-C1 (4차): 옵션 글은 빈칸·탭·줄바꿈으로 낱말을 나눠 td-export 꼴(값은 정수)만 받는다. 다른 낱말(RESTART·OWNED BY)이
+    /// 최종 리뷰 B-C1 (4차): 옵션 글은 유니코드 공백 전부(`split_whitespace`)로 낱말을 나눠 td-export 꼴(값은 정수)만 받는다. 다른 낱말(RESTART·OWNED BY)이
     /// 끼면 읽지 못한 글이고, 받은 값은 낱말로 다시 써서 낸다
     #[test]
     fn identity_options_accept_only_the_td_export_shape() {
