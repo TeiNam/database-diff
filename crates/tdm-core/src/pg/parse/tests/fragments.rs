@@ -272,3 +272,81 @@ fn partition_bounds_are_for_values_or_default() {
         assert_eq!(parsed.model.tables[0].partitions[0].bound, bound);
     }
 }
+
+/// 최종 리뷰 B-C1 (6차) 조각 목록: 꼴을 좁힌 칸(COLLATE 이름, identity 절, 외부 테이블·컬럼 OPTIONS 괄호, 뷰 WITH 괄호)은 제자리
+/// 밖에 글이 붙으면 그 객체를 읽지 못한 것(ParseError)으로 둔다. 루틴 DROP 의 인자는 이름 뒤 괄호 하나에서만 읽는다
+#[test]
+fn narrowed_fragments_cannot_leave_their_place() {
+    let t = |line: &str| {
+        let sql = format!("CREATE TABLE \"s\".\"t\" (\n    \"a\" integer,\n    {line}\n);");
+        block("t", &[&sql])
+    };
+    let f = |tail: &str, statements: &str| {
+        let sql = format!(
+            "CREATE FOREIGN TABLE \"s\".\"f\" (\n    \"c\" integer\n) SERVER \"rs\" {tail};"
+        );
+        block("f", &[&sql, statements])
+    };
+    let column_options = |extra: &str| {
+        format!(
+            "ALTER FOREIGN TABLE \"s\".\"f\" ALTER COLUMN \"c\" OPTIONS (\"column_name\" 'c'){extra};"
+        )
+    };
+    let view = |extra: &str| {
+        let sql =
+            format!("CREATE VIEW \"s\".\"v\" WITH (security_barrier=true){extra} AS\n SELECT 1;");
+        block("v", &[&sql])
+    };
+    let options = "OPTIONS (\"table_name\" 'f')";
+    let table = ParseWarningKind::Table;
+    // (제자리 밖 글을 붙인 원문, 붙이기 전 원문, 읽지 못하는 객체)
+    let cases = [
+        (
+            t("\"c\" text COLLATE \"C\" REFERENCES s.u"),
+            t("\"c\" text COLLATE \"C\""),
+            (table, "t"),
+        ),
+        (
+            t("\"c\" bigint GENERATED ALWAYS AS IDENTITY REFERENCES s.u"),
+            t("\"c\" bigint GENERATED ALWAYS AS IDENTITY"),
+            (table, "t"),
+        ),
+        (
+            f(&format!("{options} WITH (fillfactor = 10)"), ""),
+            f(options, ""),
+            (table, "f"),
+        ),
+        (
+            f(options, &column_options(", DROP COLUMN \"c\"")),
+            f(options, &column_options("")),
+            (table, "f"),
+        ),
+        (
+            view(" TABLESPACE pg_default"),
+            view(""),
+            (ParseWarningKind::View, "v"),
+        ),
+    ];
+    for (crafted, legitimate, (kind, name)) in cases {
+        let parsed = parse_pg_dump(&dump(&legitimate));
+        assert!(
+            parsed.warnings.is_empty(),
+            "{legitimate}: {:?}",
+            codes(&parsed)
+        );
+        let codes: Vec<_> = (codes(&parse_pg_dump(&dump(&crafted))).into_iter())
+            .map(|(code, kind, name, _)| (code, kind, name))
+            .collect();
+        assert_eq!(
+            codes,
+            [(ParseWarningCode::ParseError, kind, name.to_owned())],
+            "{crafted}"
+        );
+    }
+    // 루틴 머리 `s.p(…)` 뒤의 글은 인자가 아니다 — DROP 은 `"s"."p"(integer)` 만 쓴다 (본문 전체는 TARGET 정의다)
+    let procedure = "CREATE OR REPLACE PROCEDURE s.p(a integer), s.q(b integer)\n LANGUAGE sql\nAS $procedure$ SELECT 1 $procedure$;";
+    let parsed = parse_pg_dump(&dump(&format!(
+        "/* Extensions, Types, Sequences & Functions */\n{procedure}\n\n"
+    )));
+    assert_eq!(names(&parsed.model.routines, |r| &r.name), ["p(integer)"]);
+}
