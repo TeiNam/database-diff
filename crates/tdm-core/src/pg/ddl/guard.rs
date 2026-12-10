@@ -151,7 +151,7 @@ fn has_backslash_in_standard_string(sql: &str) -> bool {
 }
 
 /// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,
-/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, 끼운 절이 없다(R1–R3).
+/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, 끼운 절이 없다(R1–R4).
 /// 문자열은 standard_conforming_strings = on 으로 읽는다
 pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
     let text = format!("{sql};");
