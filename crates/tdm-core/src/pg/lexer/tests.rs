@@ -288,3 +288,18 @@ fn line_comment_ends_at_carriage_return() {
         .collect();
     assert_eq!(kinds[0], (TokenKind::Comment, "-- a"));
 }
+
+/// 최종 리뷰 A-C1: PG·psql 의 달러 인용 태그는 0x80 이상 바이트도 받는다 (`dolq_start [A-Za-z\200-\377_]`,
+/// `dolq_cont [A-Za-z\200-\377_0-9]`). 태그 글자 집합이 좁으면 가드가 psql 과 다른 인용 경계로 문장을 센다
+#[test]
+fn non_ascii_dollar_tag_is_one_dollar_string() {
+    for (text, tag) in [("$é$ ' ; $é$", "$é$"), ("$_한1$x$_한1$", "$_한1$")] {
+        let kinds: Vec<(TokenKind, &str)> = (tokens(text).into_iter())
+            .map(|t| (t.kind, &text[t.start..t.end]))
+            .collect();
+        assert_eq!(kinds, [(TokenKind::DollarString, text)], "{tag}");
+    }
+    let sc = scan("SELECT $é$ ' $é$; DROP TABLE s.t; -- '");
+    assert_eq!(sc.items.len(), 3, "{:?}", sc.items);
+    assert_eq!(sc.items[1].text, "DROP TABLE s.t;");
+}

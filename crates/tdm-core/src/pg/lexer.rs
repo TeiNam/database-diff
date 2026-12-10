@@ -1,5 +1,7 @@
 //! PostgreSQL 덤프(td-export SQL)용 lexer 와 문장 나누기. MySQL lexer 와 별개다.
 //! 위치는 모두 바이트 단위이고, `tokens()` 는 입력의 모든 바이트를 빈틈없이 덮는다.
+//! 생성 DDL 의 안전 검사(`pg/ddl/guard.rs`)가 이 인용 경계에 기댄다 — 문자열·달러 인용·인용 식별자·주석의 범위가
+//! PG·psql 렉서와 정확히 같아야 한다. 바꿀 때는 가드 시험을 함께 본다
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
@@ -73,7 +75,8 @@ fn scan_quoted(b: &[u8], open: usize, quote: u8, escapes: bool) -> (usize, bool)
     (b.len(), false)
 }
 
-/// `$$` 또는 `$tag$` 여는 표지의 길이. `$1` 같은 것은 None
+/// `$$` 또는 `$tag$` 여는 표지의 길이. `$1` 같은 것은 None.
+/// 태그 글자는 PG·psql 과 같다: `dolq_start [A-Za-z\200-\377_]`, `dolq_cont [A-Za-z\200-\377_0-9]`
 fn dollar_tag_len(b: &[u8], at: usize) -> Option<usize> {
     let mut i = at + 1;
     if b.get(i) == Some(&b'$') {
@@ -81,13 +84,13 @@ fn dollar_tag_len(b: &[u8], at: usize) -> Option<usize> {
     }
     if !b
         .get(i)
-        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_' || *c >= 0x80)
     {
         return None;
     }
     while b
         .get(i)
-        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c >= 0x80)
     {
         i += 1;
     }

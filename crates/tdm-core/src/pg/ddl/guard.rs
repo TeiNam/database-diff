@@ -153,6 +153,21 @@ mod tests {
         assert!(is_safe("COMMENT ON TABLE t IS 'a\tb\nc'", false));
     }
 
+    /// 최종 리뷰 A-C1: 비 ASCII 태그 달러 인용 안의 `'` 를 문자열 시작으로 읽으면 psql 이 끊는 `;` 와 `\` 를 못 본다
+    #[test]
+    fn non_ascii_dollar_quote_cannot_hide_statements() {
+        let view = |body: &str| format!("CREATE VIEW \"s\".\"v\" AS\n{body}");
+        assert!(!is_safe(
+            &view(" SELECT $é$ ' $é$; DROP TABLE s.t; -- ' AS a"),
+            false
+        ));
+        assert!(!is_safe(
+            &view(" SELECT $é$ ' $é$ AS a\n\\! echo pwned\n-- '"),
+            false
+        ));
+        assert!(is_safe(&view(" SELECT $é$ ' ; \\ $é$ AS a"), false));
+    }
+
     #[test]
     fn routine_allows_only_the_body_check_head() {
         let def = "CREATE OR REPLACE FUNCTION s.f()\n RETURNS integer\n LANGUAGE sql\nAS $f$ SELECT 1; \\! x $f$";
