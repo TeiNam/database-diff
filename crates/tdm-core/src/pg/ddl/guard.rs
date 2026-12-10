@@ -151,7 +151,7 @@ fn has_backslash_in_standard_string(sql: &str) -> bool {
 }
 
 /// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,
-/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, 끼운 절이 없다(R1–R4).
+/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, 끼운 절이 없다(R1–R5).
 /// 문자열은 standard_conforming_strings = on 으로 읽는다
 pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
     let text = format!("{sql};");
@@ -228,7 +228,7 @@ fn pieces(sql: &str) -> Vec<Piece<'_>> {
     out
 }
 
-/// 원문 글로 끼운 절 (설계 §8.3 R1–R4). 생성기는 ALTER 문장마다 동작 하나를 내고 USING 을 내지 않는다
+/// 원문 글로 끼운 절 (설계 §8.3 R1–R5). 생성기는 ALTER 문장마다 동작 하나를 내고 USING 을 내지 않는다
 fn injects_clause(sql: &str) -> bool {
     let p = pieces(sql);
     let alter = p.first().is_some_and(|x| x.word("ALTER"));
@@ -237,21 +237,14 @@ fn injects_clause(sql: &str) -> bool {
     // R2: 괄호·인용 밖 TYPE 뒤의 USING 은 컬럼 값을 모두 바꾼다 (타입 글 `integer using null`)
     let top = p.iter().filter(|x| x.depth == 0);
     let using = alter && top.skip_while(|x| !x.word("TYPE")).any(|x| x.word("USING"));
-    joined || using || !sequence_clauses_ok(&p) || !columns_ok(&p)
+    joined || using || !sequence_clauses_ok(&p) || !columns_ok(&p) || !partition_ok(&p)
 }
 
 /// R4: 깊이 0 `ADD COLUMN` 뒤와 `CREATE [FOREIGN] TABLE 이름 (` 괄호 안의 컬럼 항목(인용 이름으로 시작 — `CONSTRAINT …` 제약
 /// 항목은 아니다)에 제약이 없다
 fn columns_ok(p: &[Piece]) -> bool {
     let added = (0..p.len()).filter(|&k| p[k].depth == 0 && words_at(p, k, &["ADD", "COLUMN"]));
-    let head = match (word_at(p, 0, "CREATE"), word_at(p, 1, "TABLE")) {
-        (true, true) => Some(2),
-        (true, false) => words_at(p, 1, &["FOREIGN", "TABLE"]).then_some(3),
-        _ => None,
-    };
-    let open = head
-        .and_then(|k| name_end(p, k))
-        .filter(|&k| p.get(k).is_some_and(|x| x.punct("(")));
+    let open = created_table_end(p).filter(|&k| p.get(k).is_some_and(|x| x.punct("(")));
     let created = open.map_or(&p[..0], |k| {
         let close = (k + 1..p.len())
             .find(|&i| p[i].depth == 0)
@@ -265,6 +258,26 @@ fn columns_ok(p: &[Piece]) -> bool {
     });
     let mut added = added.map(|k| &p[k + 2..]);
     added.all(|column| column_ok(column, 0)) && entries.all(|column| column_ok(column, 1))
+}
+
+/// R5: `CREATE [FOREIGN] TABLE 이름 PARTITION OF 부모` 뒤는 경계 `FOR VALUES …`·`DEFAULT` 다 — 경계 앞에 컬럼·제약 목록 `(…)` 을
+/// 끼우지 못한다. 부모 이름은 생성기가 인용해 낸 꼴이다
+fn partition_ok(p: &[Piece]) -> bool {
+    let Some(k) = created_table_end(p).filter(|&k| words_at(p, k, &["PARTITION", "OF"])) else {
+        return true;
+    };
+    name_end(p, k + 2)
+        .is_some_and(|b| words_at(p, b, &["FOR", "VALUES"]) || word_at(p, b, "DEFAULT"))
+}
+
+/// `CREATE [FOREIGN] TABLE 이름` 의 이름 끝
+fn created_table_end(p: &[Piece]) -> Option<usize> {
+    let head = match (word_at(p, 0, "CREATE"), word_at(p, 1, "TABLE")) {
+        (true, true) => Some(2),
+        (true, false) => words_at(p, 1, &["FOREIGN", "TABLE"]).then_some(3),
+        _ => None,
+    };
+    head.and_then(|k| name_end(p, k))
 }
 
 /// 컬럼 정의 조각의 그 깊이 낱말에 제약이 없다 (이름 있는 `CONSTRAINT "n" NOT NULL` 만 된다). 한정 이름의 `.` 뒤 낱말은
@@ -585,6 +598,30 @@ mod tests {
             "CREATE TABLE \"s\".\"t\" (\n    \"id\" integer CONSTRAINT \"nn_id\" NOT NULL,\n    \"a\" integer DEFAULT 0,\n    CONSTRAINT \"t_pkey\" PRIMARY KEY (id),\n    CONSTRAINT \"t_a_check\" CHECK ((a > 0)),\n    CONSTRAINT \"t_a_key\" UNIQUE (a)\n)",
             "CREATE TABLE \"s\".\"p\" (\n    \"a\" integer\n) PARTITION BY RANGE (a)",
             "CREATE TABLE \"s\".\"c1\" PARTITION OF \"s\".\"p\" FOR VALUES IN ('a', 'b')",
+        ] {
+            assert!(is_safe(sql, false), "{sql}");
+        }
+    }
+
+    /// 최종 리뷰 B-C1 (6차): `CREATE [FOREIGN] TABLE … PARTITION OF 부모` 뒤는 경계(`FOR VALUES …`·`DEFAULT`)다. 경계 앞에 끼운
+    /// 컬럼·제약 목록과 생성기가 쓰지 않는 부모 이름은 수동이다 (R5)
+    #[test]
+    fn injected_partition_lists_never_execute() {
+        for sql in [
+            "CREATE TABLE \"s\".\"ev_2\" PARTITION OF \"s\".\"ev\" (\"id\" WITH OPTIONS REFERENCES s.u ON DELETE CASCADE, CONSTRAINT \"x\" CHECK (false)) FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')",
+            "CREATE TABLE \"s\".\"ev_2\" PARTITION OF \"s\".\"ev\" /* x */ (CONSTRAINT \"x\" CHECK (false)) DEFAULT",
+            "CREATE FOREIGN TABLE \"s\".\"f\" PARTITION OF \"s\".\"ev\" (\"id\" WITH OPTIONS REFERENCES s.u) FOR VALUES IN ('us') SERVER \"rs\"",
+            "CREATE TABLE \"s\".\"ev_2\" PARTITION OF s.ev FOR VALUES IN (1)",
+            "create table \"s\".\"ev_2\" partition of \"s\".\"ev\" (\"id\" with options not null) for values in (1)",
+        ] {
+            assert!(!is_safe(sql, false), "{sql}");
+        }
+        for sql in [
+            "CREATE TABLE \"s\".\"r_1\" PARTITION OF \"s\".\"r\" FOR VALUES FROM (MINVALUE, MINVALUE) TO (10, MAXVALUE)",
+            "CREATE TABLE \"s\".\"h_0\" PARTITION OF \"s\".\"h\" FOR VALUES WITH (modulus 4, remainder 0)",
+            "CREATE TABLE \"s\".\"l_d\" PARTITION OF \"s\".\"l\" DEFAULT",
+            "CREATE TABLE \"s\".\"l_1\" PARTITION OF \"s\".\"l\" for values in ('a', NULL) PARTITION BY RANGE (b)",
+            "CREATE FOREIGN TABLE \"s\".\"l_f\" PARTITION OF \"s\".\"l\" FOR VALUES IN ('us') SERVER \"rs\" OPTIONS (\"table_name\" 'l_f')",
         ] {
             assert!(is_safe(sql, false), "{sql}");
         }

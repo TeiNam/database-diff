@@ -323,6 +323,83 @@ fn legitimate_column_fragments_stay_executable() {
     }
 }
 
+/// 최종 리뷰 B-C1 (6차): 꾸민 원문의 하위 파티션 경계 앞에 끼운 컬럼·제약 목록(`("id" WITH OPTIONS REFERENCES …, CONSTRAINT …)`)은
+/// 부모 테이블을 읽지 못한 것으로 둔다 — 있는 부모에 하위 파티션을 더할 때와 새 파티션 테이블일 때 모두 그 테이블 문장은 수동이고
+/// 끼운 FK·CHECK 가 실행 문장에 없다
+#[test]
+fn crafted_partition_bounds_never_execute() {
+    let u = "/* Table : u */\nCREATE TABLE \"s\".\"u\" (\n    \"id\" integer NOT NULL,\n    CONSTRAINT \"u_pkey\" PRIMARY KEY (id)\n);\n\n\n";
+    let ev = |parts: &str| {
+        format!(
+            "/* Table : ev */\nCREATE TABLE \"s\".\"ev\" (\n    \"id\" integer NOT NULL,\n    \"ts\" date NOT NULL\n) PARTITION BY RANGE (ts);\nCREATE TABLE \"s\".\"ev_1\" PARTITION OF \"s\".\"ev\" FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');{parts}\n\n\n{u}"
+        )
+    };
+    let crafted = ev(
+        "\nCREATE TABLE \"s\".\"ev_2\" PARTITION OF \"s\".\"ev\" (\"id\" WITH OPTIONS REFERENCES s.u ON DELETE CASCADE, CONSTRAINT \"x\" CHECK (false)) FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');",
+    );
+    let parsed = parse_pg_dump(&format!("{HEAD}{crafted}{TRAILER}"));
+    let codes: Vec<_> = (parsed.warnings.iter())
+        .map(|w| (w.code, w.object.as_str()))
+        .collect();
+    assert_eq!(codes, [(ParseWarningCode::ParseError, "ev")]);
+    // BASE: 부모와 첫 하위 파티션이 있다 · 부모가 없다(새 파티션 테이블)
+    for base in [dump(&ev("")), dump(u)] {
+        let s = generate_pg_ddl(&diff_pg_schemas(&base, &parsed.model, &[]));
+        let injected = |sql: &&str| {
+            let sql = sql.to_lowercase();
+            sql.contains("references s.u") || sql.contains("check (false)")
+        };
+        assert!(!executable(&s).iter().any(injected), "{s:#?}");
+        let ev_statements: Vec<_> = s.iter().filter(|st| st.object == "ev").collect();
+        assert!(!ev_statements.is_empty(), "{s:#?}");
+        assert!(ev_statements.iter().all(|st| st.body.comment), "{s:#?}");
+    }
+}
+
+/// 최종 리뷰 B-C1 (6차) 음성 대조: range(여러 컬럼, MINVALUE·MAXVALUE)·list·hash·default 경계의 하위 파티션은 있는 부모에 더할
+/// 때와 새 파티션 테이블일 때 모두 실행 문장이다
+#[test]
+fn legitimate_partition_bounds_stay_executable() {
+    let parents = [("r", "RANGE (a, b)"), ("l", "LIST (a)"), ("h", "HASH (a)")];
+    let children = [
+        (
+            "r",
+            "r_1",
+            "FOR VALUES FROM (MINVALUE, MINVALUE) TO (10, MAXVALUE)",
+        ),
+        ("r", "r_d", "DEFAULT"),
+        ("l", "l_1", "FOR VALUES IN (1, 2)"),
+        ("l", "l_d", "DEFAULT"),
+        ("h", "h_0", "FOR VALUES WITH (modulus 2, remainder 0)"),
+        ("h", "h_1", "FOR VALUES WITH (modulus 2, remainder 1)"),
+    ];
+    let blocks = |with_children: bool| -> String {
+        (parents.iter())
+            .map(|(p, key)| {
+                let parts: String = (children.iter())
+                    .filter(|(of, ..)| with_children && of == p)
+                    .map(|(_, c, bound)| {
+                        format!("\nCREATE TABLE \"s\".\"{c}\" PARTITION OF \"s\".\"{p}\" {bound};")
+                    })
+                    .collect();
+                format!(
+                    "/* Table : {p} */\nCREATE TABLE \"s\".\"{p}\" (\n    \"a\" integer NOT NULL,\n    \"b\" integer NOT NULL\n) PARTITION BY {key};{parts}\n\n\n"
+                )
+            })
+            .collect()
+    };
+    let target = dump(&blocks(true));
+    // BASE: 부모만 있다 · 아무것도 없다(새 파티션 테이블)
+    for base in [dump(&blocks(false)), dump("")] {
+        let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+        let run = executable(&s);
+        for (p, c, bound) in children {
+            let sql = format!("CREATE TABLE \"s\".\"{c}\" PARTITION OF \"s\".\"{p}\" {bound}");
+            assert!(run.contains(&sql.as_str()), "{sql}: {s:#?}");
+        }
+    }
+}
+
 /// 실행 문장 가운데 생성기가 여기서 내지 않는 RESTART·OWNED BY 가 든 것 (대소문자 무시)
 fn restarts_or_owners(stmts: &[Statement]) -> Vec<&str> {
     (executable(stmts).into_iter())

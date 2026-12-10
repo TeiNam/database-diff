@@ -380,7 +380,7 @@ fn partition(name: String, of: &str, tail: &str) -> Option<PgPartition> {
     let body = tail.strip_prefix(' ')?.strip_suffix(';')?;
     let (bound, suffix) = body.split_at(clause_start(body, &["PARTITION", "SERVER"])?);
     let suffix = relation_suffix(suffix)?;
-    (!bound.is_empty()).then(|| PgPartition {
+    is_bound(bound).then(|| PgPartition {
         name,
         of: of.to_owned(),
         bound: bound.to_owned(),
@@ -391,6 +391,41 @@ fn partition(name: String, of: &str, tail: &str) -> Option<PgPartition> {
         constraints: Vec::new(),
         comment: None,
     })
+}
+
+/// 하위 파티션 경계 글의 꼴 (pg_get_expr 의 relpartbound 출력). `()` 는 괄호 묶음 하나다
+const BOUNDS: [&[&str]; 4] = [
+    &["DEFAULT"],
+    &["FOR", "VALUES", "IN", "()"],
+    &["FOR", "VALUES", "FROM", "()", "TO", "()"],
+    &["FOR", "VALUES", "WITH", "()"],
+];
+
+/// 경계 글의 괄호·인용 밖 토큰(낱말은 대소문자 무시, 괄호 묶음 `(…)` 은 하나)이 `BOUNDS` 의 한 꼴이고 괄호 짝이 맞는다 — 꾸민
+/// 원문이 `PARTITION OF` 의 경계 앞에 컬럼·제약 목록 `(…)` 을, 뒤에 절을 끼우지 못한다 (설계 §8.3). td-export 는 경계 뒤에
+/// ` PARTITION BY …`·` SERVER …` 만 내고, 그 둘은 `partition` 이 먼저 떼어 읽는다
+fn is_bound(s: &str) -> bool {
+    let mut depth = 0usize;
+    let mut shape: Vec<String> = Vec::new();
+    for t in tokens(s) {
+        let piece = &s[t.start..t.end];
+        match t.kind {
+            TokenKind::Space | TokenKind::Comment => {}
+            TokenKind::Punct if matches!(piece, "(" | "[") => {
+                if depth == 0 {
+                    shape.push(if piece == "(" { "()" } else { piece }.to_owned());
+                }
+                depth += 1;
+            }
+            TokenKind::Punct if matches!(piece, ")" | "]") => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return false,
+            },
+            _ if depth > 0 => {}
+            _ => shape.push(piece.to_ascii_uppercase()),
+        }
+    }
+    depth == 0 && BOUNDS.iter().any(|b| b[..] == shape[..])
 }
 
 /// 컬럼 줄의 타입 뒤에 오는 절 (출력 순서: COLLATE → NOT NULL → identity → 생성식|DEFAULT)

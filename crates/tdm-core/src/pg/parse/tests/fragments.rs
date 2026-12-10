@@ -208,3 +208,67 @@ fn legitimate_column_fragments_stay_readable() {
     let c = &parsed.model.tables[0].columns[1];
     assert_eq!(c.default.as_deref(), Some("nextval('s.q'::regclass)"));
 }
+
+/// 최종 리뷰 B-C1 (6차): 하위 파티션 경계 글은 `DEFAULT`·`FOR VALUES IN (…)`·`FOR VALUES FROM (…) TO (…)`·`FOR VALUES WITH (…)`
+/// 꼴만 받는다(대소문자·공백은 가리지 않고 괄호 짝이 맞아야 한다). 경계 앞의 컬럼·제약 목록 `(…)` 이나 경계 뒤에 붙은 절이
+/// 있으면 부모 테이블을 읽지 못한 것(ParseError)으로 둔다. td-export 는 경계 뒤에 ` PARTITION BY …`·` SERVER …` 만 낸다
+#[test]
+fn partition_bounds_are_for_values_or_default() {
+    let parent = "CREATE TABLE \"s\".\"ev\" (\n    \"id\" integer NOT NULL,\n    \"ts\" date NOT NULL\n) PARTITION BY RANGE (ts);";
+    let parse = |child: &str| parse_pg_dump(&dump(&block("ev", &[parent, child])));
+    let child =
+        |tail: &str| format!("CREATE TABLE \"s\".\"ev_2\" PARTITION OF \"s\".\"ev\" {tail};");
+    let range = "FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')";
+    let crafted = [
+        child(&format!(
+            "(\"id\" WITH OPTIONS REFERENCES s.u ON DELETE CASCADE, CONSTRAINT \"x\" CHECK (false)) {range}"
+        )),
+        format!(
+            "CREATE FOREIGN TABLE \"s\".\"ev_f\" PARTITION OF \"s\".\"ev\" (\"id\" WITH OPTIONS REFERENCES s.u) {range} SERVER \"rs\";"
+        ),
+        child(&format!("{range} (\"id\" WITH OPTIONS REFERENCES s.u)")),
+        child(&format!("{range}, CONSTRAINT \"x\" CHECK (false)")),
+        child(&format!("{range} WITH (fillfactor = 10)")),
+        child(&format!("{range} partition by range (id)")),
+        child("DEFAULT TABLESPACE pg_default"),
+        child("FOR VALUES FROM (('2026-02-01') TO ('2026-03-01')"),
+        child("FOR VALUES FROM ('2026-02-01')) TO ('2026-03-01')"),
+        child("FOR VALUES IN ('a') TO ('b')"),
+        child("FOR VALUES"),
+        child("VALUES IN (1)"),
+    ];
+    for statement in crafted {
+        let parsed = parse(&statement);
+        assert!(parsed.model.tables[0].parse_error.is_some(), "{statement}");
+        let codes: Vec<_> = (codes(&parsed).into_iter())
+            .map(|(code, kind, name, _)| (code, kind, name))
+            .collect();
+        let ev = (ParseWarningCode::ParseError, ParseWarningKind::Table);
+        assert_eq!(codes, [(ev.0, ev.1, "ev".to_owned())], "{statement}");
+    }
+    for (tail, bound) in [
+        (
+            "FOR VALUES FROM (MINVALUE, MINVALUE) TO ('2026-01-01', MAXVALUE)",
+            "FOR VALUES FROM (MINVALUE, MINVALUE) TO ('2026-01-01', MAXVALUE)",
+        ),
+        ("FOR VALUES IN ('a', NULL)", "FOR VALUES IN ('a', NULL)"),
+        (
+            "FOR VALUES WITH (modulus 4, remainder 0)",
+            "FOR VALUES WITH (modulus 4, remainder 0)",
+        ),
+        ("DEFAULT", "DEFAULT"),
+        (
+            "for values from ('2026-01-01') to ('2026-02-01')",
+            "for values from ('2026-01-01') to ('2026-02-01')",
+        ),
+        ("FOR  VALUES\tIN ( 1 )", "FOR  VALUES\tIN ( 1 )"),
+        (
+            "FOR VALUES IN ('x') PARTITION BY LIST (id)",
+            "FOR VALUES IN ('x')",
+        ),
+    ] {
+        let parsed = parse(&child(tail));
+        assert!(parsed.warnings.is_empty(), "{tail}: {:?}", codes(&parsed));
+        assert_eq!(parsed.model.tables[0].partitions[0].bound, bound);
+    }
+}
