@@ -645,6 +645,46 @@ fn unreadable_objects_keep_raw_ddl() {
     );
 }
 
+/// 최종 리뷰 B-C1 (4차): PG 시퀀스 타입은 smallint·integer·bigint 뿐이다. 그 밖의 `AS` 글(끼운 RESTART·OWNED BY 등)은 읽지 못한
+/// 시퀀스(원문 그대로, ParseError)라 그 시퀀스의 DDL 이 모두 수동이 된다
+#[test]
+fn sequence_type_is_one_of_the_integer_types() {
+    let sequence = |data_type: &str| {
+        let sql = format!(
+            "CREATE SEQUENCE \"s\".\"q\" AS {data_type} START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1;"
+        );
+        let body = format!("/* Extensions, Types, Sequences & Functions */\n{sql}\n\n");
+        let parsed = parse_pg_dump(&dump(&body));
+        (sql, parsed.model.sequences[0].clone(), codes(&parsed))
+    };
+    for data_type in [
+        "integer RESTART WITH 1",
+        "integer CYCLE OWNED BY \"s\".\"t\".\"b\"",
+        "integer\tRESTART",
+        "text",
+    ] {
+        let (sql, q, codes) = sequence(data_type);
+        assert!(q.parse_error.is_some(), "{data_type:?}: {q:#?}");
+        assert_eq!(q.raw_ddl.as_deref(), Some(sql.as_str()));
+        let [(code, kind, name, _)] = codes.as_slice() else {
+            panic!("{codes:?}")
+        };
+        assert_eq!(
+            (*code, *kind, name.as_str()),
+            (
+                ParseWarningCode::ParseError,
+                ParseWarningKind::Sequence,
+                "q"
+            )
+        );
+    }
+    for data_type in ["smallint", "integer", "bigint"] {
+        let (_, q, codes) = sequence(data_type);
+        assert!(codes.is_empty(), "{codes:?}");
+        assert_eq!(q.data_type.as_deref(), Some(data_type));
+    }
+}
+
 #[test]
 fn unrepresentable_statements_surface_as_round_trip() {
     let statements = [

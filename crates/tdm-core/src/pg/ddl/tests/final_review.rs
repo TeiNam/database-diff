@@ -1,5 +1,6 @@
 //! 최종 리뷰 수정의 시험: 글로 만든 덤프·조작한 모델로 끼운 문장, 충돌 매핑, 묶음, 알림, 타입 순서를 본다
 use super::*;
+use crate::parse_dump::ParseWarningCode;
 use crate::pg::model::PgPartition;
 
 /// 실행 문장(수동 확인이 아닌 것)의 SQL
@@ -10,19 +11,18 @@ fn executable(stmts: &[Statement]) -> Vec<&str> {
         .collect()
 }
 
+/// td-export 머리 (스키마 `s`)
+const HEAD: &str = "/* Database : s */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\nCREATE SCHEMA IF NOT EXISTS \"s\";\n\n";
+const TRAILER: &str = "/* PostgreSQL database dump complete */\n";
+
 /// 머리 SET 다섯 줄 + 섹션들 + 끝 표시 (td-export 형식, complete)
 fn dump(sections: &str) -> PgSchemaModel {
-    unfinished_dump(&format!(
-        "{sections}/* PostgreSQL database dump complete */\n"
-    ))
+    unfinished_dump(&format!("{sections}{TRAILER}"))
 }
 
 /// 끝 표시가 없는 덤프 (증거 unknown)
 fn unfinished_dump(sections: &str) -> PgSchemaModel {
-    let text = format!(
-        "/* Database : s */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\nCREATE SCHEMA IF NOT EXISTS \"s\";\n\n{sections}"
-    );
-    let parsed = parse_pg_dump(&text);
+    let parsed = parse_pg_dump(&format!("{HEAD}{sections}"));
     assert!(parsed.warnings.is_empty(), "{:#?}", parsed.warnings);
     parsed.model
 }
@@ -510,7 +510,7 @@ fn injected_partition_bound_holds_the_new_partition() {
 }
 
 /// 최종 리뷰 B-C1 (3차): 원문을 꾸민 덤프는 업로드와 `.tdm` 대조를 모두 지난다. 파서가 원문 그대로 둔 글(Foreign Keys 섹션의 CHECK·FK·
-/// 미룬 기본값, identity 옵션 값, 컬럼 타입)로 끼운 ALTER 절은 가드가 수동으로 돌린다 (R1 `,`, R2 USING, R3 옵션 값)
+/// 미룬 기본값, 컬럼 타입)로 끼운 ALTER 절은 가드가 수동으로 돌린다 (R1 `,`, R2 USING). identity 옵션 글은 아래 4차 시험이 본다
 #[test]
 fn crafted_dump_clauses_never_execute() {
     let identity = "GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"t_id_seq\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1)";
@@ -531,15 +531,11 @@ fn crafted_dump_clauses_never_execute() {
         foreign_keys("ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";"),
     ]
     .map(|fk| dump(&format!("{}{fk}", tables(identity, "bigint"))));
-    let forged_identity = identity.replace("INCREMENT BY 1", "INCREMENT BY 2,DROP\"a\"");
     let retyped = dump(&tables(identity, "integer using null"));
-    for target in crafted
-        .into_iter()
-        .chain([dump(&tables(&forged_identity, "bigint")), retyped])
-    {
+    for target in crafted.into_iter().chain([retyped]) {
         let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
         let run = executable(&s);
-        let injected = ["DROP COLUMN \"a\"", "DROP\"a\"", "using null"];
+        let injected = ["DROP COLUMN \"a\"", "using null"];
         assert!(
             !run.iter()
                 .any(|sql| injected.iter().any(|i| sql.contains(i))),
@@ -553,4 +549,138 @@ fn crafted_dump_clauses_never_execute() {
             "{s:#?}"
         );
     }
+}
+
+/// 실행 문장 가운데 생성기가 여기서 내지 않는 RESTART·OWNED BY 가 든 것 (대소문자 무시)
+fn restarts_or_owners(stmts: &[Statement]) -> Vec<&str> {
+    (executable(stmts).into_iter())
+        .filter(|sql| {
+            let upper = sql.to_ascii_uppercase();
+            upper.contains("RESTART") || upper.contains("OWNED")
+        })
+        .collect()
+}
+
+/// 수동 문장의 사유 (첫 줄 `-- [수동 확인 필요] {사유}`)
+fn reasons(stmts: &[Statement]) -> Vec<&str> {
+    (stmts.iter())
+        .filter(|st| st.body.comment)
+        .filter_map(|st| st.body.sql.lines().next()?.strip_prefix(MANUAL_HEAD))
+        .collect()
+}
+
+/// 최종 리뷰 B-C1 (4차): 꾸민 원문의 identity 옵션 글(탭·줄바꿈으로 나눈 RESTART, 정수 뒤에 붙인 글)은 경고 없이 읽힌다. 생성기는
+/// 그 글을 td-export 꼴로 읽지 못하면 그 문장을 수동으로 둔다 — 옵션 바꾸기(SET)·identity 더하기·컬럼 더하기·새 테이블 어느 길도
+/// 실행 문장에 RESTART 가 없다
+#[test]
+fn crafted_identity_options_never_execute() {
+    const IDENTITY_REASON: &str =
+        "identity 시퀀스 이름·옵션 글을 읽지 못해 자동으로 만들지 않습니다";
+    let legit = "START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1";
+    let table = |columns: &[&str]| {
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    {}\n);\n\n\n",
+            columns.join(",\n    ")
+        ))
+    };
+    let id = |options: &str| {
+        format!(
+            "\"id\" integer NOT NULL GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"t_id_seq\" {options})"
+        )
+    };
+    let b = "\"b\" integer";
+    for forged in [
+        legit.replace("INCREMENT BY 1", "INCREMENT BY 2\tRESTART\tWITH\t1"),
+        legit.replace("INCREMENT BY 1", "INCREMENT BY 2\nRESTART\n1"),
+        legit.replace("CACHE 1", "CACHE 2\tRESTART"),
+        legit.replace("INCREMENT BY 1", "INCREMENT BY 2,DROP\"a\""),
+    ] {
+        let target = table(&[&id(&forged), b]);
+        // BASE: 옵션만 다르다(SET) · identity 가 없다(ADD GENERATED) · 컬럼이 없다(ADD COLUMN) · 테이블이 없다(CREATE TABLE)
+        for base in [
+            table(&[&id(legit), b]),
+            table(&["\"id\" integer NOT NULL", b]),
+            table(&[b]),
+            dump(""),
+        ] {
+            let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+            let run = executable(&s);
+            let injected = ["RESTART", "DROP\"a\""];
+            assert!(
+                !run.iter()
+                    .any(|sql| injected.iter().any(|i| sql.contains(i))),
+                "{forged:?}: {s:#?}"
+            );
+            assert!(reasons(&s).contains(&IDENTITY_REASON), "{forged:?}: {s:#?}");
+        }
+    }
+}
+
+/// 최종 리뷰 B-C1 (4차): 꾸민 원문의 시퀀스 `AS` 타입 글(RESTART, OWNED BY)은 이름을 아는 읽기 실패다 — 업로드는 받고 그 시퀀스의
+/// 문장은 모두 수동이다. 실행 문장에 RESTART·OWNED BY 가 없고, TARGET 이 컬럼 b 를 지우는 문장은 그대로 실행 문장이다
+/// (b 가 q2 를 가진다는 것은 꾸민 글뿐이라 PG 가 q2 를 함께 지우지 않는다)
+#[test]
+fn crafted_sequence_types_never_execute() {
+    let numbers = "START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1";
+    let text = |types: [&str; 3], columns: &str| {
+        let sequences: Vec<String> = (["q", "q2", "q3"].into_iter().zip(types))
+            .map(|(name, t)| format!("CREATE SEQUENCE \"s\".\"{name}\" AS {t} {numbers};"))
+            .collect();
+        format!(
+            "{HEAD}/* Extensions, Types, Sequences & Functions */\n{}\n\n/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    {columns}\n);\n\n\n{TRAILER}",
+            sequences.join("\n")
+        )
+    };
+    let base = parse_pg_dump(&text(["integer"; 3], "\"a\" integer,\n    \"b\" integer"));
+    assert!(base.warnings.is_empty(), "{:#?}", base.warnings);
+    let forged = [
+        "integer RESTART WITH 1",
+        "integer CYCLE OWNED BY \"s\".\"t\".\"b\"",
+        "integer\nRESTART\nWITH\n1",
+    ];
+    let target = parse_pg_dump(&text(forged, "\"a\" integer"));
+    let unread: Vec<(ParseWarningCode, &str)> = (target.warnings.iter())
+        .map(|w| (w.code, w.object.as_str()))
+        .collect();
+    let parse_error = ParseWarningCode::ParseError;
+    assert_eq!(
+        unread,
+        [(parse_error, "q"), (parse_error, "q2"), (parse_error, "q3")]
+    );
+    let s = generate_pg_ddl(&diff_pg_schemas(&base.model, &target.model, &[]));
+    assert!(restarts_or_owners(&s).is_empty(), "{s:#?}");
+    assert!(!is_manual(find(&s, "DROP COLUMN \"b\"")), "{s:#?}");
+    for q in ["q", "q2", "q3"] {
+        let st = find(&s, &format!("SEQUENCE \"s\".\"{q}\""));
+        assert!(is_manual(st), "{st:#?}");
+    }
+}
+
+/// 최종 리뷰 B-C1 (4차) 음성 대조: td-export 꼴의 identity·시퀀스 옵션 변경(음수 값, CYCLE, 타입)은 그대로 실행 문장이다
+#[test]
+fn legitimate_identity_and_sequence_options_stay_executable() {
+    let schema = |data_type: &str, increment: &str, options: &str| {
+        dump(&format!(
+            "/* Extensions, Types, Sequences & Functions */\nCREATE SEQUENCE \"s\".\"q\" AS {data_type} START WITH 1 INCREMENT BY {increment} MINVALUE 1 MAXVALUE 2147483647 CACHE 1;\n\n/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" integer NOT NULL GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"t_id_seq\" {options})\n);\n\n\n"
+        ))
+    };
+    let base = schema(
+        "integer",
+        "1",
+        "START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1",
+    );
+    let target = schema(
+        "bigint",
+        "-1",
+        "START WITH 1 INCREMENT BY 5 MINVALUE -10 MAXVALUE 2147483647 CACHE 1 CYCLE",
+    );
+    let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+    assert_eq!(
+        executable(&s),
+        [
+            "ALTER SEQUENCE \"s\".\"q\" AS bigint INCREMENT BY -1",
+            "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"id\" SET INCREMENT BY 5 SET MINVALUE -10 SET CYCLE",
+        ],
+        "{s:#?}"
+    );
 }

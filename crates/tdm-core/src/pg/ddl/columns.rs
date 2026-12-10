@@ -5,7 +5,7 @@ use super::order::ident;
 use super::table::{Table, index_signature};
 use crate::diff::{Change, Op};
 use crate::pg::diff::effective_not_null_name as effective_name;
-use crate::pg::lexer::{TokenKind, quote_ident, quote_literal, tokens};
+use crate::pg::lexer::{TokenKind, is_integer, quote_ident, quote_literal, tokens};
 use crate::pg::model::{PgColumn, PgIdentity};
 use crate::pg::print::{column_line, identity_clause};
 
@@ -68,7 +68,7 @@ pub(super) fn adds(t: &Table) -> Vec<Draft> {
                 y.not_null && y.default.is_none() && y.identity.is_none() && y.generated.is_none();
             let note = unfilled.then_some(NOT_NULL_ADD_NOTE);
             let d = t.draft(t.alter(&format!("ADD COLUMN {}", add_line(y))));
-            Some(d.notes(&note.into_iter().collect::<Vec<_>>()))
+            Some(hold_unread_identity(d, [y]).notes(&note.into_iter().collect::<Vec<_>>()))
         })
         .collect()
 }
@@ -317,21 +317,32 @@ fn not_null(
     }
 }
 
-/// td-export identity 옵션 글 `START WITH n INCREMENT BY n MINVALUE n MAXVALUE n CACHE n[ CYCLE]`
+/// td-export identity 옵션 글 `START WITH n INCREMENT BY n MINVALUE n MAXVALUE n CACHE n[ CYCLE]` 의 값(정수)과 CYCLE.
+/// 빈칸·탭·줄바꿈으로 낱말을 나눠 이 꼴만 받는다 — 다른 낱말(RESTART·OWNED BY 등)이 끼면 None (설계 §8.3)
 fn identity_options(text: &str) -> Option<(Vec<(&'static str, String)>, bool)> {
-    let mut rest = text.trim();
+    let mut words = text.split_whitespace();
     let mut values = vec![];
     for key in SEQUENCE_OPTIONS {
-        let after = rest.strip_prefix(key)?.strip_prefix(' ')?;
-        let (value, tail) = after.split_once(' ').unwrap_or((after, ""));
+        let named = key.split(' ').all(|k| words.next() == Some(k));
+        let value = words.next().filter(|v| named && is_integer(v))?;
         values.push((key, value.to_owned()));
-        rest = tail;
     }
-    match rest {
-        "" => Some((values, false)),
-        "CYCLE" => Some((values, true)),
+    match (words.next(), words.next()) {
+        (None, _) => Some((values, false)),
+        (Some("CYCLE"), None) => Some((values, true)),
         _ => None,
     }
+}
+
+/// 컬럼의 identity 옵션 글을 생성기가 읽지 못하면 그 글을 싣는 문장(identity 더하기·컬럼 더하기·새 테이블)은 수동이다
+pub(super) fn hold_unread_identity<'a>(
+    d: Draft,
+    columns: impl IntoIterator<Item = &'a PgColumn>,
+) -> Draft {
+    let unread = (columns.into_iter())
+        .filter_map(|c| c.identity.as_ref()?.options.as_deref())
+        .any(|o| identity_options(o).is_none());
+    if unread { d.held(IDENTITY_REASON) } else { d }
 }
 
 /// identity 더하기·빼기, 종류(ALWAYS·BY DEFAULT), 옵션 (`SET …` 절을 한 문장에)
@@ -347,7 +358,10 @@ fn identity(
         return vec![];
     }
     match (&x.identity, &y.identity) {
-        (None, Some(id)) => vec![t.draft(alter(&format!("ADD{}", identity_clause(id))))],
+        (None, Some(id)) => {
+            let add = t.draft(alter(&format!("ADD{}", identity_clause(id))));
+            vec![hold_unread_identity(add, [y])]
+        }
         (Some(_), None) => vec![t.draft(alter("DROP IDENTITY"))],
         (Some(a), Some(b)) if a.sequence_name != b.sequence_name => {
             match (&a.sequence_name, &b.sequence_name) {
@@ -434,7 +448,7 @@ fn recreate(t: &Table, y: &PgColumn) -> Vec<Draft> {
     ([drop, add].into_iter())
         .chain(indexes)
         .chain(constraints)
-        .map(|sql| t.blocked(t.draft(sql).in_bundle(&key)))
+        .map(|sql| hold_unread_identity(t.blocked(t.draft(sql).in_bundle(&key)), [y]))
         .collect()
 }
 
@@ -500,6 +514,32 @@ mod tests {
             ]
         );
         assert!(identity_clauses(&a, &id("START 1")).is_none());
+    }
+
+    /// 최종 리뷰 B-C1 (4차): 옵션 글은 빈칸·탭·줄바꿈으로 낱말을 나눠 td-export 꼴(값은 정수)만 받는다. 다른 낱말(RESTART·OWNED BY)이
+    /// 끼면 읽지 못한 글이고, 받은 값은 낱말로 다시 써서 낸다
+    #[test]
+    fn identity_options_accept_only_the_td_export_shape() {
+        let id = |options: &str| PgIdentity {
+            always: true,
+            sequence_name: Some("\"s\".\"q\"".to_owned()),
+            options: Some(options.to_owned()),
+        };
+        let a = id("START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1");
+        for forged in [
+            "START WITH 1 INCREMENT BY 2\tRESTART\tWITH\t1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1",
+            "START WITH 1 INCREMENT BY 2\nRESTART\n1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1",
+            "START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 2\tRESTART",
+            "START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1 CYCLE OWNED BY \"s\".\"t\".\"b\"",
+            "START WITH 1 INCREMENT BY 1.5 MINVALUE 1 MAXVALUE 2147483647 CACHE 1",
+        ] {
+            assert!(identity_clauses(&a, &id(forged)).is_none(), "{forged:?}");
+        }
+        let spread = id("START WITH 1\tINCREMENT BY\n5 MINVALUE 1 MAXVALUE 2147483647 CACHE 1");
+        assert_eq!(
+            identity_clauses(&a, &spread).unwrap(),
+            ["SET INCREMENT BY 5"]
+        );
     }
 
     #[test]

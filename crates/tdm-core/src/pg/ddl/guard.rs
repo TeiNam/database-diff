@@ -12,6 +12,7 @@ use crate::ddl_guard::rename_conflict;
 use crate::model::SchemaEvidence;
 use crate::pg::diff::PgSchemaDiff;
 use crate::pg::lexer::{ItemKind, TokenKind, scan, tokens};
+use crate::pg::model::SEQUENCE_TYPES;
 use crate::rename_check::IgnoredRename;
 
 pub(super) const SAFETY_REASON: &str = "안전하게 실행할 수 없는 글이 들어 있습니다";
@@ -26,19 +27,23 @@ pub(super) const ROUTINE_HEAD: &str = "SET check_function_bodies = false;";
 /// `'…'` 문자열 안에 `\` 가 든 실행 문장의 머리 (td-export 파일 헤더와 같은 설정). standard_conforming_strings = off 세션에서는
 /// `\'` 가 문자열을 닫지 않아 서버·psql 이 문장 경계를 다르게 읽는다. 루틴 문장이면 이 머리가 먼저다
 pub(super) const SCS_HEAD: &str = "SET standard_conforming_strings = on;";
-/// 시퀀스·identity 옵션 낱말 (R3: 값은 정수다). 값 앞의 WITH·BY 는 건너뛴다
-const SEQUENCE_OPTIONS: [&str; 6] = [
-    "START",
-    "INCREMENT",
-    "MINVALUE",
-    "MAXVALUE",
-    "CACHE",
-    "RESTART",
+/// R3: 정수 값 하나가 따르는 시퀀스·identity 옵션 (생성기가 내는 꼴 — WITH·BY 를 늘 쓴다)
+const VALUE_OPTIONS: [&[&str]; 5] = [
+    &["START", "WITH"],
+    &["INCREMENT", "BY"],
+    &["MINVALUE"],
+    &["MAXVALUE"],
+    &["CACHE"],
 ];
-/// 시퀀스 `AS` 타입 (PG 는 이 셋만 받는다)
-const SEQUENCE_TYPES: [&str; 3] = ["smallint", "integer", "bigint"];
-/// 시퀀스 문장에서 `AS` 타입 뒤에 오는 옵션 밖 낱말
-const SEQUENCE_FLAGS: [&str; 2] = ["CYCLE", "NO"];
+/// R3: 값이 없는 시퀀스·identity 옵션
+const FLAG_OPTIONS: [&[&str]; 4] = [
+    &["CYCLE"],
+    &["NO", "CYCLE"],
+    &["NO", "MINVALUE"],
+    &["NO", "MAXVALUE"],
+];
+/// R3: identity 종류를 바꾸는 동작 (`SET` 뒤)
+const IDENTITY_KINDS: [&[&str]; 2] = [&["GENERATED", "ALWAYS"], &["GENERATED", "BY", "DEFAULT"]];
 
 pub(super) fn finish(drafts: Vec<Draft>, diff: &PgSchemaDiff) -> Vec<Statement> {
     let checked: Vec<Draft> = (hold_rename_conflicts(drafts, &diff.ignored_renames).into_iter())
@@ -184,7 +189,6 @@ fn has_stray_backslash(text: &str) -> bool {
 struct Piece<'a> {
     kind: TokenKind,
     text: &'a str,
-    start: usize,
     depth: usize,
 }
 
@@ -213,7 +217,6 @@ fn pieces(sql: &str) -> Vec<Piece<'_>> {
         out.push(Piece {
             kind: t.kind,
             text,
-            start: t.start,
             depth,
         });
         if punct && matches!(text, "(" | "[") {
@@ -232,67 +235,117 @@ fn injects_clause(sql: &str) -> bool {
     // R2: 괄호·인용 밖 TYPE 뒤의 USING 은 컬럼 값을 모두 바꾼다 (타입 글 `integer using null`)
     let top = p.iter().filter(|x| x.depth == 0);
     let using = alter && top.skip_while(|x| !x.word("TYPE")).any(|x| x.word("USING"));
-    joined || using || bad_sequence_option(sql, &p, alter)
+    joined || using || !sequence_clauses_ok(&p)
 }
 
-/// R3: 옵션 자리(CREATE·ALTER SEQUENCE 문장, `GENERATED … AS IDENTITY (…)` 괄호 안, ALTER 문장의 `SET` 바로 뒤)의
-/// 옵션 값이 정수가 아니거나, 시퀀스 `AS` 뒤가 smallint·integer·bigint 낱말 하나가 아니다
-fn bad_sequence_option(sql: &str, p: &[Piece], alter: bool) -> bool {
-    let is_word = |k: Option<usize>, words: &[&str]| {
-        k.and_then(|k| p.get(k))
-            .is_some_and(|x| words.iter().any(|w| x.word(w)))
+/// R3: 시퀀스·identity 옵션 자리에는 생성기가 내는 꼴만 온다. 낱말은 lexer 토큰이라 빈칸·탭·줄바꿈·주석은 구분일 뿐이다.
+/// 옵션은 `START WITH n`·`INCREMENT BY n`·`MINVALUE n`·`MAXVALUE n`·`CACHE n`·`CYCLE`·`NO CYCLE|MINVALUE|MAXVALUE` (n 은 정수)
+/// - CREATE·ALTER SEQUENCE 이름 뒤: `[AS smallint|integer|bigint] 옵션*`. ALTER 는 그 대신 `OWNED BY NONE|이름` 만 올 수 있다
+/// - `ALWAYS|DEFAULT AS IDENTITY (` 괄호 안: `[SEQUENCE NAME 이름] 옵션*` 뒤 `)`
+/// - `ALTER COLUMN "c"` 뒤가 identity 동작(DEFAULT·NOT 이 아닌 SET, RESTART)이면 끝까지 `SET GENERATED ALWAYS|BY DEFAULT`·`SET 옵션` 만
+fn sequence_clauses_ok(p: &[Piece]) -> bool {
+    if (word_at(p, 0, "CREATE") || word_at(p, 0, "ALTER")) && word_at(p, 1, "SEQUENCE") {
+        return sequence_ok(p, word_at(p, 0, "ALTER"));
+    }
+    let mut identity_parens = (3..p.len()).filter(|&k| {
+        p[k].punct("(")
+            && words_at(p, k - 2, &["AS", "IDENTITY"])
+            && (word_at(p, k - 3, "ALWAYS") || word_at(p, k - 3, "DEFAULT"))
+    });
+    let parens_ok = identity_parens.all(|k| {
+        let named = words_at(p, k + 1, &["SEQUENCE", "NAME"]);
+        let start = if named {
+            name_end(p, k + 3)
+        } else {
+            Some(k + 1)
+        };
+        start.is_some_and(|s| p.get(options_end(p, s)).is_some_and(|x| x.punct(")")))
+    });
+    let mut actions = (0..p.len())
+        .filter(|&k| p[k].depth == 0 && words_at(p, k, &["ALTER", "COLUMN"]))
+        .map(|k| k + 3)
+        .filter(|&s| {
+            let set =
+                word_at(p, s, "SET") && !["DEFAULT", "NOT"].iter().any(|w| word_at(p, s + 1, w));
+            set || word_at(p, s, "RESTART")
+        });
+    parens_ok && actions.all(|s| identity_actions_end(p, s) == p.len())
+}
+
+/// CREATE·ALTER SEQUENCE 이름 뒤가 생성기 꼴이다 (OWNED BY 는 옵션에 붙지 않고 따로 된 ALTER SEQUENCE 문장으로만 낸다)
+fn sequence_ok(p: &[Piece], alter: bool) -> bool {
+    let Some(k) = name_end(p, 2) else {
+        return false;
     };
-    let sequence = is_word(Some(0), &["CREATE", "ALTER"]) && is_word(Some(1), &["SEQUENCE"]);
-    // 열린 identity 괄호 안의 깊이
-    let mut identity: Option<usize> = None;
-    for (k, x) in p.iter().enumerate() {
-        if identity.is_some_and(|d| x.depth < d) {
-            identity = None;
-        }
-        let before = |n: usize| k.checked_sub(n);
-        let opens_identity = x.punct("(")
-            && is_word(before(1), &["IDENTITY"])
-            && is_word(before(2), &["AS"])
-            && is_word(before(3), &["ALWAYS", "DEFAULT"]);
-        if opens_identity {
-            identity = Some(x.depth + 1);
-            continue;
-        }
-        let zone = (sequence && x.depth == 0)
-            || identity == Some(x.depth)
-            || (alter && x.depth == 0 && is_word(before(1), &["SET"]));
-        let bad_value = SEQUENCE_OPTIONS.iter().any(|w| x.word(w)) && !integer_after(sql, p, k);
-        let bad_type = sequence && x.depth == 0 && x.word("AS") && !plain_type_after(p, k);
-        if zone && (bad_value || bad_type) {
-            return true;
+    if alter && words_at(p, k, &["OWNED", "BY"]) {
+        let none = word_at(p, k + 2, "NONE").then_some(k + 3);
+        return none.or_else(|| name_end(p, k + 2)) == Some(p.len());
+    }
+    let typed = word_at(p, k, "AS")
+        && (p.get(k + 1)).is_some_and(|x| SEQUENCE_TYPES.iter().any(|t| x.word(t)));
+    options_end(p, k + 2 * usize::from(typed)) == p.len()
+}
+
+/// k 부터 이어지는 `SET GENERATED ALWAYS|BY DEFAULT`·`SET 옵션` 들의 끝
+fn identity_actions_end(p: &[Piece], mut k: usize) -> usize {
+    while word_at(p, k, "SET") {
+        let kind = IDENTITY_KINDS.iter().find(|w| words_at(p, k + 1, w));
+        match kind
+            .map(|w| k + 1 + w.len())
+            .or_else(|| option_end(p, k + 1))
+        {
+            Some(next) => k = next,
+            None => break,
         }
     }
-    false
+    k
 }
 
-/// 옵션 낱말 k 뒤(WITH·BY 는 건너뛴다) 값 글이 정수다(앞의 `-` 는 된다). 값 글은 다음 공백·`)` 까지다
-fn integer_after(sql: &str, p: &[Piece], k: usize) -> bool {
-    let linked = p.get(k + 1).is_some_and(|x| x.word("WITH") || x.word("BY"));
-    p.get(k + 1 + usize::from(linked)).is_some_and(|x| {
-        let value = (sql[x.start..].split(|c: char| c.is_ascii_whitespace() || c == ')'))
-            .next()
-            .unwrap_or_default();
-        let digits = value.strip_prefix('-').unwrap_or(value);
-        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-    })
+/// k 부터 이어지는 옵션들의 끝 (옵션이 아닌 낱말에서 멈춘다)
+fn options_end(p: &[Piece], mut k: usize) -> usize {
+    while let Some(next) = option_end(p, k) {
+        k = next;
+    }
+    k
 }
 
-/// 시퀀스 `AS` 뒤부터 다음 옵션 낱말까지가 smallint·integer·bigint 낱말 하나다
-fn plain_type_after(p: &[Piece], k: usize) -> bool {
-    let typed: Vec<&Piece> = (p.iter().skip(k + 1))
-        .take_while(|x| {
-            !SEQUENCE_OPTIONS
-                .iter()
-                .chain(&SEQUENCE_FLAGS)
-                .any(|w| x.word(w))
-        })
-        .collect();
-    matches!(typed.as_slice(), [x] if SEQUENCE_TYPES.iter().any(|t| x.word(t)))
+/// k 의 옵션 하나의 끝
+fn option_end(p: &[Piece], k: usize) -> Option<usize> {
+    match VALUE_OPTIONS.iter().find(|o| words_at(p, k, o)) {
+        Some(o) => integer_end(p, k + o.len()),
+        None => (FLAG_OPTIONS.iter().find(|o| words_at(p, k, o))).map(|o| k + o.len()),
+    }
+}
+
+/// k 의 정수 값(앞에 붙은 `-` 하나는 된다)의 끝. `1.5`·`1e3`·`+1` 은 아니고, `0x10`·`1_000`·`2DROP` 은 숫자 뒤 낱말이 남는다
+fn integer_end(p: &[Piece], k: usize) -> Option<usize> {
+    let minus = p
+        .get(k)
+        .is_some_and(|x| x.kind == TokenKind::Operator && x.text == "-");
+    let k = k + usize::from(minus);
+    let number = p
+        .get(k)
+        .is_some_and(|x| x.kind == TokenKind::Number && x.text.bytes().all(|b| b.is_ascii_digit()));
+    number.then_some(k + 1)
+}
+
+/// 생성기가 인용해 낸 이름(`"s"."q"`, `"s"."t"."c"`)의 끝
+fn name_end(p: &[Piece], k: usize) -> Option<usize> {
+    let quoted = |i: usize| p.get(i).is_some_and(|x| x.kind == TokenKind::QuotedIdent);
+    let mut end = quoted(k).then_some(k + 1)?;
+    while p.get(end).is_some_and(|x| x.punct(".")) && quoted(end + 1) {
+        end += 2;
+    }
+    Some(end)
+}
+
+fn word_at(p: &[Piece], k: usize, w: &str) -> bool {
+    p.get(k).is_some_and(|x| x.word(w))
+}
+
+/// k 부터 낱말들이 words 다
+fn words_at(p: &[Piece], k: usize, words: &[&str]) -> bool {
+    (words.iter().enumerate()).all(|(i, w)| word_at(p, k + i, w))
 }
 
 #[cfg(test)]
@@ -391,6 +444,44 @@ mod tests {
         }
     }
 
+    /// 최종 리뷰 B-C1 (4차): 시퀀스·identity 옵션 자리는 생성기가 내는 꼴만 받는다. 탭·줄바꿈·주석으로 나눈 RESTART, 옵션 뒤에 붙인
+    /// OWNED BY, 제자리 밖 AS 는 값이 정수여도 수동이다
+    #[test]
+    fn injected_sequence_clauses_never_execute() {
+        for clause in [
+            "ALTER COLUMN \"id\" SET INCREMENT BY 2\tRESTART\tWITH\t1",
+            "ALTER COLUMN \"id\" SET INCREMENT BY 2\nRESTART\n1",
+            "ALTER COLUMN \"id\" SET CACHE 2\tRESTART",
+            "ALTER COLUMN \"id\" SET INCREMENT BY 2 RESTART WITH 1",
+            "ALTER COLUMN \"id\" SET INCREMENT BY 2/**/RESTART",
+            "ALTER COLUMN \"id\" SET GENERATED ALWAYS RESTART",
+            "ALTER COLUMN \"id\" RESTART WITH 1",
+            "ALTER COLUMN \"id\" SET MAXVALUE 10 SET OWNED BY \"s\".\"t\".\"b\"",
+            "ALTER COLUMN \"id\" ADD GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY 1\tRESTART\tWITH\t1)",
+            "ADD COLUMN \"id\" integer GENERATED BY DEFAULT AS IDENTITY (SEQUENCE NAME \"s\".\"q\" START WITH 1 OWNED BY \"s\".\"t\".\"b\")",
+        ] {
+            let sql = format!("ALTER TABLE \"s\".\"t\" {clause}");
+            assert!(!is_safe(&sql, false), "{sql}");
+        }
+        let numbers = "START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1";
+        for sql in [
+            "ALTER SEQUENCE \"s\".\"q\" AS integer RESTART WITH 1".to_owned(),
+            "ALTER SEQUENCE \"s\".\"q\" AS integer\nRESTART\nWITH\n1".to_owned(),
+            "ALTER SEQUENCE \"s\".\"q2\" AS integer CYCLE OWNED BY \"s\".\"t\".\"b\"".to_owned(),
+            "ALTER SEQUENCE \"s\".\"q\" AS integer RESTART WITH 1 OWNED BY NONE".to_owned(),
+            "ALTER SEQUENCE \"s\".\"q\" AS integer NO CYCLE RESTART WITH 1".to_owned(),
+            "ALTER SEQUENCE \"s\".\"q\" INCREMENT BY 5 AS integer".to_owned(),
+            "ALTER SEQUENCE \"s\".\"q\" OWNED BY \"s\".\"t\".\"c\" INCREMENT BY 1".to_owned(),
+            format!("CREATE SEQUENCE \"s\".\"q\" AS integer RESTART WITH 1 {numbers}"),
+            format!(
+                "CREATE SEQUENCE \"s\".\"q\" AS integer CYCLE OWNED BY \"s\".\"t\".\"b\" {numbers}"
+            ),
+            format!("CREATE SEQUENCE \"s\".\"q\" {numbers} OWNED BY NONE"),
+        ] {
+            assert!(!is_safe(&sql, false), "{sql}");
+        }
+    }
+
     /// 괄호·대괄호·인용 안의 `,`, ADD CONSTRAINT 의 EXCLUDE USING, 파티션 경계의 MINVALUE, 정수 옵션 값은 실행 문장이다
     #[test]
     fn legitimate_commas_and_options_stay_executable() {
@@ -403,6 +494,13 @@ mod tests {
             "ATTACH PARTITION \"s\".\"h\" FOR VALUES WITH (MODULUS 4, REMAINDER 0)",
             "ATTACH PARTITION \"s\".\"r\" FOR VALUES FROM (MINVALUE) TO (10)",
             "ALTER COLUMN \"id\" SET GENERATED BY DEFAULT SET INCREMENT BY 5 SET MINVALUE -10 SET CYCLE",
+            "ALTER COLUMN \"id\" SET GENERATED ALWAYS",
+            "ALTER COLUMN \"id\" SET NO CYCLE",
+            "ALTER COLUMN \"id\" ADD GENERATED BY DEFAULT AS IDENTITY (SEQUENCE NAME \"s\".\"t_id_seq\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 CACHE 1 CYCLE)",
+            "ALTER COLUMN \"id\" ADD GENERATED ALWAYS AS IDENTITY",
+            "ALTER COLUMN \"id\" DROP IDENTITY",
+            "ALTER COLUMN \"n\" SET DEFAULT nextval('s.q2'::regclass)",
+            "ALTER COLUMN \"n\" SET NOT NULL",
             "ADD COLUMN \"id\" bigint GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"t_id_seq\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1)",
         ] {
             let sql = format!("ALTER TABLE \"s\".\"t\" {clause}");
@@ -411,8 +509,13 @@ mod tests {
         for sql in [
             "ALTER SEQUENCE \"s\".\"q1\" INCREMENT BY 5 CACHE 20 CYCLE",
             "ALTER SEQUENCE \"s\".\"q1\" AS integer MINVALUE -2147483648 NO CYCLE",
+            "ALTER SEQUENCE \"s\".\"q1\" AS bigint NO MINVALUE NO MAXVALUE",
+            "ALTER SEQUENCE \"s\".\"q\" OWNED BY NONE",
+            "ALTER SEQUENCE \"s\".\"q2\" OWNED BY \"s\".\"t\".\"n\"",
             "CREATE SEQUENCE \"s\".\"q2\" AS bigint START WITH 100 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1",
+            "CREATE SEQUENCE \"s\".\"d\" START WITH -1 INCREMENT BY -1 MINVALUE -9223372036854775808 MAXVALUE -1 CACHE 1 CYCLE",
             "CREATE TABLE \"s\".\"n\" (\n    \"a\" numeric(10,2),\n    \"b\" text\n)",
+            "CREATE TABLE \"s\".\"c\" (\n    \"id\" bigint NOT NULL GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"c_id_seq\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1),\n    \"p_id\" integer NOT NULL\n)",
         ] {
             assert!(is_safe(sql, false), "{sql}");
         }

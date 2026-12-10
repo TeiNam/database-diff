@@ -445,6 +445,12 @@ pub fn read_qualified(s: &str) -> Option<(Option<String>, String, usize)> {
     Some((None, first, n))
 }
 
+/// 정수 글(앞의 `-` 하나는 된다). td-export 는 시퀀스·identity 옵션 값을 이렇게 쓴다 — `1.5`·`1e3`·`+1`·빈칸이 든 글은 아니다
+pub(crate) fn is_integer(s: &str) -> bool {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 pub fn quote_ident(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }

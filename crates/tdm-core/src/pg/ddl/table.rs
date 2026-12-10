@@ -306,8 +306,12 @@ pub(super) fn new_tables(ctx: &Ctx) -> Vec<Draft> {
                 let raw = t.raw_ddl.clone().unwrap_or_else(|| block.join("\n"));
                 return vec![new_table_draft(d, raw).unread_if(true)];
             }
-            (without_semicolon(block).into_iter())
-                .map(|sql| new_table_draft(d, sql))
+            // 컬럼 identity 옵션 글은 CREATE TABLE(첫 문장)에만 실린다. 나머지는 묶음으로 함께 수동이 된다
+            (without_semicolon(block).into_iter().enumerate())
+                .map(|(i, sql)| match i {
+                    0 => columns::hold_unread_identity(new_table_draft(d, sql), &t.columns),
+                    _ => new_table_draft(d, sql),
+                })
                 .collect()
         })
         .collect()

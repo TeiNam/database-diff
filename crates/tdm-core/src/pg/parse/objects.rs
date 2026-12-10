@@ -2,7 +2,7 @@
 use super::{find_upper, matching_paren};
 use crate::model::Fidelity;
 use crate::pg::key::routine_name;
-use crate::pg::lexer::{read_ident, read_qualified, split_top_level, unquote_literal};
+use crate::pg::lexer::{is_integer, read_ident, read_qualified, split_top_level, unquote_literal};
 use crate::pg::model::*;
 
 /// `CREATE EXTENSION IF NOT EXISTS ` 뒤 `"e" WITH SCHEMA "xs" CASCADE;`
@@ -43,12 +43,14 @@ pub(super) fn sequence_shell(name: &str, reason: String) -> PgSequence {
     }
 }
 
-/// 시퀀스 이름 뒤 `[ AS t] START WITH n INCREMENT BY n MINVALUE n MAXVALUE n CACHE n[ CYCLE];`
+/// 시퀀스 이름 뒤 `[ AS t] START WITH n INCREMENT BY n MINVALUE n MAXVALUE n CACHE n[ CYCLE];`. t 는 smallint·integer·bigint 하나다 —
+/// 다른 글(끼운 RESTART·OWNED BY 등)이면 읽지 못한 시퀀스라 그 DDL 이 모두 수동이다 (설계 §8.3)
 pub(super) fn sequence(name: &str, tail: &str) -> Option<PgSequence> {
     let (data_type, tail) = match tail.strip_prefix(" AS ") {
         Some(rest) => {
             let at = rest.find(" START WITH ")?;
-            (Some(rest[..at].to_owned()), &rest[at..])
+            let data_type = Some(&rest[..at]).filter(|t| SEQUENCE_TYPES.contains(t))?;
+            (Some(data_type.to_owned()), &rest[at..])
         }
         None => (None, tail),
     };
@@ -91,11 +93,6 @@ pub(super) fn sequence(name: &str, tail: &str) -> Option<PgSequence> {
         cycle,
         ..empty_sequence(name)
     })
-}
-
-fn is_integer(s: &str) -> bool {
-    let digits = s.strip_prefix('-').unwrap_or(s);
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn empty_type(name: &str, type_kind: PgTypeVariant) -> PgType {

@@ -297,6 +297,9 @@ pub struct PgOwnedBy {
     pub column: String,
 }
 
+/// 시퀀스 `AS` 타입 (PG 는 이 셋만 받고 td-export 는 format_type 으로 이 가운데 하나를 쓴다)
+pub(crate) const SEQUENCE_TYPES: [&str; 3] = ["smallint", "integer", "bigint"];
+
 /// 시퀀스 (identity 내부 시퀀스는 빠진다). 수는 원문 글자 그대로다
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

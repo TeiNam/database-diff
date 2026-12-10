@@ -4,8 +4,10 @@ use super::order::{absent_view_key, references, unique};
 use super::{Ctx, Draft, unreadable, view_kind, without_semicolon};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
-use crate::pg::lexer::{quote_ident, quote_literal};
-use crate::pg::model::{PgExtension, PgRoutine, PgRoutineKind, PgSequence, PgView, PgViewKind};
+use crate::pg::lexer::{is_integer, quote_ident, quote_literal};
+use crate::pg::model::{
+    PgExtension, PgRoutine, PgRoutineKind, PgSequence, PgView, PgViewKind, SEQUENCE_TYPES,
+};
 use crate::pg::print::{print_sequence, view_statements};
 
 const GRANT_NOTE: &str = "다시 만들면 이 뷰의 권한(GRANT)이 사라집니다 — td-export 는 권한을 내지 않으니 따로 다시 주세요";
@@ -297,12 +299,17 @@ fn extension(ctx: &Ctx, c: &Change<PgExtension>) -> Vec<Draft> {
     }
 }
 
+/// 원문을 다 읽지 못했거나 타입·숫자 칸이 생성기 꼴(파서가 읽는 꼴: smallint·integer·bigint, 정수)이 아닌 시퀀스 — 그 글을 SQL 에
+/// 싣지 않고 모든 문장을 수동으로 둔다 (설계 §8.3)
+fn unread_sequence(s: &PgSequence) -> bool {
+    let typed = (s.data_type.as_deref()).is_none_or(|t| SEQUENCE_TYPES.contains(&t));
+    let numbers = [&s.start, &s.increment, &s.min, &s.max, &s.cache];
+    unreadable(&s.parse_error, &s.raw_ddl) || !typed || !numbers.iter().all(|n| is_integer(n))
+}
+
 fn sequence(ctx: &Ctx, c: &Change<PgSequence>) -> Vec<Draft> {
     let draft = |sql: String| Draft::new(&c.name, Kind::Sequence, c.op, sql);
-    let unread = |s: &Option<PgSequence>| {
-        s.as_ref()
-            .is_some_and(|s| unreadable(&s.parse_error, &s.raw_ddl))
-    };
+    let unread = |s: &Option<PgSequence>| s.as_ref().is_some_and(unread_sequence);
     let is_unread = unread(&c.from) || unread(&c.to);
     match (c.op, &c.from, &c.to) {
         (Op::Add, _, Some(s)) => {
@@ -367,7 +374,7 @@ pub(super) fn sequence_owners(ctx: &Ctx) -> Vec<Draft> {
         .filter_map(|c| {
             let s = c.to.as_ref()?;
             let owner = s.owned_by.as_ref()?;
-            if is_new_table(&owner.table) || unreadable(&s.parse_error, &s.raw_ddl) {
+            if is_new_table(&owner.table) || unread_sequence(s) {
                 return None;
             }
             let sql = format!(
