@@ -34,7 +34,7 @@ pub(super) struct PgFacts {
     pub non_schema_lines: Vec<usize>,
     /// `;` 없이 끝난 마지막 문장과 그 문장이 붙은 객체
     pub cut: Option<Cut>,
-    /// 문자열·인용 식별자·달러 인용·블록 주석 안에서 끝남
+    /// 문자열·인용 식별자·달러 인용·블록 주석 안에서 끝났거나 서버가 이어 읽는 문자열이 있다 (lexer `Scan::unterminated`)
     pub unterminated: bool,
     pub failures: Vec<Failure>,
     /// 1행 `/* Database : x */` 와 2–5행 SET 4줄이 있다

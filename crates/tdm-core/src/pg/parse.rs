@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::evidence::{FailedPart, Failure, PgFacts, dump_evidence};
 use super::key::object_key;
-use super::lexer::{ItemKind, ScanItem, TokenKind, read_ident, read_qualified, scan, tokens};
+use super::lexer::{
+    ItemKind, ScanItem, TokenKind, has_unsafe_form, read_ident, read_qualified, scan, tokens,
+};
 use super::model::*;
 use super::print::{
     print_extension, print_routine, print_sequence, print_table, print_type, print_view,
@@ -386,6 +388,8 @@ struct Walk {
     keys: HashSet<String>,
     warnings: Vec<ParseWarning>,
     facts: PgFacts,
+    /// 지금 읽는 문장에 서버가 lexer 와 다르게 끊을 수 있는 꼴이 있다 — 그 문장의 객체는 읽지 못한 것이다
+    misread: bool,
 }
 
 impl Walk {
@@ -404,6 +408,7 @@ impl Walk {
             keys: HashSet::new(),
             warnings: Vec::new(),
             facts: PgFacts::default(),
+            misread: false,
         }
     }
 
@@ -436,6 +441,7 @@ impl Walk {
     fn statement(&mut self, item: &ScanItem, next: Option<&ScanItem>) -> Option<String> {
         self.label = Label::None;
         let text = item.text.as_str();
+        self.misread = has_unsafe_form(text);
         let read = match HEADS.iter().find(|(prefix, _)| text.starts_with(*prefix)) {
             Some((prefix, head)) => self.read(item, *head, &text[prefix.len()..], next),
             None => Read::NonSchema,
@@ -524,6 +530,8 @@ impl Walk {
         (name, line): (&str, usize),
         shell: impl FnOnce(String) -> T,
     ) -> T {
+        let misread = self.misread;
+        let parsed = parsed.and_then(|t| if misread { Err(UNREADABLE) } else { Ok(t) });
         parsed.unwrap_or_else(|reason| {
             let code = ParseWarningCode::ParseError;
             self.warnings.push(warning(code, warn, name, line, reason));
@@ -552,7 +560,7 @@ impl Walk {
 
     /// 확장은 parseError 자리가 없어, 읽지 못하면 비스키마 문장이다
     fn extension(&mut self, item: &ScanItem, rest: &str) -> Read {
-        let Some(extension) = objects::extension(rest) else {
+        let Some(extension) = objects::extension(rest).filter(|_| !self.misread) else {
             return Read::NonSchema;
         };
         let name = extension.name.clone();
@@ -603,8 +611,8 @@ impl Walk {
         entry.source.push(item.text.clone());
         if entry.item.parse_error.is_none() {
             match item.text.strip_suffix(';') {
-                Some(statement) => entry.item.extra.push(statement.to_owned()),
-                None => {
+                Some(statement) if !self.misread => entry.item.extra.push(statement.to_owned()),
+                _ => {
                     let kind = ParseWarningKind::Type;
                     fail_part(&mut entry.item, kind, item.line, &mut self.warnings);
                 }

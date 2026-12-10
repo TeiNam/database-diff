@@ -303,3 +303,57 @@ fn non_ascii_dollar_tag_is_one_dollar_string() {
     assert_eq!(sc.items.len(), 3, "{:?}", sc.items);
     assert_eq!(sc.items[1].text, "DROP TABLE s.t;");
 }
+
+/// 8차: 문자열 뒤에 줄바꿈이 든 공백·주석과 `'` 가 오면 서버는 앞 문자열로 이어 읽는다(scan.l `quotecontinue` — 이은 조각도
+/// 앞 조각의 상태라 E'…' 이면 `\'` 가 산다). psql 은 줄을 넘겨 잇지 않고(`case xqs`) 이 lexer 도 잇지 않는다. 흉내 내지 않고
+/// 문자열 종류를 가리지 않고 거부한다. `\r` 도 줄바꿈이고, PG17+ 는 `\v` 도 공백이다
+#[test]
+fn string_continuation_is_unsafe() {
+    for text in [
+        "length(E'a'\n'\\'') references s.u /*')*/",
+        "length(e'a'\n'b')",
+        "'a'\n'b'",
+        "E'a' --x\n'b'",
+        "'a'\r'b'",
+        "'a'\x0b\n'b'",
+        "'a' /* c */\n'b'",
+        "B'01'\n'1'",
+        "U&'a'\n'b'",
+    ] {
+        assert!(has_unsafe_form(text), "{text:?}");
+    }
+    // 같은 줄의 두 문자열(서버도 잇지 않는다), 쉼표 뒤, 줄 뒤의 E'…'(새 문자열), 문자열 하나
+    for text in ["'a' 'b'", "'a',\n'b'", "'a'\nE'b'", "E'a\\'b'\n", "'a'\n"] {
+        assert!(!has_unsafe_form(text), "{text:?}");
+    }
+}
+
+/// 8차: 숫자 상수에 바로(또는 `.` 하나 뒤에) 붙은 이름 글자는 PG 판마다 끊는 자리가 다르다 — 13·14 는 `1.e5references` 를 `1.e5`
+/// 와 REFERENCES 로 읽고, 15+ 는 `1abc` 를 오류로, 16+ 는 `1_000`·`0x1F` 를 숫자 하나로 읽는다. lexer 는 숫자와 낱말로 나누므로
+/// 거부한다. PG 와 lexer 가 같게 읽는 꼴(`1e5`, `1.5e-3`, `.5`, `1.` 뒤 공백, `$1.f`)은 된다
+#[test]
+fn number_glued_to_a_name_is_unsafe() {
+    for text in [
+        "1abc",
+        "1.e5references",
+        "1.E5check (false)",
+        "1.e05primary key",
+        "1_000",
+        "0x1F",
+        "0b101",
+        "0o17",
+        ".5e",
+        "1e",
+        "1.5abc",
+        "$1abc",
+        "1é",
+    ] {
+        assert!(has_unsafe_form(text), "{text}");
+    }
+    for text in [
+        "1e5", "1.5e-3", ".5", "1. + 2", "1.", "x1", "t1.c2", "$1", "$1.f", "1::text", "(1)",
+        "1,2", "'1abc'", "\"1abc\"", "1$$x$$",
+    ] {
+        assert!(!has_unsafe_form(text), "{text}");
+    }
+}

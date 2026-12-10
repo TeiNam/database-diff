@@ -102,6 +102,7 @@ impl Walk {
                 self.tables[i].source.push(item.text.clone());
                 if self.tables[i].item.parse_error.is_none() {
                     let applied = match action {
+                        _ if self.misread => None,
                         Action::OwnedBy(sequence, column) => self.own(i, target, sequence, column),
                         action => apply_table(&mut self.tables[i].item, target, action, deferred),
                     };
@@ -120,7 +121,8 @@ impl Walk {
             Rel::View(i) => {
                 let entry = &mut self.views[i];
                 entry.source.push(item.text.clone());
-                if entry.item.parse_error.is_none() && apply_view(&mut entry.item, action).is_none()
+                if entry.item.parse_error.is_none()
+                    && (self.misread || apply_view(&mut entry.item, action).is_none())
                 {
                     let kind = ParseWarningKind::View;
                     fail_part(&mut entry.item, kind, item.line, &mut self.warnings);

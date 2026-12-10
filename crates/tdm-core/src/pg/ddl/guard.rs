@@ -11,7 +11,7 @@ use crate::ddl_alter::{StatementBody, is_manual};
 use crate::ddl_guard::rename_conflict;
 use crate::model::SchemaEvidence;
 use crate::pg::diff::PgSchemaDiff;
-use crate::pg::lexer::{ItemKind, TokenKind, scan, tokens};
+use crate::pg::lexer::{ItemKind, TokenKind, has_unsafe_form, scan, tokens};
 use crate::pg::model::SEQUENCE_TYPES;
 use crate::rename_check::IgnoredRename;
 
@@ -151,8 +151,9 @@ fn has_backslash_in_standard_string(sql: &str) -> bool {
 }
 
 /// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,
-/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, 끼운 절이 없다(R1–R5).
-/// 문자열은 standard_conforming_strings = on 으로 읽는다
+/// 탭·줄바꿈 밖의 제어 문자가 없고, 따옴표·달러 인용·인용 식별자·주석 밖에 `\`(psql 메타명령)가 없고, lexer 가 서버와
+/// 다르게 끊을 수 있는 꼴(문자열 이어 쓰기, 숫자에 붙은 이름 글자)이 없고, 끼운 절이 없다(R1–R5). 문자열은
+/// standard_conforming_strings = on 으로 읽는다
 pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
     let text = format!("{sql};");
     let s = scan(&text);
@@ -164,7 +165,11 @@ pub(super) fn is_safe(sql: &str, routine: bool) -> bool {
         [head, _] => routine && head.text == ROUTINE_HEAD,
         _ => false,
     };
-    shape && !has_control_char(&text) && !has_stray_backslash(&text) && !injects_clause(sql)
+    shape
+        && !has_control_char(&text)
+        && !has_stray_backslash(&text)
+        && !has_unsafe_form(&text)
+        && !injects_clause(sql)
 }
 
 /// 탭·줄바꿈 밖의 제어 문자(U+0000–U+001F, U+007F). td-export 출력에는 없다 — PG·psql 이 `\r` 로 주석을 끝내고

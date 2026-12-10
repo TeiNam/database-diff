@@ -1,7 +1,8 @@
 //! PostgreSQL 덤프(td-export SQL)용 lexer 와 문장 나누기. MySQL lexer 와 별개다.
 //! 위치는 모두 바이트 단위이고, `tokens()` 는 입력의 모든 바이트를 빈틈없이 덮는다.
-//! 생성 DDL 의 안전 검사(`pg/ddl/guard.rs`)가 이 인용 경계에 기댄다 — 문자열·달러 인용·인용 식별자·주석의 범위가
-//! PG·psql 렉서와 정확히 같아야 한다. 바꿀 때는 가드 시험을 함께 본다
+//! 생성 DDL 의 안전 검사(`pg/ddl/guard.rs`)와 파서가 이 인용 경계에 기댄다 — 문자열·달러 인용·인용 식별자·주석의 범위를
+//! PG·psql 렉서와 같게 둔다. 같게 읽지 못하는 꼴(문자열 이어 쓰기, 숫자에 붙은 이름 글자)은 흉내 내지 않고
+//! `has_unsafe_form` 으로 거부한다. 바꿀 때는 가드 시험을 함께 본다
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
@@ -20,7 +21,8 @@ pub struct ScanItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scan {
     pub items: Vec<ScanItem>,
-    /// 문자열·인용 식별자·달러 인용·블록 주석 안에서 입력이 끝났다
+    /// 문자열·인용 식별자·달러 인용·블록 주석 안에서 입력이 끝났거나, 서버가 앞 문자열로 이어 읽는 `'…'` 가 있다 — 어느 쪽이든
+    /// 서버와 문장 경계가 다를 수 있다
     pub unterminated: bool,
     /// 마지막 문장이 `;` 없이 끝났다
     pub cut: bool,
@@ -236,6 +238,49 @@ fn lex(s: &str) -> (Vec<Token>, bool) {
     (out, unterminated)
 }
 
+/// PG 서버·psql 이 이 lexer 와 토큰 경계를 다르게 끊을 수 있는 꼴 (설계 §8.3). 흉내 내지 않고 거부한다
+pub fn has_unsafe_form(text: &str) -> bool {
+    let b = text.as_bytes();
+    let toks = tokens(text);
+    (0..toks.len()).any(|k| continues_string(&toks[k..], b) || glued_number(&toks[k], b))
+}
+
+/// 문자열 뒤 줄바꿈(`\n`·`\r`)이 든 공백·주석 다음의 `'…'`. 서버는 앞 문자열로 이어 읽고(scan.l `quotecontinue`, E'…' 면
+/// 이은 조각의 `\'` 도 이스케이프다), psql 과 이 lexer 는 새 문자열로 읽는다. 문자열 종류를 가리지 않는다
+fn continues_string(toks: &[Token], b: &[u8]) -> bool {
+    let Some((first, rest)) = toks.split_first() else {
+        return false;
+    };
+    if first.kind != TokenKind::String {
+        return false;
+    }
+    let mut newline = false;
+    for t in rest {
+        let piece = &b[t.start..t.end];
+        match t.kind {
+            TokenKind::Space | TokenKind::Comment => {
+                newline |= piece.iter().any(|&c| c == b'\n' || c == b'\r');
+            }
+            // PG17+ 의 공백 `\v` 는 이 lexer 에서 한 글자 연산자다
+            TokenKind::Operator if piece == b"\x0b" => {}
+            TokenKind::String => return newline && piece[0] == b'\'',
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// 숫자 상수 바로 뒤(또는 `.` 하나 뒤)의 이름 글자. PG13·14 는 `1.e5references` 를 `1.e5` 와 낱말로, 15+ 는 `1abc` 를 오류로,
+/// 16+ 는 `1_000`·`0x1F` 를 숫자 하나로 읽는다. 매개변수 `$1.f` 의 `.` 은 PG 도 따로 읽는다
+fn glued_number(t: &Token, b: &[u8]) -> bool {
+    if t.kind != TokenKind::Number {
+        return false;
+    }
+    let dot = b[t.start] != b'$' && b.get(t.end) == Some(&b'.');
+    b.get(t.end + usize::from(dot))
+        .is_some_and(|&c| is_word_start(c))
+}
+
 /// 입력의 모든 바이트를 덮는 토큰열 (Space·Comment 포함)
 pub fn tokens(s: &str) -> Vec<Token> {
     lex(s).0
@@ -316,6 +361,8 @@ impl AtomicBody {
 /// 최상위 주석과 `;` 로 끝나는 문장으로 나눈다
 pub fn scan(text: &str) -> Scan {
     let (toks, unterminated) = lex(text);
+    let unterminated =
+        unterminated || (0..toks.len()).any(|k| continues_string(&toks[k..], text.as_bytes()));
     let mut items = Vec::new();
     let mut open: Option<usize> = None; // 열린 문장의 시작 바이트
     let mut body = AtomicBody::default();

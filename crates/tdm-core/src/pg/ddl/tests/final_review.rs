@@ -2,6 +2,7 @@
 use super::*;
 
 mod crafted;
+mod misread;
 
 /// 실행 문장(수동 확인이 아닌 것)의 SQL
 fn executable(stmts: &[Statement]) -> Vec<&str> {
