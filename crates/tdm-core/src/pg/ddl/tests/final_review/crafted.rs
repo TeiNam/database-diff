@@ -3,7 +3,7 @@ use super::*;
 use crate::parse_dump::ParseWarningCode;
 use crate::pg::model::PgPartition;
 
-/// 최종 리뷰 B-C1: PG `.tdm` 가져오기는 모델을 다시 파싱하지 않는다. 모델 글 칸(뷰 본문·컬럼 기본값·CHECK·타입 정의)에 끼운 여분의 문장은
+/// 최종 리뷰 B-C1: 모델을 직접 꾸민 경우다(`.tdm` 가져오기는 원문을 다시 읽은 모델과 다르면 거부한다 — 이 시험은 그 뒤의 가드를 본다). 모델 글 칸(뷰 본문·컬럼 기본값·CHECK·타입 정의)에 끼운 여분의 문장은
 /// 출력기가 그 객체에 내는 문장이 아니므로 그 객체의 문장 묶음 전체가 수동이다 — 어느 것도 실행 문장으로 `DROP TABLE` 을 내지 않는다
 #[test]
 fn injected_statements_in_model_text_never_execute() {
