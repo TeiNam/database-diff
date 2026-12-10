@@ -18,6 +18,7 @@ const VIRTUAL_REASON: &str =
     "VIRTUAL 생성 컬럼을 일반 컬럼으로 바꾸면 값을 잃으므로 자동으로 만들지 않습니다";
 const TO_GENERATED_REASON: &str =
     "일반 컬럼을 생성 컬럼으로 바꾸려면 컬럼을 지우고 다시 만들어야 해 지금 값이 사라집니다";
+const GENERATED_USE_REASON: &str = "생성 컬럼이 쓰는 컬럼이라 PG 가 타입 변경을 거부합니다 — 생성 컬럼을 지우고 다시 만들어야 합니다";
 /// identity 시퀀스 옵션 (td-export 출력 순서)
 const SEQUENCE_OPTIONS: [&str; 5] = [
     "START WITH",
@@ -187,6 +188,10 @@ fn retype(
     let retyped = t
         .draft(alter(&format!("TYPE {}{collate}", y.r#type)))
         .notes(&note.into_iter().collect::<Vec<_>>());
+    let retyped = match used_by_generated(t, x) {
+        true => retyped.held(GENERATED_USE_REASON),
+        false => retyped,
+    };
     let set_default = (y.default.as_ref())
         .filter(|_| x.default.is_some() || has(c, "default"))
         .map(|value| t.draft(alter(&format!("SET DEFAULT {value}"))));
@@ -195,6 +200,18 @@ fn retype(
         .chain(set_default)
         .map(|d| t.blocked(d.in_bundle(&key)))
         .collect()
+}
+
+/// 타입을 바꿀 때 남아 있는 BASE 생성 컬럼(먼저 지우는 것 빼고)이 이 컬럼을 쓴다 — PG 13–18 은 타입·콜레이션 변경을 거부한다
+fn used_by_generated(t: &Table, x: &PgColumn) -> bool {
+    let dropped = |name: &str| {
+        (t.d.columns.iter())
+            .any(|c| c.op == Op::Drop && c.from.as_ref().is_some_and(|f| f.name == name))
+    };
+    (t.from.columns.iter())
+        .filter(|g| !dropped(&g.name))
+        .filter_map(|g| g.generated.as_ref())
+        .any(|g| mentions(&g.expr, &x.name))
 }
 
 /// NOT NULL 켜기·끄기와 PG18 NOT NULL 제약 이름

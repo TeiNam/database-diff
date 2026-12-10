@@ -660,3 +660,17 @@ fn table_level_manual_change_holds_the_whole_table() {
         assert!(is_manual(find(&s, sql)), "{sql}: {s:#?}");
     }
 }
+
+/// 최종 리뷰 B-M13: 생성 컬럼이 쓰는 컬럼의 타입 변경은 PG 가 `used by a generated column` 로 거부하므로 수동이다 (같은 타입 변경 묶음도)
+#[test]
+fn retype_of_column_used_by_generated_column_is_manual() {
+    let table = |ty: &str| {
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"a\" {ty} DEFAULT 0,\n    \"g\" bigint GENERATED ALWAYS AS ((a * 2)) STORED\n);\n\n\n"
+        ))
+    };
+    let s = generate_pg_ddl(&diff_pg_schemas(&table("integer"), &table("bigint"), &[]));
+    assert!(executable(&s).is_empty(), "{s:#?}");
+    let st = find(&s, "TYPE bigint");
+    assert!(st.body.sql.contains("생성 컬럼이 쓰는 컬럼이라"), "{st:#?}");
+}
