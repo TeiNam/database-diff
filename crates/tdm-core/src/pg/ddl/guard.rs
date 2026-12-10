@@ -34,16 +34,31 @@ pub(super) fn finish(drafts: Vec<Draft>, diff: &PgSchemaDiff) -> Vec<Statement> 
         .map(|d| if d.unread { d.held(UNREAD_REASON) } else { d })
         .map(hold_unsafe)
         .collect();
-    let held_bundles: HashSet<String> = (checked.iter())
-        .filter(|d| is_manual(&d.st.body))
-        .filter_map(|d| d.bundle.clone())
-        .collect();
+    let held = held_bundles(&checked);
     (checked.into_iter())
-        .map(|d| match &d.bundle {
-            Some(key) if held_bundles.contains(key) => d.held(BUNDLE_REASON).st,
-            _ => d.st,
+        .map(|d| match d.bundles.iter().any(|k| held.contains(k)) {
+            true => d.held(BUNDLE_REASON).st,
+            false => d.st,
         })
         .collect()
+}
+
+/// 수동 문장이 든 묶음. 그 묶음의 문장이 다른 묶음에도 들어 있으면 그 묶음도 수동이다 (더 늘지 않을 때까지)
+fn held_bundles(drafts: &[Draft]) -> HashSet<String> {
+    let mut held: HashSet<String> = (drafts.iter())
+        .filter(|d| is_manual(&d.st.body))
+        .flat_map(|d| d.bundles.iter().cloned())
+        .collect();
+    loop {
+        let more: Vec<String> = (drafts.iter())
+            .filter(|d| d.bundles.iter().any(|k| held.contains(k)))
+            .flat_map(|d| d.bundles.iter().filter(|k| !held.contains(*k)).cloned())
+            .collect();
+        if more.is_empty() {
+            return held;
+        }
+        held.extend(more);
+    }
 }
 
 /// 이름 충돌·매핑 충돌로 무시한 테이블·컬럼 rename 매핑의 테이블 문장 (§8.4, MySQL ddl_guard 와 같은 규칙·사유 글).

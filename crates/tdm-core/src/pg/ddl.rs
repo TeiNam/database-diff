@@ -26,8 +26,8 @@ struct Draft {
     st: Statement,
     /// TARGET 에 없다는 이유로 지우는 문장 (증거 가드 대상)
     absent: bool,
-    /// 지우고 다시 만드는 묶음의 열쇠. 한 문장이 수동이면 묶음 전체가 수동이다
-    bundle: Option<String>,
+    /// 함께 실행해야 하는 묶음의 열쇠들. 한 문장이 수동이면 열쇠를 함께 가진 문장이 모두 수동이고, 그 문장의 다른 묶음도 따라간다
+    bundles: Vec<String>,
     /// 원문을 모델로 다 읽지 못한 객체(parseError·왕복 불일치)의 문장 — 모두 수동
     unread: bool,
     /// 루틴 문장 (`SET check_function_bodies = false;` 머리를 허용한다)
@@ -48,7 +48,7 @@ impl Draft {
         Self {
             st: Statement::new(object, kind, op, body),
             absent: false,
-            bundle: None,
+            bundles: vec![],
             unread: false,
             routine: false,
         }
@@ -62,10 +62,12 @@ impl Draft {
     }
 
     fn in_bundle(self, key: &str) -> Self {
-        Self {
-            bundle: Some(key.to_owned()),
-            ..self
-        }
+        self.in_bundles(&[key.to_owned()])
+    }
+
+    fn in_bundles(self, keys: &[String]) -> Self {
+        let bundles = (self.bundles.iter()).chain(keys).cloned().collect();
+        Self { bundles, ..self }
     }
 
     fn unread_if(self, unread: bool) -> Self {

@@ -606,3 +606,57 @@ fn held_key_drop_holds_its_replacement() {
         assert_eq!(executable(&complete).len(), 2, "{complete:#?}");
     }
 }
+
+/// 최종 리뷰 B-M10b: 없어진 뷰의 DROP VIEW 가 수동이면 그 뷰가 읽는 테이블의 컬럼 타입 변경·컬럼 지우기도 수동이다
+/// (뷰가 남아 있으면 PG 가 `used by a view or rule`·`other objects depend on it` 로 거부한다)
+#[test]
+fn held_view_drop_holds_column_changes_it_blocks() {
+    let table =
+        |columns: &str| format!("/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n{columns}\n);\n\n\n");
+    let view = "/* Table : v */\nCREATE VIEW \"s\".\"v\" AS\n SELECT a,\n    b\n   FROM s.t;\n\n\n";
+    let base = dump(&format!(
+        "{}{view}",
+        table("    \"a\" integer,\n    \"b\" integer")
+    ));
+    let retyped = table("    \"a\" bigint,\n    \"b\" integer");
+    // 끝 표시가 없으면 DROP VIEW 가 증거 가드로 수동이다
+    let s = generate_pg_ddl(&diff_pg_schemas(&base, &unfinished_dump(&retyped), &[]));
+    for sql in ["DROP VIEW \"s\".\"v\"", "TYPE bigint"] {
+        assert!(is_manual(find(&s, sql)), "{sql}: {s:#?}");
+    }
+    let s = generate_pg_ddl(&diff_pg_schemas(&base, &dump(&retyped), &[]));
+    assert_eq!(executable(&s).len(), 2, "{s:#?}");
+    // BASE 뷰를 다 읽지 못해 DROP VIEW 가 수동이면 complete 여도 DROP COLUMN 이 수동이다
+    let unread = PgSchemaModel {
+        views: (base.views.iter().cloned())
+            .map(|v| PgView {
+                parse_error: Some("x".to_owned()),
+                raw_ddl: Some(format!("CREATE VIEW \"s\".\"v\" AS{};", v.body)),
+                body: String::new(),
+                ..v
+            })
+            .collect(),
+        ..base.clone()
+    };
+    let narrowed = dump(&table("    \"a\" integer"));
+    let s = generate_pg_ddl(&diff_pg_schemas(&unread, &narrowed, &[]));
+    for sql in ["DROP VIEW \"s\".\"v\"", "DROP COLUMN \"b\""] {
+        assert!(is_manual(find(&s, sql)), "{sql}: {s:#?}");
+    }
+}
+
+/// 최종 리뷰 B-M11: relkind·partitionBy 수동 알림이 나온 테이블은 다른 문장(새 하위 파티션 등)도 수동이다
+/// (일반 테이블에 `PARTITION OF` 를 하면 `is not partitioned` 로 실패한다)
+#[test]
+fn table_level_manual_change_holds_the_whole_table() {
+    let table = "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" integer NOT NULL,\n    \"d\" date NOT NULL\n)";
+    let base = dump(&format!("{table};\n\n\n"));
+    let target = dump(&format!(
+        "{table} PARTITION BY RANGE (d);\nCREATE TABLE \"s\".\"t_1\" PARTITION OF \"s\".\"t\" FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');\nCREATE INDEX ix_t_d ON s.t USING btree (d);\n\n\n"
+    ));
+    let s = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+    assert!(executable(&s).is_empty(), "{s:#?}");
+    for sql in ["PARTITION OF \"s\".\"t\"", "CREATE INDEX ix_t_d"] {
+        assert!(is_manual(find(&s, sql)), "{sql}: {s:#?}");
+    }
+}

@@ -2,7 +2,7 @@
 //! 하위 파티션·인덱스·제약·코멘트 문장의 object·kind 는 그 테이블이다
 use std::collections::HashSet;
 
-use super::order::dependency_order;
+use super::order::{absent_readers, dependency_order};
 use super::rekey::{
     changed_keys, elsewhere, fk_target, readd, referenced, rekeyed, rekeyed_elsewhere,
 };
@@ -32,15 +32,25 @@ pub(super) struct Table<'a> {
     /// TARGET 이름으로 한정한 테이블
     pub target: String,
     unread: bool,
+    /// 테이블 수준 수동 변경(relkind·partitionBy·server·options)이 있으면 이 테이블 문장 모두의 묶음
+    whole: Option<String>,
+    /// 이 테이블을 읽는 없어진 뷰·MV 의 DROP 묶음 (`order::absent_readers`)
+    readers: Vec<String>,
 }
 
 impl Table<'_> {
     pub fn draft(&self, sql: String) -> Draft {
-        Draft::new(&self.d.name, Kind::Table, self.d.op, sql).unread_if(self.unread)
+        let d = Draft::new(&self.d.name, Kind::Table, self.d.op, sql).unread_if(self.unread);
+        d.in_bundles(self.whole.as_slice())
     }
 
     pub fn hint(&self, reason: &str) -> Draft {
-        Draft::hint(&self.d.name, Kind::Table, self.d.op, reason)
+        Draft::hint(&self.d.name, Kind::Table, self.d.op, reason).in_bundles(self.whole.as_slice())
+    }
+
+    /// 뷰가 남아 있으면 PG 가 거부하는 문장(컬럼 타입 변경·컬럼 지우기)을 그 테이블을 읽는 없어진 뷰의 DROP 과 묶는다
+    pub fn blocked(&self, d: Draft) -> Draft {
+        d.in_bundles(&self.readers)
     }
 
     /// `ALTER TABLE "s"."t" {clause}` (외부 테이블은 `ALTER FOREIGN TABLE`)
@@ -74,6 +84,8 @@ fn paired<'a>(ctx: &'a Ctx<'a>) -> Vec<Table<'a>> {
                 target: ctx.name(&d.name),
                 unread: unreadable(&from.parse_error, &from.raw_ddl)
                     || unreadable(&to.parse_error, &to.raw_ddl),
+                whole: (!table_reasons(d).is_empty()).then(|| format!("table:{}", d.name)),
+                readers: absent_readers(ctx.diff, &from.name),
             })
         })
         .collect()
@@ -329,8 +341,9 @@ pub(super) fn alter_tables(ctx: &Ctx) -> Vec<Draft> {
         .collect()
 }
 
-fn table_fields(t: &Table) -> Vec<Draft> {
-    let has = |f: &str| t.d.fields.iter().any(|x| x == f);
+/// 테이블 수준 수동 변경의 사유. 하나라도 있으면 그 테이블 문장 모두가 수동이다 (일반 테이블에 PARTITION OF 를 하면 실패한다)
+fn table_reasons(d: &PgTableDiff) -> Vec<&'static str> {
+    let has = |f: &str| d.fields.iter().any(|x| x == f);
     let reasons = [
         (has("partitionBy"), PARTITION_KEY_REASON),
         (has("relkind"), RELKIND_REASON),
@@ -338,7 +351,13 @@ fn table_fields(t: &Table) -> Vec<Draft> {
     ];
     (reasons.into_iter())
         .filter(|(on, _)| *on)
-        .map(|(_, reason)| t.hint(reason))
+        .map(|(_, reason)| reason)
+        .collect()
+}
+
+fn table_fields(t: &Table) -> Vec<Draft> {
+    (table_reasons(t.d).into_iter())
+        .map(|r| t.hint(r))
         .collect()
 }
 

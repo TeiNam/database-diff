@@ -198,6 +198,25 @@ pub(super) fn view_plan(diff: &PgSchemaDiff, replaced: &HashSet<String>) -> View
     }
 }
 
+/// 없어진 뷰·MV 의 DROP 묶음 열쇠
+pub(super) fn absent_view_key(name: &str) -> String {
+    format!("absent-view:{name}")
+}
+
+/// BASE 정의(다 읽지 못했으면 원문)가 `table`(BASE 이름)을 읽는 없어진 뷰·MV 의 DROP 묶음 열쇠. 그 DROP 이 수동이면 남은 뷰가
+/// 테이블의 컬럼 타입 변경·컬럼 지우기를 막으므로 그 문장도 이 묶음이다
+pub(super) fn absent_readers(diff: &PgSchemaDiff, table: &str) -> Vec<String> {
+    (diff.views.iter())
+        .filter(|c| c.op == Op::Drop)
+        .filter_map(|c| c.from.as_ref())
+        .filter(|v| {
+            let text = v.raw_ddl.as_deref().unwrap_or(&v.body);
+            (references(&diff.schema, text).relations.iter()).any(|n| n == table)
+        })
+        .map(|v| absent_view_key(&v.name))
+        .collect()
+}
+
 fn in_target(target: &[&PgView], name: &str) -> bool {
     target.iter().any(|v| v.name == name)
 }

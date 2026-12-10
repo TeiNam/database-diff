@@ -1,6 +1,6 @@
 //! 테이블 밖 객체의 문장: 뷰·MV, 함수·프로시저, 시퀀스, 확장 (타입은 types.rs)
 use super::guard::ROUTINE_HEAD;
-use super::order::{references, unique};
+use super::order::{absent_view_key, references, unique};
 use super::{Ctx, Draft, unreadable, view_kind, without_semicolon};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
@@ -56,7 +56,7 @@ pub(super) fn view_drops(ctx: &Ctx) -> Vec<Draft> {
             let draft = Draft::new(name, view_kind(view.kind), op, sql).unread_if(unread);
             Some(match ctx.views.recreated.get(name) {
                 Some(key) => draft.notes(&[GRANT_NOTE]).in_bundle(key),
-                None => draft.absent(),
+                None => draft.absent().in_bundle(&absent_view_key(name)),
             })
         })
         .collect()

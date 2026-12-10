@@ -46,7 +46,7 @@ pub(super) fn drops(t: &Table) -> Vec<Draft> {
         .filter_map(|c| {
             let x = c.from.as_ref()?;
             let sql = t.alter(&format!("DROP COLUMN {}", quote_ident(&x.name)));
-            Some(t.draft(sql).absent())
+            Some(t.blocked(t.draft(sql).absent()))
         })
         .collect()
 }
@@ -193,7 +193,7 @@ fn retype(
     (drop_default.into_iter())
         .chain([retyped])
         .chain(set_default)
-        .map(|d| d.in_bundle(&key))
+        .map(|d| t.blocked(d.in_bundle(&key)))
         .collect()
 }
 
@@ -355,7 +355,7 @@ fn recreate(t: &Table, y: &PgColumn) -> Vec<Draft> {
     ([drop, add].into_iter())
         .chain(indexes)
         .chain(constraints)
-        .map(|sql| t.draft(sql).in_bundle(&key))
+        .map(|sql| t.blocked(t.draft(sql).in_bundle(&key)))
         .collect()
 }
 
