@@ -305,6 +305,10 @@ fn legitimate_column_fragments_stay_executable() {
         "integer DEFAULT NULL::integer",
         "integer GENERATED ALWAYS AS ((a + b)) STORED",
         "integer CONSTRAINT \"t_c_not_null\" NOT NULL DEFAULT 0",
+        // 6차: 비예약어 EXCLUDE·GENERATED (한정 이름, 생성식의 컬럼 이름)
+        "s.exclude DEFAULT s.exclude()",
+        "boolean GENERATED ALWAYS AS (generated) STORED",
+        "integer GENERATED ALWAYS AS (CASE\n    WHEN exclude THEN 1\n    ELSE 0\nEND) STORED",
     ] {
         let target = t(Some(c));
         let add = generate_pg_ddl(&diff_pg_schemas(&t(None), &target, &[]));

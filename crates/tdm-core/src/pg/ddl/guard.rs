@@ -45,7 +45,7 @@ const FLAG_OPTIONS: [&[&str]; 4] = [
 /// R3: identity 종류를 바꾸는 동작 (`SET` 뒤)
 const IDENTITY_KINDS: [&[&str]; 2] = [&["GENERATED", "ALWAYS"], &["GENERATED", "BY", "DEFAULT"]];
 /// R4: 컬럼 정의에 올 수 없는 제약 낱말. 생성기는 컬럼 줄에 제약을 쓰지 않는다 — PG18 의 `CONSTRAINT "n" NOT NULL` 만 쓴다
-const COLUMN_CONSTRAINTS: [&str; 5] = ["REFERENCES", "CHECK", "PRIMARY", "UNIQUE", "EXCLUDE"];
+const COLUMN_CONSTRAINTS: [&str; 4] = ["REFERENCES", "CHECK", "PRIMARY", "UNIQUE"];
 
 pub(super) fn finish(drafts: Vec<Draft>, diff: &PgSchemaDiff) -> Vec<Statement> {
     let checked: Vec<Draft> = (hold_rename_conflicts(drafts, &diff.ignored_renames).into_iter())
@@ -267,10 +267,18 @@ fn columns_ok(p: &[Piece]) -> bool {
     added.all(|column| column_ok(column, 0)) && entries.all(|column| column_ok(column, 1))
 }
 
-/// 컬럼 정의 조각의 그 깊이 낱말에 제약이 없다 (이름 있는 `CONSTRAINT "n" NOT NULL` 만 된다)
+/// 컬럼 정의 조각의 그 깊이 낱말에 제약이 없다 (이름 있는 `CONSTRAINT "n" NOT NULL` 만 된다). 한정 이름의 `.` 뒤 낱말은
+/// 이름이다 — 파서와 같이 `.` 앞이 이름이나 `)`·`]` 일 때만이다 (숫자 뒤 `.` 은 숫자 상수 `1.` 의 끝이다)
 fn column_ok(column: &[Piece], depth: usize) -> bool {
+    let named = |x: &Piece| {
+        matches!(x.kind, TokenKind::Word | TokenKind::QuotedIdent) || x.punct(")") || x.punct("]")
+    };
+    let qualified = |i: usize| {
+        i.checked_sub(2)
+            .is_some_and(|k| column[k + 1].punct(".") && named(&column[k]))
+    };
     (0..column.len())
-        .filter(|&i| column[i].depth == depth)
+        .filter(|&i| column[i].depth == depth && !qualified(i))
         .all(|i| {
             let named_not_null = (column.get(i + 1))
                 .is_some_and(|x| x.kind == TokenKind::QuotedIdent)
@@ -534,7 +542,10 @@ mod tests {
             "\"c\" integer DEFAULT 1 REFERENCES s.u ON DELETE CASCADE",
             "\"c\" integer DEFAULT 1 PRIMARY KEY",
             "\"c\" integer DEFAULT 1 UNIQUE",
-            "\"c\" integer exclude",
+            // 6차: 숫자 뒤 `.` 은 한정 이름이 아니다
+            "\"c\" integer DEFAULT 1. references s.u on delete cascade",
+            "\"c\" integer DEFAULT 1./**/unique",
+            "\"c\" integer DEFAULT 1.check (false)",
             "\"c\" integer CONSTRAINT \"k\" CHECK (false)",
             "\"c\" integer CONSTRAINT \"k\" DEFAULT 1",
             "\"c\" integer CONSTRAINT k NOT NULL",
@@ -565,6 +576,10 @@ mod tests {
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"total\" integer GENERATED ALWAYS AS (((a + b) + c)) STORED",
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" boolean DEFAULT NOT false",
             "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.cascade",
+            // 6차: EXCLUDE 는 컬럼 제약이 아니고, 한정 이름의 `.` 뒤 낱말은 이름이다
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.exclude DEFAULT s.exclude()",
+            "ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" s.check DEFAULT (x).unique",
+            "CREATE TABLE \"s\".\"t\" (\n    \"c\" s.references DEFAULT \"s\".primary(1)\n)",
             "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_fk\" FOREIGN KEY (a) REFERENCES s.u(id) ON DELETE CASCADE",
             "ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_c\" CHECK ((a > 0))",
             "CREATE TABLE \"s\".\"t\" (\n    \"id\" integer CONSTRAINT \"nn_id\" NOT NULL,\n    \"a\" integer DEFAULT 0,\n    CONSTRAINT \"t_pkey\" PRIMARY KEY (id),\n    CONSTRAINT \"t_a_check\" CHECK ((a > 0)),\n    CONSTRAINT \"t_a_key\" UNIQUE (a)\n)",

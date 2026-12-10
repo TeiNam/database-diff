@@ -84,7 +84,7 @@ fn column_fragments_cannot_add_clauses() {
         "\"c\" integer DEFAULT 1 CHECK (false)",
         "\"c\" integer DEFAULT 1 CONSTRAINT \"k\" UNIQUE",
         "\"c\" integer DEFAULT 1 PRIMARY KEY",
-        "\"c\" integer DEFAULT 1 GENERATED ALWAYS AS IDENTITY",
+        // `DEFAULT 1 GENERATED …` 는 PG 오류다(기본값과 identity·생성식은 함께 쓸 수 없다) — 6차부터 GENERATED 는 보지 않는다
         // 6차: 숫자 뒤 `.` 은 숫자 상수(`1.`)의 끝이라 그 뒤 낱말은 이름이 아니다
         "\"c\" integer DEFAULT 1. references s.u on delete cascade",
         "\"c\" integer DEFAULT 1.check (false)",
@@ -177,6 +177,9 @@ fn legitimate_column_fragments_stay_readable() {
         ("text", Some("('a'::text || 'b'::text)")),
         ("text", Some("'a'::text COLLATE \"C\"")),
         ("text", Some("'references, check'::text")),
+        // 6차: 비예약어 EXCLUDE·GENERATED 는 한정 이름 뒤나 기본값에 인용 없이 온다
+        ("s.exclude", Some("s.exclude()")),
+        ("s.generated", Some("s.generated()")),
     ] {
         let line = match default {
             Some(d) => format!("\"c\" {data_type} DEFAULT {d}"),
@@ -190,11 +193,15 @@ fn legitimate_column_fragments_stay_readable() {
             (data_type, default)
         );
     }
-    let parsed = table(
+    // 6차: pg_get_expr 는 비예약어 컬럼 이름 generated·exclude 를 인용 없이 낸다 (CASE 는 여러 줄이다)
+    for line in [
         "\"c\" integer GENERATED ALWAYS AS (((a + 1) * 2)) STORED",
-        "",
-    );
-    assert!(parsed.warnings.is_empty(), "{:?}", codes(&parsed));
+        "\"generated\" boolean,\n    \"g\" boolean GENERATED ALWAYS AS (generated) STORED",
+        "\"exclude\" boolean,\n    \"g\" integer GENERATED ALWAYS AS (CASE\n    WHEN exclude THEN 1\n    ELSE 0\nEND) STORED",
+    ] {
+        let parsed = table(line, "");
+        assert!(parsed.warnings.is_empty(), "{line}: {:?}", codes(&parsed));
+    }
     let deferred = "/* Foreign Keys */\nALTER TABLE \"s\".\"t\" ALTER COLUMN \"c\" SET DEFAULT nextval('s.q'::regclass);\n\n";
     let parsed = table("\"c\" bigint", deferred);
     assert!(parsed.warnings.is_empty(), "{:?}", codes(&parsed));

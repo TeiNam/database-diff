@@ -463,16 +463,11 @@ pub(super) const TYPE_CLAUSES: [&str; 14] = [
     "CASCADE",
 ];
 
-/// 기본값·생성식 글에 올 수 없는 낱말: 컬럼 제약의 머리. NOT·NULL·COLLATE 는 식에 쓰인다(`NOT false`, `NULL::integer`)
-pub(super) const EXPR_CLAUSES: [&str; 7] = [
-    "REFERENCES",
-    "CHECK",
-    "CONSTRAINT",
-    "PRIMARY",
-    "UNIQUE",
-    "EXCLUDE",
-    "GENERATED",
-];
+/// 기본값·생성식 글에 올 수 없는 낱말: 컬럼 제약의 머리. NOT·NULL·COLLATE 는 식에 쓰인다(`NOT false`, `NULL::integer`).
+/// 비예약어 EXCLUDE·GENERATED 는 pg_get_expr 가 컬럼 이름으로 인용 없이 내고, 그것만으로는 `,`·`)` 없이 절을 열지 못한다
+/// (EXCLUDE 는 컬럼 제약이 아니고, 기본값 뒤 GENERATED 는 PG 오류다)
+pub(super) const EXPR_CLAUSES: [&str; 5] =
+    ["REFERENCES", "CHECK", "CONSTRAINT", "PRIMARY", "UNIQUE"];
 
 /// 기본값·생성식 글. 절을 더하면 None — 그 테이블은 읽지 못한 테이블이다
 fn expression(s: &str) -> Option<&str> {
