@@ -151,7 +151,8 @@ fn crafted_dump_clauses_never_execute() {
 }
 
 /// 최종 리뷰 B-C1 (5차): 꾸민 원문의 컬럼 타입·기본값·생성식 글(미룬 기본값 포함)이 제약·절을 더하면 그 테이블은 읽지 못한
-/// 테이블이다 — 컬럼 더하기(있는 테이블)와 새 테이블 어느 쪽에서도 그 테이블 문장은 모두 수동이고 끼운 글이 실행 문장에 없다
+/// 테이블이다 — 컬럼 더하기(있는 테이블)·새 테이블·기본값 바꾸기 어느 쪽에서도 그 테이블 문장은 모두 수동이고 끼운 글이 실행
+/// 문장에 없다. 6차: 숫자 뒤 `.`(`1. references …`)도 같다
 #[test]
 fn crafted_column_fragments_never_execute() {
     let u = "/* Table : u */\nCREATE TABLE \"s\".\"u\" (\n    \"id\" integer NOT NULL,\n    CONSTRAINT \"u_pkey\" PRIMARY KEY (id)\n);\n\n\n";
@@ -162,7 +163,12 @@ fn crafted_column_fragments_never_execute() {
         )
     };
     let foreign_keys = |sql: &str| format!("/* Foreign Keys */\n{sql}\n\n");
-    let bases = [dump(&t("bigint", None, "")), dump(u)];
+    // BASE: c 가 없다(ADD COLUMN) · t 가 없다(CREATE TABLE) · c 가 기본값 없이 있다(SET DEFAULT)
+    let bases = [
+        dump(&t("bigint", None, "")),
+        dump(u),
+        dump(&t("bigint", Some("integer"), "")),
+    ];
     let crafted = [
         (
             t(
@@ -218,6 +224,45 @@ fn crafted_column_fragments_never_execute() {
             "drop column \"a\"",
         ),
         (t("integer using null", None, ""), "using null"),
+        // 6차: 숫자 뒤 `.` 은 숫자 상수 `1.` 의 끝이다 (컬럼 기본값과 미룬 기본값)
+        (
+            t(
+                "bigint",
+                Some("integer DEFAULT 1. references s.u on delete cascade"),
+                "",
+            ),
+            "references s.u",
+        ),
+        (
+            t("bigint", Some("integer DEFAULT 1.check (false)"), ""),
+            "check (false)",
+        ),
+        (
+            t("bigint", Some("integer DEFAULT 1./**/unique"), ""),
+            "unique",
+        ),
+        (
+            t("bigint", Some("integer DEFAULT 1. primary key"), ""),
+            "primary key",
+        ),
+        (
+            t("bigint", Some("integer DEFAULT .5 check (true)"), ""),
+            "check (true)",
+        ),
+        (
+            t("bigint", Some("integer DEFAULT 1e5 references s.u"), ""),
+            "references s.u",
+        ),
+        (
+            t(
+                "bigint",
+                Some("integer"),
+                &foreign_keys(
+                    "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"c\" SET DEFAULT 1. references s.u on delete cascade;",
+                ),
+            ),
+            "references s.u",
+        ),
     ];
     for (text, injected) in crafted {
         let parsed = parse_pg_dump(&format!("{HEAD}{text}{TRAILER}"));

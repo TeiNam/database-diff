@@ -480,10 +480,12 @@ fn expression(s: &str) -> Option<&str> {
 }
 
 /// 컬럼 정의 조각(타입·기본값·생성식 글)이 괄호·인용 밖에서 `words` 낱말(대소문자 무시)이나 `,` 를 쓰거나 괄호가 맞지 않는다 —
-/// 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 한정 이름의 `.` 뒤 낱말은 이름이다
+/// 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 한정 이름의 `.` 뒤 낱말은 이름이다.
+/// 그 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다 — PG 는 `1.` 을 숫자 상수로 읽어 뒤 낱말이 키워드다
 pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
     let mut depth = 0usize;
     let mut after_dot = false;
+    let mut after_name = false;
     for t in tokens(s) {
         let piece = &s[t.start..t.end];
         match t.kind {
@@ -503,7 +505,9 @@ pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
             }
             _ => {}
         }
-        after_dot = piece == ".";
+        after_dot = piece == "." && after_name;
+        after_name = matches!(t.kind, TokenKind::Word | TokenKind::QuotedIdent)
+            || (t.kind == TokenKind::Punct && matches!(piece, ")" | "]"));
     }
     depth != 0
 }

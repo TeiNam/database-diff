@@ -85,14 +85,23 @@ fn column_fragments_cannot_add_clauses() {
         "\"c\" integer DEFAULT 1 CONSTRAINT \"k\" UNIQUE",
         "\"c\" integer DEFAULT 1 PRIMARY KEY",
         "\"c\" integer DEFAULT 1 GENERATED ALWAYS AS IDENTITY",
+        // 6차: 숫자 뒤 `.` 은 숫자 상수(`1.`)의 끝이라 그 뒤 낱말은 이름이 아니다
+        "\"c\" integer DEFAULT 1. references s.u on delete cascade",
+        "\"c\" integer DEFAULT 1.check (false)",
+        "\"c\" integer DEFAULT 1./**/unique",
+        "\"c\" integer DEFAULT 1. primary key",
+        "\"c\" integer DEFAULT .5 check (true)",
+        "\"c\" integer DEFAULT 1e5 references s.u",
         // 생성식 글: 괄호 안 글의 맨 위
         "\"c\" integer GENERATED ALWAYS AS (a REFERENCES s.u) STORED",
         "\"c\" integer GENERATED ALWAYS AS (a check (false)) STORED",
         "\"c\" integer GENERATED ALWAYS AS (a, b) STORED",
+        "\"c\" integer GENERATED ALWAYS AS (1. check (false)) STORED",
     ] {
         assert_unread(&table(line, ""), line);
     }
     for sql in [
+        "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1. references s.u on delete cascade;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1 REFERENCES s.u ON DELETE CASCADE;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1 UNIQUE;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";",
@@ -114,6 +123,23 @@ fn column_fragments_cannot_add_clauses() {
         );
         assert!(
             relation::adds_clause(text, &relation::EXPR_CLAUSES),
+            "{text}"
+        );
+    }
+    // 한정 이름의 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다
+    for (text, adds) in [
+        ("s.check", false),
+        ("\"s\" . check", false),
+        ("(x).check", false),
+        ("x[1].check", false),
+        ("1.check", true),
+        ("1. check", true),
+        ("1./**/check", true),
+        ("'a'.check", true),
+    ] {
+        assert_eq!(
+            relation::adds_clause(text, &relation::EXPR_CLAUSES),
+            adds,
             "{text}"
         );
     }
