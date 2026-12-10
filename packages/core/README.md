@@ -2,7 +2,7 @@
 
 English | [한국어](README.ko.md)
 
-A package that reads td-export dumps (`.sql`, `.md`) into a schema model, compares two versions, and generates the MySQL 8.0/8.4 DDL that turns BASE into TARGET. The implementation is the Rust core (`crates/tdm-core`), built to WebAssembly by `npm run build:wasm` and embedded in the package. The TypeScript side holds the types, constants, error classes, and wrappers that pass the arguments to it as JSON. It has no runtime dependencies and does not use `node:` modules, so it runs on both the server and in the browser; a browser that blocks WebAssembly (a Content-Security-Policy without `'wasm-unsafe-eval'`, or WebAssembly turned off) cannot load it. The app only displays the generated DDL and lets you copy it; it never executes it.
+A package that reads td-export dumps (`.sql`, `.md`) into a schema model, compares two versions, and generates the MySQL 8.0/8.4 DDL that turns BASE into TARGET. PostgreSQL dumps (`.sql`) go through the `pg*` functions below, with their own model and diff types. The implementation is the Rust core (`crates/tdm-core`), built to WebAssembly by `npm run build:wasm` and embedded in the package. The TypeScript side holds the types, constants, error classes, and wrappers that pass the arguments to it as JSON. It has no runtime dependencies and does not use `node:` modules, so it runs on both the server and in the browser; a browser that blocks WebAssembly (a Content-Security-Policy without `'wasm-unsafe-eval'`, or WebAssembly turned off) cannot load it. The app only displays the generated DDL and lets you copy it; it never executes it.
 
 ## Public API
 
@@ -16,8 +16,13 @@ A package that reads td-export dumps (`.sql`, `.md`) into a schema model, compar
 | `renderDdl(stmts, partial?)` | `Statement[]` → string | Adds a header comment per object, `notes`, and the trailing `;` on each statement |
 | `applyScript(base, script, { schemaName, defaults? })` | Model + ALTER script → `ApplyResult` | Applies the script to a copy of the model the way MySQL 8.0/8.4 would, and stops at the first statement it cannot apply (no partial result). Success is `{ ok: true, model, applied, renames, defaults }`: the new model, the statement count, the BASE → result renames, and the Schema defaults used. Failure is `{ ok: false, error }`, where `error` has `index` (1-based; 0 when no single statement is at fault), `line`, `statement` (first 500 characters), and `reason`. Use a model parsed from a SQL dump |
 | `printSqlDump(model)` | Model → SQL dump string | Prints a td-export 0.1.52 format dump meant to read back into the same model with `parseSqlDump`. That round trip is a design property, not a guarantee: objects that did not round-trip in the source dump (unparsable ones, or ones kept with `rawDdl`) stay as they are, and the server compares the re-read model with the result before saving. Throws `ApplyFailure` for a model it cannot print safely (for example a Schema name containing `*/`) |
+| `pgParseDump(text)` | PostgreSQL SQL dump → `{ model, warnings, … }` | Reads a td-export PostgreSQL `.sql` into a `PgSchemaModel` (`dialect: 'postgresql'`) |
+| `pgPrintModel(model)` | `PgSchemaModel` → `Record<string, string>` | Prints every object once, keyed by `pgObjectKey(kind, name)` |
+| `pgObjectKey(kind, name)` | kind + name → string | The key of an object in the `pgPrintModel` result (names are case-sensitive) |
+| `pgDiffSchemas(base, target, renames?)` | Two PostgreSQL models → `PgSchemaDiff` | Changes per object kind (tables, views, routines, sequences, types, extensions), with `dialect: 'postgresql'` |
+| `pgGenerateDdl(diff)` | `PgSchemaDiff` → `Statement[]` | Generates the PostgreSQL statements; render them with `renderDdl` |
 
-In a parse warning (`ParseWarning`), `code` is `'parse-error'` (parsing failed) or `'round-trip'` (the re-printed output differs from the original), and `kind` is `'table'` or `'view'`.
+In a parse warning (`ParseWarning`), `code` is `'parse-error'` (parsing failed) or `'round-trip'` (the re-printed output differs from the original), and `kind` is `'table'`, `'view'`, or, for PostgreSQL, `'sequence'`, `'type'`, or `'extension'`. `suggestTarget` also returns the file's `dialect`.
 
 For `applyScript`, `schemaName` is the Schema being edited (names qualified with another Schema are rejected), and `defaults` is `{ charset?, collation? }`, the Schema's default character set and collation, which a dump does not record. Omitted values come from `MYSQL_DEFAULTS` (`utf8mb4` / `utf8mb4_0900_ai_ci`), and giving only one of the two derives the other. A statement outside the supported scope fails with a `reason` that ends with a hint to re-export with td-export; the scope is in the [design document](../../docs/superpowers/specs/2026-10-13-alter-apply-design.md) (Korean).
 
@@ -61,6 +66,7 @@ Run `npm run build:wasm` from the repository root first: it builds the Rust core
 npm test -w @tdm/core        # unit and golden tests
 npm run typecheck -w @tdm/core   # typecheck: whole package + src only (types: [], no node: imports)
 npm run test:mysql -w @tdm/core  # verify base + generated DDL = target on real MySQL 8.0/8.4 containers
+TD_EXPORT=/path/to/td-export npm run test:pg -w @tdm/core  # the same on PostgreSQL 13/17/18 containers
 docker compose -f packages/core/docker-compose.test.yml down   # clean up containers
 ```
 
@@ -72,5 +78,7 @@ docker tag public.ecr.aws/docker/library/mysql:8.0 mysql:8.0
 docker pull public.ecr.aws/docker/library/mysql:8.4
 docker tag public.ecr.aws/docker/library/mysql:8.4 mysql:8.4
 ```
+
+`test:pg` starts `postgres` 13, 17, and 18 from the same compose file (ports 55613, 55617, 55618; override with `PG13_PORT`, `PG17_PORT`, `PG18_PORT`), bound to `127.0.0.1` only, password `test`. It needs Docker and the td-export 0.1.59 binary (the release the sample files and CI use): set `TD_EXPORT=/path/to/td-export`, or leave it unset to use `td-export` from `PATH`. A missing binary fails with a message that names `TD_EXPORT`. Without `PG_IT=1` the PostgreSQL tests are skipped, so `npm test -w @tdm/core` never needs Docker. The `docker compose … down` above removes these containers too.
 
 Golden scenarios live in `test/fixtures/scenarios/<name>/` (base.sql, target.sql, expected.sql). Registering one in `SCENARIOS` in `test/helpers.ts` runs it in both the golden test and the real MySQL test. MD TARGET scenarios (`test/fixtures/scenarios-md/`) are not executable round trips, so register them separately in `MD_SCENARIOS`; they run only in the golden test.

@@ -84,10 +84,11 @@ A migration mapping belongs to a Schema pair (As-Is → To-Be). Uploading again 
 ### PostgreSQL
 
 - JSON responses carry `"dialect": "postgresql"` only for PostgreSQL: on the Database objects of `GET /tree`, on `VersionMeta`, and on `diff`, `baseModel`, and `targetModel` of `GET /diff`. MySQL responses have no `dialect` key and are unchanged.
-- The dialect of a Database is decided by its first upload and cannot be changed (`PATCH /databases/:id` does not accept it). `.tdm` export and import carry it.
+- The dialect of a Database is decided by its first upload and cannot be changed (`PATCH /databases/:id` does not accept it). `POST /databases` takes an optional `dialect` (`mysql` by default): a Database created through the API without it is MySQL, so a PostgreSQL upload to it is rejected. `.tdm` export and import carry the dialect; a `.tdm` file exported before PostgreSQL support is imported as MySQL.
+- Upload rejections are not an HTTP error: `POST /uploads` answers 200 with `{ status: 'error', message }` per file. The messages are:
+  - `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`; `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`; rejected PostgreSQL files (`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 or earlier).
 - New 400 responses:
-  - `POST /uploads`: `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`; `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`; rejected PostgreSQL files (`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 or earlier).
-  - `GET /diff`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`; `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
+  - `GET /diff` and `PUT /diff/renames`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`; `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
   - `POST /versions/:id/alter` and `GET /versions/:id/alter-defaults`: `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`.
   - `POST /migrations` and `GET /migration-flow?base=&target=`: `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`.
 - A PostgreSQL TARGET without the `/* PostgreSQL database dump complete */` trailer is not complete: drop statements for absent objects are returned as `[수동 확인 필요]` comments.

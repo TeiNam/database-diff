@@ -45,23 +45,29 @@ See [table-define-exporter](https://github.com/TeiNam/table-define-exporter) for
 
 ## PostgreSQL
 
-PostgreSQL schemas are stored, compared, and turned into DDL like MySQL ones. The MySQL behavior and responses do not change.
+PostgreSQL schemas are stored, compared, and turned into DDL like MySQL ones. The MySQL behavior and responses do not change. A Database is one PostgreSQL database (`endpoint:port/database`); its Schemas are that database's schemas.
 
 | Item | Details |
 |---|---|
-| Export | td-export 0.1.54+ writes PostgreSQL `.sql` (one file per schema). Output from 0.1.53 or earlier is rejected: re-export with 0.1.54 or later |
+| Export | td-export 0.1.54+ writes PostgreSQL `.sql` (one file per schema). PostgreSQL output from 0.1.37–0.1.53 is rejected with the reason (re-export with 0.1.54 or later). Older PostgreSQL output is not recognized as PostgreSQL and is read as a MySQL definition |
 | Files accepted | The schema `.sql` only. A PostgreSQL `.md` (no CHECK, types, sequences, functions, partitions) and `.cross-schema-fk.sql` are rejected with the reason |
 | Objects compared | Tables (partitioned, partitions, foreign tables), columns, constraints (PK, UNIQUE, CHECK, EXCLUDE, FK), indexes, comments, views, materialized views, functions, procedures, sequences, types (enum, domain, composite, range), extensions. DDL for the reverse direction and for table, column, and index renames is generated as for MySQL. CI runs the generated DDL on real PostgreSQL 13, 17, and 18 |
 | Database and Schema | The dialect is set by the first upload to a Database and cannot change; uploading the other kind to it is rejected. A Schema name must equal the schema name in the file's `/* Database : x */` header, because definitions embed it. Suggested name: `schema(endpoint_port@database).sql` → Database `endpoint:port/database`. Comparison is only between versions of the same dialect and the same schema name |
-| Completeness | Drop statements for objects absent from TARGET are runnable SQL only when TARGET ends with `/* PostgreSQL database dump complete */`, written by a td-export release that writes the trailer. Files without it (td-export 0.1.54 and later releases that lack it) get those DROP statements as `[수동 확인 필요]` (manual check needed) comments, with a note to re-export. A truncated dump is never treated as complete |
+| Completeness | Drop statements for objects absent from TARGET are runnable SQL only when TARGET ends with `/* PostgreSQL database dump complete */`, written by a td-export release that writes the trailer. td-export 0.1.54–0.1.59 do not write it, so with those releases the DROP of an absent object is always a `[수동 확인 필요]` (manual check needed) comment with a note to re-export; re-exporting with a td-export release that writes the trailer turns it into SQL. A truncated dump is never treated as complete |
 | Not compared | Foreign keys to another schema and defaults that use another schema's identity sequence (`.cross-schema-fk.sql`); column order (PostgreSQL cannot reorder columns, a new column is added at the end); what td-export does not output: triggers, RLS policies, privileges and OWNER, aggregates, operators, casts, UNLOGGED, storage parameters, TABLESPACE, INHERITS, sequence current values, extension VERSION, comments on non-relation objects. Dependencies across schemas are not checked: DDL that changes a column another schema's view uses stops with a PostgreSQL error |
-| Manual check | Statements that cannot be generated safely stay as `[수동 확인 필요]` comments with the reason: removing or reordering enum values, domain, composite, or range changes, serial ↔ identity, partition key changes, table kind changes, foreign table server or options, DROPs without a complete TARGET |
+| Manual check | Statements that cannot be generated safely stay as `[수동 확인 필요]` comments with the reason: removing or reordering enum values; changing a domain-based type, a composite attribute, or a range definition; serial ↔ identity; partition key changes; switching between ordinary, partitioned, and foreign tables (the table's other statements become manual too); foreign table server or options; changing an extension's schema, and dropping an extension (always manual); PG18 `NOT NULL … NO INHERIT` changes; turning an ordinary column into a generated one, or changing the type of a column a generated column uses; DROPs of absent objects when TARGET is not proven complete, and the statements that must be dropped and re-created with them (replacing a renamed PK, changing or dropping a column a dropped view reads); statements of a table whose rename mapping conflicts or is ignored; statements containing text that cannot be run safely (a `\` outside quotes, several statements, control characters) and every statement tied to them |
+| Notes on runnable SQL | Function and procedure statements are preceded by `SET check_function_bodies = false;`, and statements with a `\` inside `'…'` by `SET standard_conforming_strings = on;`. A type change gets no `USING` (a note says to add one when there is no automatic cast), and a note warns that reducing `numeric` scale or time precision rounds values. Adding a NOT NULL column without a DEFAULT fails when rows exist (noted). Dropping and re-creating a view or function resets its privileges (GRANT, EXECUTE) because td-export does not output them (noted). A materialized view is created and then refreshed by a separate `REFRESH MATERIALIZED VIEW` statement |
 | MySQL only | Apply ALTER scripts and the DMS migration mapping and Migration tab. Comparing a MySQL version with a PostgreSQL version is not supported |
 
-Errors the server returns (400) for these cases:
+An upload that is rejected (the messages below, and the unsupported PostgreSQL files) is not an HTTP error: `POST /uploads` answers 200 with `{ status: 'error', message }` for that file. The server answers 400 for the rest.
+
+Upload rejection messages:
 
 - `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`
 - `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`
+
+400 errors:
+
 - `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`
 - `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`
 - `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`
@@ -243,6 +249,9 @@ npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). The scrip
 cargo test --workspace            # Rust tests: core, and the server with its golden comparisons against 0.1.x (CI also runs cargo fmt --check and cargo clippy)
 npm run test:mysql -w @tdm/core   # applies generated DDL and ALTER-apply scripts on MySQL 8.0/8.4 containers (requires Docker)
                                   #   (override ports with MYSQL80_PORT / MYSQL84_PORT, default 33080 / 33084)
+TD_EXPORT=/path/to/td-export npm run test:pg -w @tdm/core   # applies generated DDL on PostgreSQL 13/17/18 containers
+                                  #   (requires Docker and the td-export 0.1.59 binary, via TD_EXPORT or PATH; skipped without PG_IT=1)
+                                  #   (override ports with PG13_PORT / PG17_PORT / PG18_PORT, default 55613 / 55617 / 55618; bound to 127.0.0.1)
 ```
 
 ## CI
