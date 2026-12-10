@@ -357,3 +357,40 @@ fn number_glued_to_a_name_is_unsafe() {
         assert!(!has_unsafe_form(text), "{text}");
     }
 }
+
+/// 9차: psql 은 괄호 깊이와 루틴 문장의 begin 셈(14+)이 0 일 때만 `;` 에서 끊는다. 남는 `;` 와 지나친 `)` 를 찾는다.
+/// 인용·주석·달러 인용 안, 괄호 안, 루틴이 아닌 문장의 이름은 세지 않는다
+#[test]
+fn psql_keeps_statements_open() {
+    let routine = |rest: &str| format!("CREATE OR REPLACE FUNCTION s.f() RETURNS integer {rest};");
+    for text in [
+        "SELECT (1;".to_owned(),
+        "SELECT 1);".to_owned(),
+        "SELECT (1));(".to_owned(),
+        routine("LANGUAGE sql SET search_path TO begin AS $f$ SELECT 1 $f$"),
+        "CREATE OR REPLACE FUNCTION s.begin() RETURNS integer LANGUAGE sql AS $f$ SELECT 1 $f$;"
+            .to_owned(),
+        "CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END;".to_owned(),
+        "create procedure p() Begin ;".to_owned(),
+        routine("SET a TO begin, case AS $f$ $f$ end"),
+        "SET check_function_bodies = false;\nCREATE OR REPLACE PROCEDURE s.p() SET a TO begin;"
+            .to_owned(),
+    ] {
+        assert!(psql_holds_open(&text), "{text}");
+    }
+    for text in [
+        "SELECT (1), a[1:2], ']' AS \"(\";".to_owned(),
+        "SELECT ')' /* ( */ -- (\n;".to_owned(),
+        routine("LANGUAGE plpgsql AS $function$ BEGIN RETURN 1; END $function$"),
+        routine("LANGUAGE sql AS 'BEGIN'"),
+        routine("LANGUAGE sql RETURN CASE WHEN true THEN 1 END"),
+        "CREATE OR REPLACE FUNCTION s.f(begin integer) RETURNS TABLE(case integer) LANGUAGE sql AS $$ $$;".to_owned(),
+        "CREATE OR REPLACE FUNCTION s.\"begin\"() RETURNS integer LANGUAGE sql AS $$ $$;".to_owned(),
+        "CREATE OR REPLACE FUNCTION s.f() RETURNS integer LANGUAGE sql SET a TO begin_x AS $$ $$;".to_owned(),
+        "CREATE VIEW \"s\".\"v\" AS SELECT 1 AS begin;".to_owned(),
+        "COMMENT ON FUNCTION s.begin() IS 'x';".to_owned(),
+        "SET check_function_bodies = false;\nCREATE OR REPLACE FUNCTION s.f() SET a TO begin, x, end;".to_owned(),
+    ] {
+        assert!(!psql_holds_open(&text), "{text}");
+    }
+}

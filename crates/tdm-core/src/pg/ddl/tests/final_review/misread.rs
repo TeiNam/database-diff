@@ -1,5 +1,6 @@
 //! 최종 리뷰 B-C1 (8차): lexer 가 서버·psql 과 다르게 끊을 수 있는 꼴은 흉내 내지 않고 거부한다 — 문자열 이어 쓰기, 숫자에
-//! 붙은 이름 글자, psql 변수, psql 13 이 끊는 BEGIN ATOMIC 본문의 `;`. 어느 길에서도 끼운 글이 실행 문장이 되지 않는다
+//! 붙은 이름 글자, psql 변수, psql 13 이 끊는 BEGIN ATOMIC 본문의 `;`, psql 의 괄호 깊이·begin 셈이 남는 `;`(9차). 어느 길에서도
+//! 끼운 글이 실행 문장이 되지 않는다
 use super::*;
 use crate::parse_dump::ParseWarningCode;
 use crate::pg::ddl::guard::is_safe;
@@ -284,4 +285,57 @@ fn atomic_body_semicolons_never_execute() {
     );
     let s = generate_pg_ddl(&diff_pg_schemas(&dump(U), &dump(&text), &[]));
     assert!(executable(&s).is_empty(), "{s:#?}");
+}
+
+/// 9차: psql 은 괄호 깊이나 루틴 문장의 begin 셈(14+, ATOMIC 이 없어도 이름·옵션의 `begin` 을 센다)이 남은 `;` 에서 끊지 않고,
+/// 뒤의 머리 줄과 다음 문장을 한 질의로 붙여 옛 인코딩·설정으로 읽는다(13.23·17.12·18.7 UHC·SJIS 에서 끼운 DROP TABLE). 그 문장은
+/// 수동이고, 다음 문장은 머리와 함께 실행 문장이다. 이름이 `begin` 인 정상 함수도 수동이다(pg_get_functiondef 는 인용하지 않는다).
+/// 달러 인용 본문의 BEGIN·END 와 맞는 괄호는 된다
+#[test]
+fn statements_psql_keeps_open_never_execute() {
+    let routine = |name: &str, rest: &str| {
+        format!("CREATE OR REPLACE FUNCTION s.{name}()\n RETURNS integer\n{rest}$function$;\n")
+    };
+    let view = |name: &str, body: &str| {
+        format!("/* Table : {name} */\nCREATE VIEW \"s\".\"{name}\" AS\n SELECT {body};\n\n\n")
+    };
+    let t = "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"code\" text\n);\n";
+    let target = format!(
+        "/* Extensions, Types, Sequences & Functions */\n{}{}{}\n{}{}{}{t}COMMENT ON TABLE \"s\".\"t\" IS '고객';\n\n\n",
+        routine(
+            "f",
+            " LANGUAGE sql\n SET search_path TO begin\nAS $function$ SELECT 1 "
+        ),
+        routine("begin", " LANGUAGE sql\nAS $function$ SELECT 1 "),
+        routine(
+            "g",
+            " LANGUAGE plpgsql\nAS $function$\nBEGIN\n    RETURN 1;\nEND;\n"
+        ),
+        view("a", "(1"),
+        view("b", "(1) AS a, CASE WHEN true THEN 1 END AS begin"),
+        view("v", "'가' /* '; END; ) ; DROP TABLE victim; -- */ AS a"),
+    );
+    let s = generate_pg_ddl(&diff_pg_schemas(
+        &dump(&format!("{t}\n\n")),
+        &dump(&target),
+        &[],
+    ));
+    for held in ["FUNCTION s.f()", "FUNCTION s.begin()", "\"s\".\"a\" AS"] {
+        let st = find(&s, held);
+        assert!(
+            is_manual(st) && st.body.sql.contains("안전하게 실행할 수 없는"),
+            "{st:#?}"
+        );
+    }
+    let enc = "SET client_encoding = 'UTF8';\n";
+    assert!(
+        find(&s, "\"s\".\"v\" AS")
+            .body
+            .sql
+            .starts_with(&format!("{enc}CREATE VIEW"))
+    );
+    assert!(find(&s, "COMMENT ON TABLE").body.sql.starts_with(enc));
+    for ok in ["FUNCTION s.g()", "\"s\".\"b\" AS"] {
+        assert!(!find(&s, ok).body.comment, "{s:#?}");
+    }
 }

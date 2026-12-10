@@ -2,7 +2,7 @@
 //! 위치는 모두 바이트 단위이고, `tokens()` 는 입력의 모든 바이트를 빈틈없이 덮는다.
 //! 생성 DDL 의 안전 검사(`pg/ddl/guard.rs`)와 파서가 이 인용 경계에 기댄다 — 문자열·달러 인용·인용 식별자·주석의 범위를
 //! PG·psql 렉서와 같게 둔다. 같게 읽지 못하는 꼴(문자열 이어 쓰기, 숫자에 붙은 이름 글자)은 흉내 내지 않고
-//! `has_unsafe_form` 으로 거부한다. 바꿀 때는 가드 시험을 함께 본다
+//! `has_unsafe_form` 으로, psql 이 문장 끝으로 보지 않는 `;` 는 `psql_holds_open` 으로 찾아 거부한다. 바꿀 때는 가드 시험을 함께 본다
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
@@ -309,8 +309,9 @@ impl LineCounter {
 }
 
 /// `CREATE [OR REPLACE] FUNCTION|PROCEDURE` 문장의 SQL 표준 본문(`BEGIN ATOMIC … END`, PG14+) 깊이.
-/// psql 처럼 괄호 밖의 BEGIN·CASE·END 를 세되, 이름·본문의 `begin` 단어와 가르려고 ATOMIC 이 뒤따를 때만 연다.
-/// 깊이가 남아 있으면 `;` 가 문장을 끝내지 않는다
+/// 괄호 밖의 BEGIN·CASE·END 를 세되, 이름·본문의 `begin` 단어와 가르려고 ATOMIC 이 뒤따를 때만 연다(서버 문법과 같다).
+/// psql 14+ 는 ATOMIC 없이도 연다 — 그 차이는 `psql_holds_open` 이 찾아 가드가 거부한다. 깊이가 남아 있으면 `;` 가 문장을
+/// 끝내지 않는다
 #[derive(Default)]
 struct AtomicBody {
     /// 문장 앞 네 단어 (소문자)
@@ -321,14 +322,63 @@ struct AtomicBody {
     after_begin: bool,
 }
 
+/// 문장 앞 단어들(소문자)이 `CREATE [OR REPLACE] FUNCTION|PROCEDURE` 다 (psqlscan.l `psqlscan_is_create_routine`)
+fn is_routine_head(head: &[String]) -> bool {
+    let head: Vec<&str> = head.iter().map(String::as_str).collect();
+    matches!(
+        head.as_slice(),
+        ["create", "function" | "procedure", ..]
+            | ["create", "or", "replace", "function" | "procedure", ..]
+    )
+}
+
+/// psql 이 문장 끝으로 보지 않는 `;` 가 있다 (psqlscan.l, 14–18 같음). psql 은 괄호 깊이(인용·주석 밖 `(`·`)`, 대괄호는
+/// 세지 않는다)와 begin 셈이 0 일 때만 `;` 에서 끊는다. begin 셈은 괄호 밖 첫 단어들이 `CREATE [OR REPLACE] FUNCTION|PROCEDURE`
+/// 인 문장에서 괄호 밖 `begin` +1, begin 안의 `case` +1, `end` -1 이다 — ATOMIC 이 없어도, 이름·옵션의 `begin` 도 센다(13 은
+/// 세지 않는다). psql 은 `)` 로 0 아래로 내려가지 않으므로 지나친 `)` 도 이 꼴로 본다. 이 셈은 거부에만 쓴다: psql 은 그 `;` 뒤의
+/// 머리 줄과 다음 문장을 한 질의로 붙여 옛 인코딩·설정으로 읽는다
+pub fn psql_holds_open(text: &str) -> bool {
+    let (mut paren, mut begin) = (0usize, 0usize);
+    let mut head: Vec<String> = Vec::new();
+    for t in tokens(text) {
+        let piece = &text[t.start..t.end];
+        match t.kind {
+            TokenKind::Punct if piece == "(" => paren += 1,
+            TokenKind::Punct if piece == ")" => match paren.checked_sub(1) {
+                Some(p) => paren = p,
+                None => return true,
+            },
+            TokenKind::Punct if piece == ";" => {
+                if paren > 0 || begin > 0 {
+                    return true;
+                }
+                head.clear();
+            }
+            // psql 은 괄호 안 이름을 머리에도 셈에도 넣지 않는다 (psqlscan_track_identifier)
+            TokenKind::Word if paren == 0 => {
+                let word = piece.to_ascii_lowercase();
+                if head.len() < 4 {
+                    head.push(word.clone());
+                }
+                if !is_routine_head(&head) {
+                    continue;
+                }
+                match word.as_str() {
+                    "begin" => begin += 1,
+                    "case" if begin > 0 => begin += 1,
+                    "end" => begin = begin.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl AtomicBody {
     fn is_routine(&self) -> bool {
-        let head: Vec<&str> = self.head.iter().map(String::as_str).collect();
-        matches!(
-            head.as_slice(),
-            ["create", "function" | "procedure", ..]
-                | ["create", "or", "replace", "function" | "procedure", ..]
-        )
+        is_routine_head(&self.head)
     }
 
     fn feed(&mut self, kind: TokenKind, piece: &str) {
