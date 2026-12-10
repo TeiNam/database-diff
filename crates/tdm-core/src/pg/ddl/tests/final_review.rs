@@ -398,14 +398,29 @@ fn narrowing_scale_or_precision_warns_about_rounding() {
     }
 }
 
-/// 최종 리뷰 B-M6: identity 시퀀스 이름만 다르면(따로 만든 두 DB) 사유가 "읽지 못함" 이 아니라 이름이 다르다는 것이다
+/// 최종 리뷰 B-M6: identity 시퀀스 이름만 다르면(따로 만든 두 DB) 사유가 "읽지 못함" 이 아니라 이름이 다르다는 것이다.
+/// 한쪽에 시퀀스 글이 없으면(괄호 없는 identity) 이름을 모르므로 "읽지 못함" 이고 빈 이름 알림을 달지 않는다 (재리뷰 Minor 3)
 #[test]
 fn identity_sequence_rename_says_names_differ() {
-    let table = |seq: &str| {
+    let column = |identity: &str| {
         dump(&format!(
-            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" bigint NOT NULL GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"{seq}\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1)\n);\n\n\n"
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" bigint NOT NULL GENERATED ALWAYS AS IDENTITY{identity}\n);\n\n\n"
         ))
     };
+    let table = |seq: &str| {
+        column(&format!(
+            " (SEQUENCE NAME \"s\".\"{seq}\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1)"
+        ))
+    };
+    let s = generate_pg_ddl(&diff_pg_schemas(&column(""), &table("t_id_seq"), &[]));
+    let [st] = s.as_slice() else { panic!("{s:#?}") };
+    assert!(
+        (st.body.sql).contains("identity 시퀀스 이름·옵션 글을 읽지 못해"),
+        "{st:#?}"
+    );
+    let notes = st.body.notes.clone().unwrap_or_default();
+    assert!(!notes.iter().any(|n| n.starts_with("시퀀스")), "{notes:?}");
+
     let s = generate_pg_ddl(&diff_pg_schemas(
         &table("a_id_seq"),
         &table("t_id_seq"),

@@ -18,7 +18,7 @@ const NOT_NULL_ADD_NOTE: &str = "DEFAULT 없는 NOT NULL 컬럼은 행이 있는
 const NO_INHERIT_REASON: &str = "NOT NULL 의 NO INHERIT 변경은 자동으로 만들지 않습니다";
 const FDW_REASON: &str = "외부 테이블 컬럼 옵션 변경은 자동으로 만들지 않습니다";
 const SERIAL_REASON: &str = "serial(기본값 시퀀스) ↔ identity 전환은 자동으로 만들지 않습니다";
-const IDENTITY_REASON: &str = "identity 시퀀스 옵션 글을 읽지 못해 자동으로 만들지 않습니다";
+const IDENTITY_REASON: &str = "identity 시퀀스 이름·옵션 글을 읽지 못해 자동으로 만들지 않습니다";
 const IDENTITY_NAME_REASON: &str = "identity 시퀀스 이름이 BASE 와 다릅니다 — 이름(ALTER SEQUENCE … RENAME TO)과 종류·옵션 변경은 직접 맞추세요";
 const VIRTUAL_REASON: &str =
     "VIRTUAL 생성 컬럼을 일반 컬럼으로 바꾸면 값을 잃으므로 자동으로 만들지 않습니다";
@@ -350,9 +350,14 @@ fn identity(
         (None, Some(id)) => vec![t.draft(alter(&format!("ADD{}", identity_clause(id))))],
         (Some(_), None) => vec![t.draft(alter("DROP IDENTITY"))],
         (Some(a), Some(b)) if a.sequence_name != b.sequence_name => {
-            let name = |id: &PgIdentity| id.sequence_name.clone().unwrap_or_default();
-            let note = format!("시퀀스 {} → {}", name(a), name(b));
-            vec![hint(IDENTITY_NAME_REASON).notes(&[&note])]
+            match (&a.sequence_name, &b.sequence_name) {
+                (Some(from), Some(to)) => {
+                    let note = format!("시퀀스 {from} → {to}");
+                    vec![hint(IDENTITY_NAME_REASON).notes(&[&note])]
+                }
+                // 한쪽에 시퀀스 글이 없으면(괄호 없는 identity) 이름을 몰라 견줄 수 없다
+                _ => vec![hint(IDENTITY_REASON)],
+            }
         }
         (Some(a), Some(b)) => match identity_clauses(a, b) {
             Some(clauses) if clauses.is_empty() => vec![],
