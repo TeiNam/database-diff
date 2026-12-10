@@ -1,7 +1,7 @@
 //! FK 가 기대는 키 (§8.1-1·11): FK 정의가 참조하는 테이블·컬럼, 바뀌거나 없어질 PK·UNIQUE·유일 인덱스,
 //! 그 키를 참조해 먼저 지웠다가 마지막에 다시 더할 FK
 use super::order::ident;
-use super::table::{Table, index_signature};
+use super::table::{Table, index_signature, is_recreated};
 use super::{Ctx, Draft};
 use crate::ddl::Kind;
 use crate::diff::Op;
@@ -91,14 +91,13 @@ pub(super) struct ChangedKey {
 }
 
 pub(super) fn changed_keys(tables: &[Table]) -> Vec<ChangedKey> {
-    let changed = |op: Op| matches!(op, Op::Drop | Op::Modify);
     (tables.iter())
         .flat_map(|t| {
             let constraints = (t.d.constraints.iter())
-                .filter(|c| changed(c.op))
+                .filter(|c| matches!(c.op, Op::Drop | Op::Modify))
                 .filter_map(|c| c.from.as_ref());
             let indexes = (t.d.indexes.iter())
-                .filter(|c| changed(c.op))
+                .filter(|c| c.op == Op::Drop || is_recreated(c))
                 .filter_map(|c| c.from.as_ref());
             keys_of(constraints, indexes, &t.from.name)
                 .map(|columns| ChangedKey {

@@ -385,11 +385,20 @@ fn parent_index<'a>(table: &'a PgTable, child: &PgIndex) -> Option<&'a PgIndex> 
     (table.indexes.iter()).find(|p| p.table == of && index_signature(p) == index_signature(child))
 }
 
-/// 지우거나 다시 만드는 부모 인덱스에 붙은 하위 파티션 인덱스는 부모와 함께 움직인다
-fn follows_parent(t: &Table, child: &PgIndex, table: &PgTable) -> bool {
+/// 지우고 다시 만드는 인덱스: 정의가 바뀌었거나, 매핑으로 이름을 바꿨는데 정의(ON 대상·UNIQUE·`USING` 뒤 글)도 다르다.
+/// 이름은 4단계 RENAME 이 먼저 바꾸므로 8단계는 TARGET 이름으로 지운다
+pub(super) fn is_recreated(c: &Change<PgIndex>) -> bool {
+    c.op == Op::Modify || (c.op == Op::Rename && !c.fields.is_empty())
+}
+
+/// 지우거나 다시 만드는 부모 인덱스에 붙은 하위 파티션 인덱스는 부모와 함께 움직인다. `base` 면 BASE 쪽 이름으로 짝짓는다
+fn follows_parent(t: &Table, child: &PgIndex, base: bool) -> bool {
+    let table = if base { t.from } else { t.to };
     parent_index(table, child).is_some_and(|p| {
         (t.d.indexes.iter()).any(|c| {
-            matches!(c.op, Op::Drop | Op::Modify) && side(c).is_some_and(|x| x.name == p.name)
+            let named = if base { &c.from } else { &c.to };
+            (c.op == Op::Drop || is_recreated(c))
+                && named.as_ref().is_some_and(|x| x.name == p.name)
         })
     })
 }
@@ -397,17 +406,17 @@ fn follows_parent(t: &Table, child: &PgIndex, table: &PgTable) -> bool {
 fn index_drops(t: &Table) -> Vec<Draft> {
     let dropped = |name: &str| (t.d.partitions.iter()).any(|p| p.op == Op::Drop && p.name == name);
     (t.d.indexes.iter())
-        .filter(|c| matches!(c.op, Op::Drop | Op::Modify))
+        .filter(|c| c.op == Op::Drop || is_recreated(c))
         .filter_map(|c| {
             let x = c.from.as_ref()?;
             // 지울 하위 파티션의 인덱스와 부모에 붙은 인덱스는 함께 사라진다
-            if (c.op == Op::Drop && dropped(&x.table)) || follows_parent(t, x, t.from) {
+            if (c.op == Op::Drop && dropped(&x.table)) || follows_parent(t, x, true) {
                 return None;
             }
-            let d = t.draft(format!("DROP INDEX {}", t.ctx.name(&x.name)));
+            let d = t.draft(format!("DROP INDEX {}", t.ctx.name(&c.name)));
             Some(match c.op {
                 Op::Drop => d.absent(),
-                _ => d.in_bundle(&t.key("index", &x.name)),
+                _ => d.in_bundle(&t.key("index", &c.name)),
             })
         })
         .collect()
@@ -416,18 +425,18 @@ fn index_drops(t: &Table) -> Vec<Draft> {
 fn index_adds(t: &Table) -> Vec<Draft> {
     let added = |name: &str| (t.d.partitions.iter()).any(|p| p.op == Op::Add && p.name == name);
     (t.d.indexes.iter())
-        .filter(|c| matches!(c.op, Op::Add | Op::Modify))
+        .filter(|c| c.op == Op::Add || is_recreated(c))
         .filter_map(|c| {
             let y = c.to.as_ref()?;
             // 새 하위 파티션에는 PG 가 부모 인덱스를 따라 인덱스를 만든다
             let automatic = c.op == Op::Add && added(&y.table) && parent_index(t.to, y).is_some();
-            if automatic || (c.op == Op::Modify && follows_parent(t, y, t.to)) {
+            if automatic || (c.op != Op::Add && follows_parent(t, y, false)) {
                 return None;
             }
             let d = t.draft(y.def.clone());
             Some(match c.op {
-                Op::Modify => d.in_bundle(&t.key("index", &y.name)),
-                _ => d,
+                Op::Add => d,
+                _ => d.in_bundle(&t.key("index", &y.name)),
             })
         })
         .collect()

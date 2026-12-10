@@ -14,7 +14,7 @@ const ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../packages/core/test/fixtures/pg-scenarios"
 );
-const SCENARIO_COUNT: usize = 35;
+const SCENARIO_COUNT: usize = 36;
 const MANUAL_HEAD: &str = "-- [수동 확인 필요] ";
 
 fn read(name: &str, file: &str) -> Option<String> {
@@ -472,4 +472,16 @@ fn ignored_rename_mapping_holds_its_table() {
         );
         assert_eq!(u.body.notes.as_ref().map(Vec::len), Some(2), "{u:#?}");
     }
+}
+
+/// 최종 리뷰 B-I2: 매핑으로 이름을 바꾼 인덱스의 정의(열·UNIQUE)가 다르면 4단계 RENAME 뒤 8단계에서 새 이름으로 지우고
+/// TARGET 정의로 다시 만든다 (MySQL 과 같다). 지우기와 만들기는 한 묶음이다
+#[test]
+fn renamed_index_with_new_definition_is_recreated() {
+    let s = statements("index-rename-redefined");
+    assert!(position(&s, "RENAME TO \"ix_new\"") < position(&s, "DROP INDEX \"s\".\"ix_new\""));
+    assert!(position(&s, "DROP INDEX \"s\".\"ix_new\"") < position(&s, "CREATE INDEX ix_new"));
+    assert!(position(&s, "RENAME TO \"ux_b\"") < position(&s, "DROP INDEX \"s\".\"ux_b\""));
+    assert!(position(&s, "DROP INDEX \"s\".\"ux_b\"") < position(&s, "CREATE UNIQUE INDEX ux_b"));
+    assert!(executable(&s).len() == s.len(), "{s:#?}");
 }
