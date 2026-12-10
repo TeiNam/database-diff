@@ -207,6 +207,21 @@ mod tests {
         assert!(json.contains(r#""dialect":"postgresql""#), "{json}");
     }
 
+    /// 최종 리뷰 A-I1: 라벨에 `@` 가 든 MySQL Markdown 은 MySQL 제안 규칙 그대로이고 응답에 `dialect` 키가 없다
+    #[test]
+    fn mysql_markdown_with_at_label_stays_mysql() {
+        let md = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/core/test/fixtures/td-export-0152/shop.md"
+        ))
+        .unwrap();
+        let got = suggest_target("app(ops@prod).md", &md);
+        assert_eq!(got.dialect, None);
+        assert_eq!(got.database_name.as_deref(), Some("ops@prod"));
+        let json = serde_json::to_value(&got).unwrap();
+        assert!(json.get("dialect").is_none(), "{json}");
+    }
+
     /// 조사 §5.2: `.` 은 줄 끝 4자를 빼고, `/i` 는 ASCII 만 접고(ſql 은 sql 이 아니다), `\s`·`trim` 은 JS 공백이다 (U+0085 는 글자)
     #[test]
     fn follows_js_regex_and_trim_semantics() {

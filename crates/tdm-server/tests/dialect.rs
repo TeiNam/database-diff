@@ -288,6 +288,16 @@ async fn rejects_legacy_cross_schema_and_markdown_pg_files() {
     assert_eq!(s.t.count("SELECT count(*) FROM databases"), 0);
 }
 
+/// 최종 리뷰 A-I1: `--source-label` 에 `@` 를 넣어 뽑은 MySQL Markdown(Engine 칸 InnoDB)은 MySQL 로 받는다 (이 브랜치 전과 같다)
+#[tokio::test]
+async fn mysql_markdown_with_at_label_is_accepted() {
+    let s = logged_in_app().await;
+    let md = common::fixture("td-export-0152/shop.md");
+    let result = upload(&s, "my", "app(ops@prod).md", &md).await;
+    assert_eq!(result["status"], json!("ok"), "{result}");
+    assert_eq!(dialects(&s.t.ctx.db.lock()), ["my:mysql"]);
+}
+
 /// 있는 Database 와 dialect 가 다른 정의서는 400 이고 Schema·버전을 만들지 않는다: POST 로 만든 PG Database 에 MySQL 정의서, MySQL Database 에
 /// PG 정의서. 같은 dialect 면 그 Database 에 올라간다
 #[tokio::test]

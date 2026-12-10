@@ -65,19 +65,21 @@ pub fn sniff_dump(filename: &str, text: &str) -> DumpKind {
     }
 }
 
-/// 파일 이름 마지막 `(…)` 에 `@` 가 있거나, `BASE TABLE` 정보 행의 Engine 칸이 모두 빈 Markdown
+/// 본문이 먼저다: `BASE TABLE` 정보 행이 있으면 그 Engine 칸이 모두 비었을 때만 PG Markdown 이다. 그 행이 없을 때(뷰만 있는
+/// 파일)만 파일 이름 마지막 `(…)` 의 `@` 를 본다 — `--source-label` 은 MySQL·PG 공통이라 라벨에 `@` 가 든 MySQL 파일도 있다
 fn is_pg_markdown(base: &str, text: &str) -> bool {
-    let label = base.rfind('(').and_then(|s| base[s..].strip_suffix(").md"));
-    if label.is_some_and(|l| l.contains('@')) {
-        return true;
-    }
     let mut engines = text
         .lines()
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| l.starts_with(PG_TABLE_ROW))
         .map(|l| l.split('|').nth(2).unwrap_or_default())
         .peekable();
-    engines.peek().is_some() && engines.all(str::is_empty)
+    if engines.peek().is_some() {
+        return engines.all(str::is_empty);
+    }
+    let base = base.to_ascii_lowercase();
+    let label = base.rfind('(').and_then(|s| base[s..].strip_suffix(").md"));
+    label.is_some_and(|l| l.contains('@'))
 }
 
 /// 서버가 400 으로 돌려줄 문구. 받을 수 있는 종류는 `None`

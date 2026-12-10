@@ -96,3 +96,37 @@ fn rejection_is_none_for_accepted_kinds() {
     assert!(rejection(DumpKind::PgCrossSchema).is_some());
     assert!(rejection(DumpKind::PgMarkdown).is_some());
 }
+
+fn mysql_md() -> String {
+    fs::read_to_string(root().join("packages/core/test/fixtures/td-export-0152/shop.md")).unwrap()
+}
+
+/// 최종 리뷰 A-I1: `--source-label` 은 MySQL·PG 공통이라 라벨에 `@` 가 든 MySQL Markdown 도 있다.
+/// BASE TABLE 정보 행이 있으면 Engine 칸만 보고, 그 행이 없을 때만 파일 이름의 `@` 를 본다
+#[test]
+fn markdown_body_decides_before_filename_label() {
+    let md = mysql_md();
+    assert!(md.contains("|BASE TABLE|InnoDB|"));
+    for name in [
+        "app(ops@prod).md",
+        "app(OPS@PROD).MD",
+        "shop(db.internal@app).md",
+    ] {
+        assert_eq!(sniff_dump(name, &md), DumpKind::Mysql, "{name}");
+    }
+    // 정보 행이 없으면(뷰만 있는 파일) 파일 이름 라벨의 `@` 로 가른다 — `).md` 는 대소문자를 가리지 않는다
+    let views_only = "# v\n\n|VIEW||||\n";
+    assert_eq!(
+        sniff_dump("public(h@d).md", views_only),
+        DumpKind::PgMarkdown
+    );
+    assert_eq!(
+        sniff_dump("public(h@d).MD", views_only),
+        DumpKind::PgMarkdown
+    );
+    assert_eq!(sniff_dump("public(prod).md", views_only), DumpKind::Mysql);
+    assert_eq!(
+        sniff_dump("public(h@d).md", &pg17_public_md()),
+        DumpKind::PgMarkdown
+    );
+}
