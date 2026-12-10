@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use super::Draft;
 use crate::completeness::{UNVERIFIED_PREFIX, holds_absence_drops};
 use crate::ddl::{Kind, Statement};
-use crate::ddl_alter::is_manual;
+use crate::ddl_alter::{StatementBody, is_manual};
 use crate::ddl_guard::rename_conflict;
 use crate::model::SchemaEvidence;
 use crate::pg::diff::PgSchemaDiff;
@@ -23,6 +23,9 @@ const BUNDLE_REASON: &str =
 const UNKNOWN_REASON: &str = "판정 정보가 없습니다";
 /// 루틴 문장의 머리 (td-export 파일 헤더와 같은 설정)
 pub(super) const ROUTINE_HEAD: &str = "SET check_function_bodies = false;";
+/// `'…'` 문자열 안에 `\` 가 든 실행 문장의 머리 (td-export 파일 헤더와 같은 설정). standard_conforming_strings = off 세션에서는
+/// `\'` 가 문자열을 닫지 않아 서버·psql 이 문장 경계를 다르게 읽는다. 루틴 문장이면 이 머리가 먼저다
+pub(super) const SCS_HEAD: &str = "SET standard_conforming_strings = on;";
 
 pub(super) fn finish(drafts: Vec<Draft>, diff: &PgSchemaDiff) -> Vec<Statement> {
     let checked: Vec<Draft> = (hold_rename_conflicts(drafts, &diff.ignored_renames).into_iter())
@@ -83,12 +86,33 @@ fn hold_without_evidence(d: Draft, evidence: &SchemaEvidence) -> Draft {
     }
 }
 
+/// 안전하지 않은 문장은 수동으로 돌리고, 안전한 문장에는 필요한 머리(`SCS_HEAD`)를 붙인다. 머리는 가드만 붙이므로 알려진 머리만 나간다
 fn hold_unsafe(d: Draft) -> Draft {
-    if d.st.body.comment || is_safe(&d.st.body.sql, d.routine) {
-        d
-    } else {
-        d.held(SAFETY_REASON)
+    if d.st.body.comment {
+        return d;
     }
+    if !is_safe(&d.st.body.sql, d.routine) {
+        return d.held(SAFETY_REASON);
+    }
+    if !has_backslash_in_standard_string(&d.st.body.sql) {
+        return d;
+    }
+    let body = StatementBody {
+        sql: format!("{SCS_HEAD}\n{}", d.st.body.sql),
+        ..d.st.body
+    };
+    Draft {
+        st: Statement { body, ..d.st },
+        ..d
+    }
+}
+
+/// `'…'`(E'…' 가 아닌 문자열) 안에 `\` 가 있다. 달러 인용·인용 식별자·주석 안의 `\` 는 설정과 무관하다
+fn has_backslash_in_standard_string(sql: &str) -> bool {
+    tokens(sql).iter().any(|t| {
+        let text = &sql[t.start..t.end];
+        t.kind == TokenKind::String && text.starts_with('\'') && text.contains('\\')
+    })
 }
 
 /// 문장이 하나이고(루틴은 `SET check_function_bodies = false;` 머리 + 문장 하나), 닫히지 않은 인용·주석이 없고,

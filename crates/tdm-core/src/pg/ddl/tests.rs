@@ -485,3 +485,46 @@ fn renamed_index_with_new_definition_is_recreated() {
     assert!(position(&s, "DROP INDEX \"s\".\"ux_b\"") < position(&s, "CREATE UNIQUE INDEX ux_b"));
     assert!(executable(&s).len() == s.len(), "{s:#?}");
 }
+
+/// 최종 리뷰 B-M7: `'…'` 안에 `\` 가 든 실행 문장(정규식 CHECK 등)은 standard_conforming_strings = off 세션에서 문장 경계가 달라지므로
+/// `SET standard_conforming_strings = on;` 머리를 붙여 실행 문장으로 둔다. 루틴 문장은 두 머리다. E'…'·달러 인용·주석 안의 `\` 는 머리가 없다
+#[test]
+fn backslash_in_standard_string_gets_scs_head() {
+    let table = |check: &str| {
+        format!("/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"code\" text{check}\n);\n\n\n")
+    };
+    let routine = |config: &str| {
+        format!(
+            "/* Extensions, Types, Sequences & Functions */\nCREATE OR REPLACE FUNCTION s.f()\n RETURNS text\n LANGUAGE sql\n{config}AS $function$ SELECT 'a\\b' $function$;\n\n"
+        )
+    };
+    let base = dump(&format!("{}{}", routine(""), table("")));
+    let target = dump(&format!(
+        "{}{}",
+        routine(" SET search_path TO 'a\\b'\n"),
+        table(
+            ",\n    CONSTRAINT \"t_code_check\" CHECK ((code ~ '^\\d+$'::text)),\n    CONSTRAINT \"t_e_check\" CHECK ((code <> E'\\\\x'::text))"
+        )
+    ));
+    let stmts = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+    assert!(executable(&stmts).len() == stmts.len(), "{stmts:#?}");
+    let check = find(&stmts, "t_code_check");
+    assert_eq!(
+        check.body.sql,
+        "SET standard_conforming_strings = on;\nALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_code_check\" CHECK ((code ~ '^\\d+$'::text))"
+    );
+    assert!(
+        find(&stmts, "t_e_check")
+            .body
+            .sql
+            .starts_with("ALTER TABLE")
+    );
+    let f = find(&stmts, "CREATE OR REPLACE FUNCTION s.f()");
+    assert!(
+        f.body.sql.starts_with(
+            "SET standard_conforming_strings = on;\nSET check_function_bodies = false;\nCREATE OR REPLACE FUNCTION"
+        ),
+        "{}",
+        f.body.sql
+    );
+}
