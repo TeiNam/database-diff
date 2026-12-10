@@ -174,6 +174,30 @@ fn glued_numbers_never_execute() {
     }
 }
 
+/// 모델을 직접 꾸며 파서를 거치지 않아도(`.tdm` 길) 가드 혼자 두 꼴을 수동으로 돌린다. `1.e5references` 의 REFERENCES 는
+/// 낱말 안에 묻혀 R4 가 보지 못한다
+#[test]
+fn unsafe_forms_never_pass_the_guard() {
+    let add = |c: &str| format!("ALTER TABLE \"s\".\"t\" ADD COLUMN \"c\" {c}");
+    for c in [
+        "integer DEFAULT length(E'a'\n'\\'') references s.u on delete cascade /*')*/",
+        "integer DEFAULT length(E'a'\n'\\'');\nDROP TABLE s.u CASCADE;\n/*')*/",
+        "integer DEFAULT 1.e5references s.u on delete cascade",
+        "integer DEFAULT 1_000",
+        "integer DEFAULT 0x1F",
+    ] {
+        assert!(!is_safe(&add(c), false), "{c}");
+    }
+    for c in [
+        "numeric DEFAULT 1e5",
+        "numeric DEFAULT 1.5e-3",
+        "numeric DEFAULT .5",
+        "numeric DEFAULT (1. + 2)",
+    ] {
+        assert!(is_safe(&add(c), false), "{c}");
+    }
+}
+
 /// 음성 대조: PG 와 lexer 가 숫자 하나로 읽는 꼴은 컬럼 더하기·새 테이블 모두 실행 문장이다
 #[test]
 fn plain_numbers_stay_executable() {
