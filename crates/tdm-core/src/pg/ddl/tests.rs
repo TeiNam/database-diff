@@ -528,3 +528,15 @@ fn backslash_in_standard_string_gets_scs_head() {
         f.body.sql
     );
 }
+
+/// 최종 리뷰 B-M5b: 함수·프로시저를 지우고 다시 만들면 EXECUTE 권한이 처음 상태(PUBLIC 에 EXECUTE)로 돌아간다 — 뷰처럼 알린다
+#[test]
+fn routine_drop_and_create_warns_about_execute_privileges() {
+    let s = statements("function-return-change-drops-first");
+    let drop = find(&s, "DROP FUNCTION");
+    let notes = drop.body.notes.clone().unwrap_or_default();
+    assert!(
+        notes.iter().any(|n| n.contains("EXECUTE 권한")),
+        "{drop:#?}"
+    );
+}

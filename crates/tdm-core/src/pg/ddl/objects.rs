@@ -9,6 +9,7 @@ use crate::pg::model::{PgExtension, PgRoutine, PgRoutineKind, PgSequence, PgView
 use crate::pg::print::{print_sequence, view_statements};
 
 const GRANT_NOTE: &str = "다시 만들면 이 뷰의 권한(GRANT)이 사라집니다 — td-export 는 권한을 내지 않으니 따로 다시 주세요";
+const EXECUTE_NOTE: &str = "지우고 다시 만들면 EXECUTE 권한이 처음 상태로 돌아갑니다(새 함수·프로시저는 PUBLIC 이 EXECUTE 할 수 있습니다) — td-export 는 권한을 내지 않으니 REVOKE·GRANT 를 따로 다시 하세요";
 const EXTENSION_DROP_REASON: &str =
     "확장은 데이터베이스 전체에서 쓰므로 다른 스키마가 쓰지 않는지 확인한 뒤 지우세요";
 const EXTENSION_SCHEMA_REASON: &str = "확장의 스키마 변경은 자동으로 만들지 않습니다";
@@ -220,7 +221,8 @@ pub(super) fn routine_drops(ctx: &Ctx) -> Vec<Draft> {
         .filter(|c| ctx.replaced.contains(&c.name))
         .filter_map(|c| {
             let key = format!("routine:{}", c.name);
-            Some(drop_routine(ctx, c.from.as_ref()?, Op::Modify).in_bundle(&key))
+            let drop = drop_routine(ctx, c.from.as_ref()?, Op::Modify);
+            Some(drop.notes(&[EXECUTE_NOTE]).in_bundle(&key))
         })
         .collect()
 }

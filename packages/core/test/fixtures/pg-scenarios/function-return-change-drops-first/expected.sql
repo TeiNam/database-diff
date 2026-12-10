@@ -3,6 +3,7 @@
 DROP VIEW "s"."v";
 
 -- [~] FUNCTION f(integer)
+-- 지우고 다시 만들면 EXECUTE 권한이 처음 상태로 돌아갑니다(새 함수·프로시저는 PUBLIC 이 EXECUTE 할 수 있습니다) — td-export 는 권한을 내지 않으니 REVOKE·GRANT 를 따로 다시 하세요
 DROP FUNCTION "s"."f"(integer);
 
 -- [~] FUNCTION f(integer)
