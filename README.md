@@ -1,4 +1,4 @@
-# Database Diff (MySQL ver.)
+# Database Diff
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
@@ -8,6 +8,7 @@
 ![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13--18-4169E1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
@@ -16,7 +17,7 @@
 
 English | [한국어](README.ko.md)
 
-A team web tool for managing MySQL schema definitions exported with [td-export](https://github.com/TeiNam/table-define-exporter) (`.sql` / `.md`) as versions. It shows what changed between two versions and generates the MySQL 8.0/8.4 DDL that produces the change. The DDL is only displayed, copied, or downloaded — never executed against a database.
+A team web tool for managing MySQL and PostgreSQL schema definitions exported with [td-export](https://github.com/TeiNam/table-define-exporter) (`.sql` / `.md`; PostgreSQL: `.sql` only) as versions. It shows what changed between two versions and generates the MySQL 8.0/8.4 or PostgreSQL DDL that produces the change. PostgreSQL support and its limits: [PostgreSQL](#postgresql). The sections below describe MySQL unless they say otherwise. The DDL is only displayed, copied, or downloaded — never executed against a database.
 
 ## Features
 
@@ -41,6 +42,37 @@ A team web tool for managing MySQL schema definitions exported with [td-export](
 | DMS mapping | AWS DMS table-mapping JSON: `selection` include/exclude (`%` wildcard), `transformation` rename of schema/table/column, and `remove-column`. Other actions are listed as warnings and not applied. Up to 20,000 rules, 20MB |
 
 See [table-define-exporter](https://github.com/TeiNam/table-define-exporter) for how to run td-export.
+
+## PostgreSQL
+
+PostgreSQL schemas are stored, compared, and turned into DDL like MySQL ones. The MySQL behavior and responses do not change. A Database is one PostgreSQL database (`endpoint:port/database`); its Schemas are that database's schemas.
+
+| Item | Details |
+|---|---|
+| Export | td-export 0.1.54+ writes PostgreSQL `.sql` (one file per schema). PostgreSQL output from 0.1.37–0.1.53 is rejected with the reason (re-export with 0.1.54 or later). Older PostgreSQL output is not recognized as PostgreSQL and is read as a MySQL definition |
+| Files accepted | The schema `.sql` only. A PostgreSQL `.md` (no CHECK, types, sequences, functions, partitions) and `.cross-schema-fk.sql` are rejected with the reason |
+| Objects compared | Tables (partitioned, partitions, foreign tables), columns, constraints (PK, UNIQUE, CHECK, EXCLUDE, FK), indexes, comments, views, materialized views, functions, procedures, sequences, types (enum, domain, composite, range), extensions. DDL for the reverse direction and for table, column, and index renames is generated as for MySQL. CI runs the generated DDL on real PostgreSQL 13, 17, and 18 |
+| Database and Schema | The dialect is set by the first upload to a Database and cannot change; uploading the other kind to it is rejected. A Schema name must equal the schema name in the file's `/* Database : x */` header, because definitions embed it. Suggested name: `schema(endpoint_port@database).sql` → Database `endpoint:port/database`. Comparison is only between versions of the same dialect and the same schema name |
+| Completeness | Drop statements for objects absent from TARGET are runnable SQL only when TARGET ends with `/* PostgreSQL database dump complete */`, written by a td-export release that writes the trailer. td-export 0.1.54–0.1.59 do not write it, so with those releases the DROP of an absent object is always a `[수동 확인 필요]` (manual check needed) comment with a note to re-export; re-exporting with a td-export release that writes the trailer turns it into SQL. A truncated dump is never treated as complete |
+| Not compared | Foreign keys to another schema and defaults that use another schema's identity sequence (`.cross-schema-fk.sql`); column order (PostgreSQL cannot reorder columns, a new column is added at the end); what td-export does not output: triggers, RLS policies, privileges and OWNER, aggregates, operators, casts, UNLOGGED, storage parameters, TABLESPACE, INHERITS, sequence current values, extension VERSION, comments on non-relation objects. Dependencies across schemas are not checked: DDL that changes a column another schema's view uses stops with a PostgreSQL error |
+| Manual check | Statements that cannot be generated safely stay as `[수동 확인 필요]` comments with the reason: removing or reordering enum values; changing a domain-based type, a composite attribute, or a range definition; serial ↔ identity; an identity column whose sequence name differs from BASE; partition key changes, switching between ordinary, partitioned, and foreign tables, and foreign table server or options changes (each of these also makes the table's other statements manual); changing an extension's schema, and dropping an extension (always manual); PG18 `NOT NULL … NO INHERIT` changes; turning an ordinary column into a generated one, or changing the type of a column a generated column uses; DROPs of absent objects when TARGET is not proven complete, and the statements that must be dropped and re-created with them (replacing a PK or UNIQUE key with one of another name, changing or dropping a column a dropped view reads); statements of a table whose table or column rename mapping was ignored because of a name conflict or a mapping conflict; statements containing text that cannot be run safely (a `\` outside quotes, several statements, a parenthesis or `BEGIN` left open so that psql does not see the statement end, control characters, a comma outside quotes or parentheses in an ALTER statement, USING in a type change, a sequence or identity option the generator does not write, such as RESTART, OWNED BY among options, or a non-integer value) and every statement tied to them |
+| Notes on runnable SQL | A statement with non-ASCII text starts with `SET client_encoding = 'UTF8';` on its own line, ahead of the other heads, so psql in a client-only encoding such as UHC or SJIS splits it where the server does (the session stays in UTF8 afterwards). Run the script with `psql -v ON_ERROR_STOP=1 -f …`: in one transaction (`-1`) without ON_ERROR_STOP, an earlier error makes the head `SET` fail as well. Function and procedure statements are preceded by `SET check_function_bodies = false;`, and statements with a `\` inside `'…'` by `SET standard_conforming_strings = on;`. A type change gets no `USING` (a note says to add one when there is no automatic cast), and a note warns that reducing `numeric` scale or time precision rounds values. Adding a NOT NULL column without a DEFAULT fails when rows exist (noted). Dropping and re-creating a view or function resets its privileges (GRANT, EXECUTE) because td-export does not output them (noted). A materialized view is created and then refreshed by a separate `REFRESH MATERIALIZED VIEW` statement |
+| Trusted input | The safety checks stop commands and clauses injected into a definition, but the dump's definitions themselves (constraints, expressions, views, function bodies) are applied as the TARGET definition. Upload only definition files from a source you trust, and read the DDL before you run it |
+| MySQL only | Apply ALTER scripts and the DMS migration mapping and Migration tab. Comparing a MySQL version with a PostgreSQL version is not supported |
+
+An upload that is rejected (the messages below, and the unsupported PostgreSQL files) is not an HTTP error: `POST /uploads` answers 200 with `{ status: 'error', message }` for that file. The server answers 400 for the rest.
+
+Upload rejection messages:
+
+- `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`
+- `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`
+
+400 errors:
+
+- `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`
+- `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`
+- `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`
+- `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`
 
 ## Apply ALTER scripts
 
@@ -76,7 +108,7 @@ Move Databases between two installations of this tool, for example from the oper
 | Append | Default when the same uid exists (**Append**, 이어 붙이기). The server's Database keeps its name. Schemas are matched by name; a Schema missing on the server is copied whole. For an existing Schema, the version lists are compared by (version number, source SHA-256, model hash). If the server's list is the start of the file's, only the newer versions are appended. If the file's list is the start of the server's (behind or identical), the result is "already up to date", not an error. Otherwise the histories diverged and the Database is rejected — use overwrite. It is also rejected when the first version to append has a lower number than the server's next version number, so a version deleted on the server is not resurrected. Revisions with the same content are reused. Rename mappings are taken when a new version is involved or the server has none for that pair; if both have the pair with different content, the server's is kept with a warning. DMS mappings follow the same "start of the list" rule per (From Schema, To Schema) pair |
 | Overwrite | Replaces the server's Database content with the file's. Choose **Overwrite** (덮어쓰기) and type the server's Database name in **확인할 이름**. The server's Database name is kept |
 | Mapping reconnection | A counterpart inside the same file is connected directly; a counterpart outside is looked up on the server by (uid, Schema name, version number or revision). If it is not found, only that mapping is dropped and listed in the preview (not a rejection). On overwrite, mappings between the Database and other Databases on the server are kept and re-attached when the same Schema and version exist in the new content; the rest are listed as dropped |
-| File checks | The file is first decrypted with the passphrase, and the checks run on the decrypted file. It must be this tool's (`PRAGMA application_id`), pass integrity and foreign-key checks and contain no views or triggers; stored hashes are recomputed. A file from an older app version is migrated on import; a file from a newer one is rejected (update the app). This release raises the schema to v10, so both installations need this version or later |
+| File checks | The file is first decrypted with the passphrase, and the checks run on the decrypted file. It must be this tool's (`PRAGMA application_id`), pass integrity and foreign-key checks and contain no views or triggers; stored hashes are recomputed. For a PostgreSQL Database, every version's object models must equal what the parser reads from that version's stored source; otherwise the whole file is rejected (**가져온 파일의 PostgreSQL 모델이 원문과 다릅니다 — 내보낸 그대로의 .tdm 을 쓰세요**). A file from an older app version is migrated on import; a file from a newer one is rejected (update the app). This release raises the schema to v11, so both installations need this version or later |
 | Limits | 512MB per file; admin and dba only |
 
 ## Run with Docker
@@ -218,6 +250,9 @@ npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). The scrip
 cargo test --workspace            # Rust tests: core, and the server with its golden comparisons against 0.1.x (CI also runs cargo fmt --check and cargo clippy)
 npm run test:mysql -w @tdm/core   # applies generated DDL and ALTER-apply scripts on MySQL 8.0/8.4 containers (requires Docker)
                                   #   (override ports with MYSQL80_PORT / MYSQL84_PORT, default 33080 / 33084)
+TD_EXPORT=/path/to/td-export npm run test:pg -w @tdm/core   # applies generated DDL on PostgreSQL 13/17/18 containers
+                                  #   (requires Docker and the td-export 0.1.59 binary, via TD_EXPORT or PATH; skipped without PG_IT=1)
+                                  #   (override ports with PG13_PORT / PG17_PORT / PG18_PORT, default 55613 / 55617 / 55618; bound to 127.0.0.1)
 ```
 
 ## CI

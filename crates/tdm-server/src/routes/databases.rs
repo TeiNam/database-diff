@@ -5,13 +5,15 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 
 use crate::app::{ApiError, AppContext, Req, Scope, json_reply};
 use crate::auth::plugin::Guard;
 use crate::repos::catalog::{
-    create_database, delete_database, delete_schema, get_schema, get_tree, update_database,
+    create_database, delete_database, delete_schema, dialect_of, get_schema, get_tree,
+    update_database,
 };
-use crate::schemas::{name_schema, parse_id};
+use crate::schemas::{dialect_schema, name_schema, parse_id};
 use crate::validate::{Schema, object, parse, string};
 
 /// `DescriptionSchema`
@@ -19,15 +21,16 @@ fn description_schema() -> Schema {
     string().trim().max(500)
 }
 
-/// `CreateBody`
+/// `CreateBody`. dialect 는 웹이 쓰지 않는 선택 항목이다 (없으면 mysql)
 fn create_body() -> Schema {
     object([
         ("name", name_schema()),
         ("description", description_schema().optional()),
+        ("dialect", dialect_schema().optional()),
     ])
 }
 
-/// `PatchBody`: name·description 가운데 하나는 있어야 한다
+/// `PatchBody`: name·description 가운데 하나는 있어야 한다. dialect 는 만든 뒤 바꾸지 않으므로 받지 않는다(모르는 키라 버린다)
 fn patch_body() -> Schema {
     object([
         ("name", name_schema().optional()),
@@ -82,7 +85,12 @@ async fn remove_schema(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiEr
 async fn create(ctx: Arc<AppContext>, req: Req) -> Result<Response, ApiError> {
     let body = parse(&create_body(), req.body.as_ref())?;
     let (name, description) = (body["name"].as_str(), body["description"].as_str());
-    let database = create_database(&ctx.db.lock(), name.unwrap_or_default(), description)?;
+    let dialect = body["dialect"]
+        .as_str()
+        .and_then(dialect_of)
+        .unwrap_or(Dialect::Mysql);
+    let conn = ctx.db.lock();
+    let database = create_database(&conn, name.unwrap_or_default(), description, dialect)?;
     Ok((StatusCode::CREATED, json_reply(database.to_json())).into_response())
 }
 

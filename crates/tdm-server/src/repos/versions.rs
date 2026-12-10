@@ -4,20 +4,31 @@ use std::collections::{HashMap, HashSet};
 use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Map, Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_core::model::SchemaModel;
+use tdm_core::pg::model::PgSchemaModel;
 
 use crate::app::ApiError;
 use crate::db::connection::with_tx;
 use crate::errors::AppError;
-use crate::repos::catalog::get_schema;
+use crate::repos::catalog::{dialect_at, get_schema, put_dialect};
 use crate::repos::evidence::{load_evidence, load_stale_reason};
 
 const ROUTINE_KINDS: [&str; 2] = ["function", "procedure"];
+/// PgSchemaModel 의 객체 목록 (모델 필드 순서)
+pub const PG_OBJECT_LISTS: [&str; 6] = [
+    "extensions",
+    "types",
+    "sequences",
+    "routines",
+    "tables",
+    "views",
+];
 
 const META_SQL: &str = "
   SELECT v.id, v.schema_id, s.database_id, d.name AS database_name, s.name AS schema_name, v.version_no,
          v.source_format, v.source_filename, v.note, u.username AS uploaded_by, v.uploaded_at,
-         dv.base_version_no, dv.statement_count, dv.default_charset, dv.default_collation
+         dv.base_version_no, dv.statement_count, dv.default_charset, dv.default_collation, d.dialect
     FROM schema_versions v
     JOIN schemas s ON s.id = v.schema_id
     JOIN databases d ON d.id = s.database_id
@@ -31,12 +42,14 @@ const LINKS_SQL: &str = "
       JOIN objects o ON o.id = r.object_id
       JOIN schema_versions v ON v.id = vo.version_id WHERE v.schema_id = ?";
 
+/// MySQL 은 kind·이름 순이다. PG 는 객체 행을 처음 저장한 순서(`o.id`)라 그 버전 덤프의 순서와 다를 수 있다 —
+/// 새 뷰·MV·타입의 의존 순서는 core 가 정의 글의 참조로 맞춘다
 const OBJECTS_SQL: &str = "
     SELECT o.id AS object_id, o.kind, o.name, r.revision_no, r.model_json
       FROM version_objects vo
       JOIN object_revisions r ON r.id = vo.revision_id
       JOIN objects o ON o.id = r.object_id
-     WHERE vo.version_id = ? ORDER BY o.kind, o.name";
+     WHERE vo.version_id = ? ORDER BY ";
 
 /// ALTER 적용으로 만든 버전 (009)
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,10 +76,12 @@ pub struct VersionMeta {
     pub uploaded_by: String,
     pub uploaded_at: String,
     pub derived_from: Option<DerivedFrom>,
+    /// 버전이 속한 Database 의 dialect
+    pub dialect: Dialect,
 }
 
 impl VersionMeta {
-    /// `{id, schemaId, databaseId, databaseName, schemaName, versionNo, sourceFormat, sourceFilename, note, uploadedBy, uploadedAt, derivedFrom?}`
+    /// `{id, schemaId, databaseId, databaseName, schemaName, versionNo, sourceFormat, sourceFilename, note, uploadedBy, uploadedAt, derivedFrom?, dialect?}`
     pub fn to_json(&self) -> Value {
         let mut meta = json!({
             "id": self.id,
@@ -88,6 +103,7 @@ impl VersionMeta {
                 "defaults": {"charset": d.charset, "collation": d.collation},
             });
         }
+        put_dialect(&mut meta, self.dialect);
         meta
     }
 }
@@ -130,6 +146,11 @@ pub struct VersionDetail {
 impl VersionDetail {
     /// core 가 읽는 모델. TS 는 core 를 부를 때 이 JSON 을 넘긴다 (읽지 못하면 core 호출이 실패하는 것과 같은 500)
     pub fn schema_model(&self) -> Result<SchemaModel, ApiError> {
+        Ok(serde_json::from_value(self.model.clone())?)
+    }
+
+    /// PG 버전의 core 모델 (읽지 못하면 500)
+    pub fn pg_schema_model(&self) -> Result<PgSchemaModel, ApiError> {
         Ok(serde_json::from_value(self.model.clone())?)
     }
 
@@ -245,6 +266,7 @@ fn meta_from_row(row: &Row<'_>) -> rusqlite::Result<VersionMeta> {
         uploaded_by: row.get(9)?,
         uploaded_at: row.get(10)?,
         derived_from,
+        dialect: dialect_at(row, 15)?,
     })
 }
 
@@ -323,18 +345,39 @@ pub fn list_versions(conn: &Connection, schema_id: i64) -> Result<Vec<VersionSum
     Ok(summaries.rev().collect())
 }
 
-/// `loadVersion`: 버전이 연결한 객체 JSON 으로 모델을 다시 만든다. MD 출처는 루틴을 알 수 없다고 표시한다 (diff 가 루틴을 비교하지 않도록)
-pub fn load_version(conn: &Connection, id: i64) -> Result<VersionDetail, ApiError> {
-    let version = get_version_meta(conn, id)?;
-    let evidence = load_evidence(conn, id)?;
-    let (mut tables, mut views, mut routines) = (Vec::new(), Vec::new(), Vec::new());
-    let mut objects = Vec::new();
-    let mut stmt = conn.prepare(OBJECTS_SQL)?;
+/// 버전이 연결한 객체와 그 JSON (dialect 의 순서)
+fn version_objects(
+    conn: &Connection,
+    id: i64,
+    dialect: Dialect,
+) -> Result<Vec<(VersionObject, Value)>, ApiError> {
+    let order = match dialect {
+        Dialect::Mysql => "o.kind, o.name",
+        // shortcut: 처음 저장한 순서라 새 루틴끼리의 의존(BEGIN ATOMIC 본문)은 어길 수 있다, core 가 루틴도 의존 정렬하면 없앤다
+        Dialect::Postgresql => "o.id",
+    };
+    let mut stmt = conn.prepare(&format!("{OBJECTS_SQL}{order}"))?;
     let mut rows = stmt.query([id])?;
+    let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         let model_json: String = row.get(4)?;
         let obj: Value =
             serde_json::from_str(&model_json).map_err(|e| ApiError::Unhandled(Box::new(e)))?;
+        let object = VersionObject {
+            object_id: row.get(0)?,
+            kind: row.get(1)?,
+            name: row.get(2)?,
+            revision_no: row.get(3)?,
+        };
+        out.push((object, obj));
+    }
+    Ok(out)
+}
+
+/// MySQL 모델 `{name, tables, views, routines, routinesUnknown?}`: 객체 JSON 의 kind 로 나눈다
+fn mysql_model(version: &VersionMeta, jsons: Vec<Value>) -> Result<Map<String, Value>, ApiError> {
+    let (mut tables, mut views, mut routines) = (Vec::new(), Vec::new(), Vec::new());
+    for obj in jsons {
         // JS `obj.kind` 는 null 에서만 TypeError 다 (다른 값은 undefined 라 routines 로 간다)
         if obj.is_null() {
             return Err(ApiError::Unhandled(
@@ -346,12 +389,6 @@ pub fn load_version(conn: &Connection, id: i64) -> Result<VersionDetail, ApiErro
             Some("view") => views.push(obj),
             _ => routines.push(obj),
         }
-        objects.push(VersionObject {
-            object_id: row.get(0)?,
-            kind: row.get(1)?,
-            name: row.get(2)?,
-            revision_no: row.get(3)?,
-        });
     }
     let mut model = Map::new();
     model.insert("name".into(), version.schema_name.as_str().into());
@@ -361,6 +398,58 @@ pub fn load_version(conn: &Connection, id: i64) -> Result<VersionDetail, ApiErro
     if version.source_format == "md" {
         model.insert("routinesUnknown".into(), true.into());
     }
+    Ok(model)
+}
+
+/// PG 객체 kind 가 들어가는 PgSchemaModel 목록
+fn pg_list_of(kind: &str) -> Option<&'static str> {
+    match kind {
+        "extension" => Some("extensions"),
+        "type" => Some("types"),
+        "sequence" => Some("sequences"),
+        "function" | "procedure" => Some("routines"),
+        "table" => Some("tables"),
+        "view" | "materialized_view" => Some("views"),
+        _ => None,
+    }
+}
+
+/// PG 모델 `{dialect, name, extensions, types, sequences, routines, tables, views}`: 객체 행의 kind 로 나눈다 (PgSchemaModel 필드 순서)
+fn pg_model(
+    version: &VersionMeta,
+    rows: Vec<(VersionObject, Value)>,
+) -> Result<(Vec<VersionObject>, Map<String, Value>), ApiError> {
+    let mut model = Map::new();
+    model.insert("dialect".into(), Dialect::Postgresql.as_str().into());
+    model.insert("name".into(), version.schema_name.as_str().into());
+    for list in PG_OBJECT_LISTS {
+        model.insert(list.into(), Value::Array(Vec::new()));
+    }
+    let mut objects = Vec::new();
+    for (object, obj) in rows {
+        let list = pg_list_of(&object.kind).ok_or_else(|| {
+            ApiError::Unhandled(format!("PostgreSQL 객체 종류가 아닙니다: {}", object.kind).into())
+        })?;
+        if let Some(Value::Array(items)) = model.get_mut(list) {
+            items.push(obj);
+        }
+        objects.push(object);
+    }
+    Ok((objects, model))
+}
+
+/// `loadVersion`: 버전이 연결한 객체 JSON 으로 모델을 다시 만든다 (Database 의 dialect 모양). MD 출처는 루틴을 알 수 없다고 표시한다 (diff 가 루틴을 비교하지 않도록)
+pub fn load_version(conn: &Connection, id: i64) -> Result<VersionDetail, ApiError> {
+    let version = get_version_meta(conn, id)?;
+    let evidence = load_evidence(conn, id)?;
+    let rows = version_objects(conn, id, version.dialect)?;
+    let (objects, mut model) = match version.dialect {
+        Dialect::Mysql => {
+            let (objects, jsons): (Vec<VersionObject>, Vec<Value>) = rows.into_iter().unzip();
+            (objects, mysql_model(&version, jsons)?)
+        }
+        Dialect::Postgresql => pg_model(&version, rows)?,
+    };
     if let Some(evidence) = evidence {
         let evidence =
             serde_json::to_value(evidence).map_err(|e| ApiError::Unhandled(Box::new(e)))?;
@@ -440,6 +529,7 @@ mod tests {
             uploaded_by: "admin".into(),
             uploaded_at: "2026-01-01T00:00:00.000Z".into(),
             derived_from: None,
+            dialect: Dialect::Mysql,
         }
     }
 

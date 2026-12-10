@@ -1,6 +1,6 @@
 import type { RenameMapping } from '@tdm/core';
 import { useMe, useSaveRenames } from '../../api/hooks';
-import type { DiffResponse } from '../../api/types';
+import type { AnyDiffResponse } from '../../api/types';
 import { Banner } from '../../components/Banner';
 import { canEdit } from '../../lib/roles';
 import { AppliedRenames, describeRename, manualRenames, sameRename } from './AppliedRenames';
@@ -8,7 +8,7 @@ import s from './diff.module.css';
 
 // rename 후보를 보여 주고, 사용자가 확정하면 (base, target) 쌍에 수동 매핑을 저장한다. 적용된 rename 은 출처(수동/DMS)를 함께 보여 준다
 // 저장·해제는 admin·dba 만 한다. viewer 에게는 읽기 전용으로 보여 준다
-export function RenameBanner({ data }: { data: DiffResponse }) {
+export function RenameBanner({ data }: { data: AnyDiffResponse }) {
   const me = useMe();
   const isEditor = canEdit(me.data);
   const save = useSaveRenames();

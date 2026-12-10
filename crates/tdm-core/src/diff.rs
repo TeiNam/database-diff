@@ -26,11 +26,12 @@ mod matching;
 mod views_routines;
 
 use candidates::find_rename_candidates;
+pub(crate) use candidates::{candidate, pair_candidates};
 use fields::{
     FK_FIELDS, check_changes, column_fields, field_diff, fk_equal, index_fields, option_changes,
     partition_change, with_implied_charset,
 };
-use matching::{Matched, Matching, Named, match_by_name};
+pub(crate) use matching::{Matched, Matching, Named, match_by_name};
 use views_routines::{diff_routines, diff_views};
 
 pub fn dispatch(name: &str, args: &[Value]) -> Option<Result<Value, CoreError>> {
@@ -555,7 +556,7 @@ fn has_changes(d: &TableDiff) -> bool {
 }
 
 /// 같은 원본의 매핑이 여러 개면 처음 것만 쓴다 (목적지가 다른 매핑은 diff_schemas 가 매핑 충돌로 먼저 뺀다 — 남는 것은 똑같은 매핑의 반복)
-fn mapping_of<'r>(
+pub(crate) fn mapping_of<'r>(
     renames: &'r [RenameMapping],
     kind: RenameKind,
     table: Option<&str>,
@@ -570,7 +571,7 @@ fn mapping_of<'r>(
 }
 
 /// 이름 겹침을 허용한 컬럼 rename 의 원본 이름 (TARGET 테이블 기준)
-fn overlap_of<'r>(renames: &'r [RenameMapping], table: &str) -> HashSet<&'r str> {
+pub(crate) fn overlap_of<'r>(renames: &'r [RenameMapping], table: &str) -> HashSet<&'r str> {
     renames
         .iter()
         .filter(|r| {

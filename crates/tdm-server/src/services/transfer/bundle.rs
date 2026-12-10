@@ -1,6 +1,6 @@
 //! 받은 .tdm 파일을 연다 (services/transfer/bundle.ts). 파일은 신뢰할 수 없는 입력이므로 열 때 형식·버전·일관성·ref 를 모두 검증한다
-use std::collections::HashSet;
-use std::io;
+use std::collections::{BTreeMap, HashSet};
+use std::io::{self, Write};
 use std::path::Path;
 
 use axum::http::StatusCode;
@@ -8,14 +8,18 @@ use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_core::dms_mapping::{ParseDmsOptions, parse_dms_mapping};
 use tdm_core::js::number_to_string;
 use tdm_core::model::{Routine, Table, View};
+use tdm_core::pg::key::object_key as pg_object_key;
+use tdm_core::pg::model::{PgExtension, PgRoutine, PgSequence, PgTable, PgType, PgView};
 
 use crate::db::connection::{DbError, latest_migration_version, migrate};
 use crate::errors::AppError;
 use crate::json_body::parse_json;
-use crate::services::ingest::sha256;
+use crate::repos::catalog::dialect_at;
+use crate::services::ingest::{pg_stored_objects, sha256};
 use crate::validate::safe_parse;
 use crate::well_formed::LONE_SURROGATE_MESSAGE;
 
@@ -39,6 +43,23 @@ const STRUCTURE: &str = "내보내기 파일의 표 구조가 이 앱과 다릅�
 const FORBIDDEN: &str =
     "내보내기 파일에 허용되지 않는 스키마 객체(뷰·트리거·가상 테이블)가 있습니다";
 const NOT_MODEL: &str = "객체 모델로 읽을 수 없는 값이 있습니다";
+const PG_MODEL_MISMATCH: &str =
+    "가져온 파일의 PostgreSQL 모델이 원문과 다릅니다 — 내보낸 그대로의 .tdm 을 쓰세요";
+/// PG 버전과 그 스키마 이름·원문·Database 이름 (?1 = postgresql)
+const PG_VERSIONS_SQL: &str = "
+    SELECT v.id, v.version_no, s.name, src.source_text, d.name FROM schema_versions v
+      JOIN schemas s ON s.id = v.schema_id JOIN databases d ON d.id = s.database_id
+      LEFT JOIN schema_version_sources src ON src.version_id = v.id
+     WHERE d.dialect = ? ORDER BY v.id";
+/// 버전에 든 객체의 키 열과 리비전 모델
+const VERSION_MODELS_SQL: &str = "
+    SELECT o.kind, o.name, r.model_json FROM version_objects vo
+      JOIN objects o ON o.id = vo.object_id JOIN object_revisions r ON r.id = vo.revision_id
+     WHERE vo.version_id = ?";
+/// 객체 모델은 그 Database 의 dialect·객체 kind 와 함께 본다 (foreign_key_check 를 지나 모든 리비전이 Database 에 닿는다)
+const MODELS_SQL: &str = "
+    SELECT r.model_json, d.dialect, o.kind FROM object_revisions r
+      JOIN objects o ON o.id = r.object_id JOIN schemas s ON s.id = o.schema_id JOIN databases d ON d.id = s.database_id";
 /// SQLite 기본 캐시(SQLITE_DEFAULT_CACHE_SIZE, 약 2 MiB). 스키마를 읽을 때 머리글 48의 값이 캐시 한도가 되는 것을 덮는다.
 /// 이 PRAGMA 도 스키마를 읽으므로 게이트 연결에서는 게이트 뒤에 쓴다 (그 앞에 읽는 페이지는 게이트 상한으로 묶인다)
 const DEFAULT_CACHE_SIZE: &str = "PRAGMA cache_size = -2000";
@@ -191,7 +212,81 @@ fn verify(conn: &Connection) -> Result<Vec<MappingRef>, Fail> {
         return Err(bad(BAD_REFS));
     }
     verify_well_formed(conn, &refs, has_lone_surrogate)?;
+    // 해시·관계·모델 모양을 본 뒤 원문을 다시 읽는다 (가장 비싼 검사라 마지막)
+    verify_pg_models(conn)?;
     Ok(refs)
+}
+
+/// 가져올 PG 버전마다 저장된 객체 모델과 스키마 이름이, 그 버전 원문(schema_version_sources)을 지금 PG 파서로 읽은 것과 같아야 한다 —
+/// 업로드와 같은 신뢰다. PG DDL 은 모델의 원문 글 칸(타입·인덱스·루틴 def, 기본값·CHECK 등)을 그대로 실으므로 꾸민 모델은 실행 문장을
+/// 낼 수 있다 (최종 리뷰 B-C1, core 가드는 겹 방어다). 객체 키(kind, name)와 canonical JSON 으로 견주고 객체 순서·증거는 보지 않는다.
+/// MySQL 버전은 보지 않는다. 어느 버전·객체가 다른지는 서버 stderr 에만 남긴다.
+/// shortcut: 지금 PG 파서로 다시 읽어 견주므로, PG 파서가 바뀌어 PG_JUDGE_REV 를 올리면 옛 .tdm 의 PG 버전은 저장 모델과 달라 거부된다 — 그때 이 규칙을 다시 정한다
+fn verify_pg_models(conn: &Connection) -> Result<(), Fail> {
+    let mut stmt = conn.prepare(PG_VERSIONS_SQL)?;
+    let mut rows = stmt.query([Dialect::Postgresql.as_str()])?;
+    while let Some(row) = rows.next()? {
+        let (id, version_no, schema): (i64, i64, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        let source = lossy_text(row.get_ref(3)?).unwrap_or_default();
+        if let Some(object) = pg_model_difference(conn, id, &schema, &source)? {
+            let database = lossy_text(row.get_ref(4)?).unwrap_or_default();
+            let _ = writeln!(
+                io::stderr(),
+                "가져오기 거부: PostgreSQL {database:?}/{schema:?} v{version_no}(파일의 버전 {id})의 {object:?} 가 원문을 다시 읽은 모델과 다릅니다"
+            );
+            return Err(bad(PG_MODEL_MISMATCH));
+        }
+    }
+    Ok(())
+}
+
+/// 원문을 다시 읽은 모델과 다른 첫 객체 키. 스키마 이름이 다르면 `schema:{원문 이름}` 이다
+fn pg_model_difference(
+    conn: &Connection,
+    version_id: i64,
+    schema: &str,
+    source: &str,
+) -> Result<Option<String>, Fail> {
+    let (name, parsed) = pg_stored_objects(source).map_err(|e| Fail::Other(e.to_string()))?;
+    if name != schema {
+        return Ok(Some(format!("schema:{name}")));
+    }
+    let mut stmt = conn.prepare(VERSION_MODELS_SQL)?;
+    let stored = stmt.query_map([version_id], |row| {
+        let (kind, name): (String, String) = (row.get(0)?, row.get(1)?);
+        let json = lossy_text(row.get_ref(2)?).unwrap_or_default();
+        Ok((pg_object_key(&kind, &name), json))
+    })?;
+    Ok(first_difference(
+        parsed,
+        stored.collect::<rusqlite::Result<_>>()?,
+    ))
+}
+
+/// 두 (키, JSON) 목록이 순서와 무관하게 다르면 처음 다른 키. 한쪽에서 키가 겹치면 그 키다 (업로드는 같은 이름의 객체를 받지 않는다)
+fn first_difference(
+    parsed: Vec<(String, String)>,
+    stored: Vec<(String, String)>,
+) -> Option<String> {
+    let (expected, stored) = match (by_key(parsed), by_key(stored)) {
+        (Ok(expected), Ok(stored)) => (expected, stored),
+        (Err(key), _) | (_, Err(key)) => return Some(key),
+    };
+    (expected.keys().chain(stored.keys()))
+        .find(|k| expected.get(*k) != stored.get(*k))
+        .cloned()
+}
+
+/// 키 → JSON. 키가 겹치면 그 키
+fn by_key(pairs: Vec<(String, String)>) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    for (key, json) in pairs {
+        if map.contains_key(&key) {
+            return Err(key);
+        }
+        map.insert(key, json);
+    }
+    Ok(map)
 }
 
 /// 행을 읽거나 스키마 식을 평가하기 전에 스키마만 본다. 여기까지 연결이 부른 PRAGMA(application_id·user_version 등)는 스키마를 읽지 않는다.
@@ -344,7 +439,7 @@ fn verify_well_formed(
         }
     }
     for (sql, is_model) in [
-        ("SELECT model_json AS json FROM object_revisions", true),
+        (MODELS_SQL, true),
         (
             "SELECT evidence_json AS json FROM schema_version_evidence",
             false,
@@ -360,7 +455,7 @@ fn verify_well_formed(
             if is_lone(&json)? {
                 return Err(lone());
             }
-            if is_model && !is_object_model(&json) {
+            if is_model && !is_object_model(&json, dialect_at(row, 1)?, &row.get::<_, String>(2)?) {
                 return Err(Fail::Other(NOT_MODEL.to_owned()));
             }
         }
@@ -368,15 +463,31 @@ fn verify_well_formed(
     Ok(())
 }
 
-/// `load_version` 이 kind 로 나눈 그대로 `schema_model` 의 타입으로 풀리는지. null·kind 없는 값은 Routine 으로 풀다 실패한다
-fn is_object_model(json: &str) -> bool {
+/// `load_version` 이 나눈 그대로 core 타입으로 풀리는지. MySQL 은 JSON 의 kind 로 `schema_model` 의 타입을 본다 (null·kind 없는 값은 Routine 으로
+/// 풀다 실패한다). PG 는 객체 행의 kind 로 `pg_schema_model` 의 타입을 본다
+fn is_object_model(json: &str, dialect: Dialect, kind: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(json) else {
         return false;
     };
-    match value.get("kind").and_then(Value::as_str) {
-        Some("table") => serde_json::from_value::<Table>(value).is_ok(),
-        Some("view") => serde_json::from_value::<View>(value).is_ok(),
-        _ => serde_json::from_value::<Routine>(value).is_ok(),
+    match dialect {
+        Dialect::Mysql => match value.get("kind").and_then(Value::as_str) {
+            Some("table") => serde_json::from_value::<Table>(value).is_ok(),
+            Some("view") => serde_json::from_value::<View>(value).is_ok(),
+            _ => serde_json::from_value::<Routine>(value).is_ok(),
+        },
+        Dialect::Postgresql => is_pg_object_model(value, kind),
+    }
+}
+
+fn is_pg_object_model(value: Value, kind: &str) -> bool {
+    match kind {
+        "table" => serde_json::from_value::<PgTable>(value).is_ok(),
+        "view" | "materialized_view" => serde_json::from_value::<PgView>(value).is_ok(),
+        "function" | "procedure" => serde_json::from_value::<PgRoutine>(value).is_ok(),
+        "sequence" => serde_json::from_value::<PgSequence>(value).is_ok(),
+        "type" => serde_json::from_value::<PgType>(value).is_ok(),
+        "extension" => serde_json::from_value::<PgExtension>(value).is_ok(),
+        _ => false,
     }
 }
 
@@ -459,4 +570,35 @@ fn rows_json(conn: &Connection, sql: &str, param: Option<&str>) -> rusqlite::Res
         Ok(Value::Object(object))
     })?;
     rows.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_difference;
+
+    fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+        (items.iter())
+            .map(|(key, json)| ((*key).to_owned(), (*json).to_owned()))
+            .collect()
+    }
+
+    /// 객체 순서는 보지 않고, 빠지거나 더 있는 객체·JSON 이 다른 객체·겹친 키는 그 키를 낸다
+    #[test]
+    fn first_difference_ignores_order_and_names_the_object() {
+        let file = pairs(&[("table:t", "1"), ("type:e", "2")]);
+        let differs = |stored: &[(&str, &str)]| first_difference(file.clone(), pairs(stored));
+        assert_eq!(differs(&[("type:e", "2"), ("table:t", "1")]), None);
+        assert_eq!(differs(&[("table:t", "1")]), Some("type:e".to_owned()));
+        assert_eq!(
+            differs(&[("table:t", "1"), ("type:e", "3")]),
+            Some("type:e".to_owned())
+        );
+        let extra = &[("table:t", "1"), ("type:e", "2"), ("view:v", "4")];
+        assert_eq!(differs(extra), Some("view:v".to_owned()));
+        let twice = pairs(&[("table:t", "1"), ("table:t", "1")]);
+        assert_eq!(
+            first_difference(twice, pairs(&[("table:t", "1")])),
+            Some("table:t".to_owned())
+        );
+    }
 }

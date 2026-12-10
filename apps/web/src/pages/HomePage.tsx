@@ -41,7 +41,7 @@ function DatabaseList() {
           <tbody>
             {list.map((d) => (
               <tr key={d.id}>
-                <td className="mono">{d.name}</td>
+                <td className="mono">{d.name}{d.dialect === 'postgresql' && <>{' '}<span className={s.badge}>PostgreSQL</span></>}</td>
                 <td>{d.schemas.length}</td>
                 <td>
                   <button type="button" className={s.btn} aria-label={`${d.name} 내보내기`} onClick={() => setExportIds([d.id])}>내보내기</button>{' '}

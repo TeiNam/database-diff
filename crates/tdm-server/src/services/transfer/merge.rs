@@ -5,9 +5,11 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
+use tdm_core::dialect::Dialect;
 use tdm_core::diff::routine_name_key;
 
 use crate::app::ApiError;
+use crate::repos::catalog::dialect_at;
 use crate::services::ingest::routine_object_ids;
 
 use super::format::Lossy;
@@ -313,7 +315,12 @@ fn merge_schema(
             target.last_insert_rowid()
         }
     };
-    let mut linker = ObjectLinker::new(target, bundle, schema_id)?;
+    let dialect = target.query_row(
+        "SELECT dialect FROM databases WHERE id = ?",
+        [ids.target_db_id],
+        |row| dialect_at(row, 0),
+    )?;
+    let mut linker = ObjectLinker::new(target, bundle, schema_id, dialect)?;
     // 번호 순서로 옮겨야 객체마다 '마지막 리비전' 비교가 원본 업로드 순서와 같아진다
     for v in bundle_versions(bundle, source.id, &plan.report.added_versions)? {
         let uploaded_by = user_id_for(&v.username)?;
@@ -497,6 +504,8 @@ struct ObjectLinker<'a> {
     target: &'a Connection,
     bundle: &'a Connection,
     schema_id: i64,
+    /// MySQL 루틴만 이름 대소문자를 접어 짝짓는다 (ingest 와 같은 키). PG 객체는 (kind, name) 그대로다
+    dialect: Dialect,
     routine_ids: HashMap<String, i64>,
     objects: HashMap<i64, TargetObject>,
     revisions: HashMap<i64, i64>,
@@ -507,11 +516,13 @@ impl<'a> ObjectLinker<'a> {
         target: &'a Connection,
         bundle: &'a Connection,
         schema_id: i64,
+        dialect: Dialect,
     ) -> rusqlite::Result<Self> {
         Ok(Self {
             target,
             bundle,
             schema_id,
+            dialect,
             routine_ids: routine_object_ids(target, schema_id)?,
             objects: HashMap::new(),
             revisions: HashMap::new(),
@@ -539,7 +550,8 @@ impl<'a> ObjectLinker<'a> {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?;
         let key = format!("{kind}:{}", routine_name_key(&name)); // routine_object_ids 의 키
-        let found = if is_routine_kind(&kind) {
+        let folded = self.dialect == Dialect::Mysql && is_routine_kind(&kind);
+        let found = if folded {
             self.routine_ids.get(&key).copied()
         } else {
             self.target
@@ -561,7 +573,7 @@ impl<'a> ObjectLinker<'a> {
                 }
             }
         };
-        if resolved.created && is_routine_kind(&kind) {
+        if resolved.created && folded {
             self.routine_ids.insert(key, resolved.id);
         }
         self.objects.insert(bundle_object_id, resolved);

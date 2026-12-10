@@ -1,7 +1,12 @@
-import { printRoutine, printTable, routineNameKey, printView, type Op, type Routine, type RoutineDiff, type SchemaDiff, type SchemaModel, type Table, type TableDiff, type View, type ViewDiff } from '@tdm/core';
+import { isPgDiff, isPgModel, isPgResponse, pgChangeCount, pgChangedObjects, pgObjectEntry, pgObjectsOf, pgOpOf, pgUnchangedObjects } from './pg-object-diff';
+import { printRoutine, printTable, routineNameKey, printView, type Op, type PgSchemaDiff, type PgSchemaModel, type PgTable, type PgTableDiff, type Routine, type RoutineDiff, type SchemaDiff, type SchemaModel, type Table, type TableDiff, type View, type ViewDiff } from '@tdm/core';
+import type { IconName } from '../components/Icon';
+import type { AnyDiffResponse } from '../api/types';
 import type { ObjectKind } from '../hooks/useSchemaContext';
 
 export type DiffObject = Table | View | Routine;
+// MySQL diff 카드가 다루는 종류 (PG 종류의 카드는 PG diff 화면에서 따로 다룬다)
+export type CardKind = DiffObject['kind'];
 
 export interface ObjectEntry {
   key: string;
@@ -16,7 +21,11 @@ export interface ObjectEntry {
   routine?: RoutineDiff;
   from?: DiffObject;
   to?: DiffObject;
+  // PostgreSQL 객체 (있으면 PG 카드). table: 변경 diff, from·to: 표 보기에 쓰는 BASE·TARGET 테이블
+  pg?: { table?: PgTableDiff; from?: PgTable; to?: PgTable };
 }
+
+const isCardKind = (kind: ObjectKind): kind is CardKind => kind === 'table' || kind === 'view' || kind === 'function' || kind === 'procedure';
 
 export const isRoutineKind = (kind: ObjectKind): kind is Routine['kind'] => kind === 'function' || kind === 'procedure';
 
@@ -25,6 +34,9 @@ const print = (obj?: DiffObject) => {
   if (obj.kind === 'table') return printTable(obj);
   return obj.kind === 'view' ? printView(obj) : printRoutine(obj);
 };
+
+export const kindIcon = (kind: ObjectKind): IconName => (kind === 'function' || kind === 'procedure' || kind === 'view' ? kind : kind === 'materialized_view' ? 'view' : 'table');
+export const isPartialDiff = (diff: SchemaDiff | PgSchemaDiff): boolean => !isPgDiff(diff) && Boolean(diff.partial);
 
 export const objectAnchor = (kind: ObjectKind, name: string) => `obj-${kind}-${encodeURIComponent(name)}`;
 
@@ -52,10 +64,25 @@ export function changedObjects(diff: SchemaDiff): ObjectEntry[] {
 }
 
 // 변경 객체 수 (테이블·뷰·루틴). 요약 탭 배지와 사이드바 [변경] 이 같은 값을 쓴다
-export const changeCount = (diff: SchemaDiff): number => diff.tables.length + diff.views.length + (diff.routines ?? []).length;
+export const changeCount = (diff: SchemaDiff | PgSchemaDiff): number =>
+  isPgDiff(diff) ? pgChangeCount(diff) : diff.tables.length + diff.views.length + (diff.routines ?? []).length;
 
-export function opOf(diff: SchemaDiff, kind: ObjectKind, name: string): Op | undefined {
+// 변경 객체 목록: PG 는 모델을 출력한 글이 필요해 응답 전체를 받는다
+export const changedEntries = (data: AnyDiffResponse): ObjectEntry[] =>
+  isPgResponse(data) ? pgChangedObjects(data.baseModel, data.targetModel, data.diff) : changedObjects(data.diff);
+
+export const unchangedEntries = (data: AnyDiffResponse): ObjectEntry[] =>
+  isPgResponse(data) ? pgUnchangedObjects(data.baseModel, data.targetModel, data.diff) : unchangedObjects(data.baseModel, data.targetModel, data.diff);
+
+// 트리·요약이 쓰는 한 종류의 객체 이름 (모델의 dialect 에 따라 알아서 고른다)
+export const namesOf = (model: SchemaModel | PgSchemaModel, kind: ObjectKind): string[] =>
+  (isPgModel(model) ? pgObjectsOf(model, kind) : objectsOf(model, kind)).map((o) => o.name);
+
+// PG diff 는 pgOpOf(이름 대소문자 구분)로 간다. MySQL 루틴만 대소문자를 가리지 않는다
+export function opOf(diff: SchemaDiff | PgSchemaDiff, kind: ObjectKind, name: string): Op | undefined {
+  if (isPgDiff(diff)) return pgOpOf(diff, kind, name);
   if (isRoutineKind(kind)) return (diff.routines ?? []).find((d) => d.kind === kind && sameRoutineName(d.name, name))?.op;
+  if (!isCardKind(kind)) return undefined; // PG 전용 종류는 MySQL diff 에 없다
   const list = kind === 'table' ? diff.tables : diff.views;
   return list.find((d) => d.name === name || (kind === 'table' && (d as TableDiff).oldName === name && d.op === 'rename'))?.op;
 }
@@ -63,8 +90,9 @@ export function opOf(diff: SchemaDiff, kind: ObjectKind, name: string): Op | und
 // 모델에서 한 종류의 객체 목록
 export function objectsOf(model: SchemaModel, kind: ObjectKind): DiffObject[] {
   if (kind === 'table') return model.tables;
-  if (kind === 'view') return model.views;
-  return (model.routines ?? []).filter((r) => r.kind === kind);
+  if (kind === 'view' || kind === 'materialized_view') return model.views.filter((v) => (v.kind as string) === kind);
+  if (kind === 'function' || kind === 'procedure') return (model.routines ?? []).filter((r) => r.kind === kind);
+  return []; // PG 전용 종류는 pgObjectsOf
 }
 
 // 변경 없는 객체 (TARGET 에 있고 변경 목록에 없는 것, 테이블 → 뷰 → 루틴). 리포트의 "전체" 범위가 쓴다
@@ -81,11 +109,14 @@ export function unchangedObjects(base: SchemaModel, target: SchemaModel, diff: S
 }
 
 // 변경 여부와 관계없이 한 객체를 보여 줄 때 (트리에서 변경 없는 객체를 선택한 경우)
-export function objectEntry(kind: ObjectKind, name: string, base: SchemaModel, target: SchemaModel, diff: SchemaDiff): ObjectEntry | undefined {
+export function objectEntry(kind: ObjectKind, name: string, base: SchemaModel | PgSchemaModel, target: SchemaModel | PgSchemaModel, diff: SchemaDiff | PgSchemaDiff): ObjectEntry | undefined {
+  if (isPgDiff(diff) && isPgModel(base) && isPgModel(target)) return pgObjectEntry(kind, name, base, target, diff);
+  if (isPgDiff(diff)) return undefined; // PG diff 는 위에서 처리된다 (모델이 다른 dialect 인 입력은 없다)
+  if (!isCardKind(kind)) return undefined;
   const matches = (n: string) => (isRoutineKind(kind) ? sameRoutineName(n, name) : n === name);
   const changed = changedObjects(diff).find((e) => e.kind === kind && matches(e.name));
   if (changed) return changed;
-  const pick = (m: SchemaModel) => objectsOf(m, kind).find((o) => matches(o.name));
+  const pick = (m: SchemaModel | PgSchemaModel) => objectsOf(m as SchemaModel, kind).find((o) => matches(o.name));
   const from = pick(base);
   const to = pick(target);
   if (!from && !to) return undefined;

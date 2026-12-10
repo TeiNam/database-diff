@@ -1,4 +1,4 @@
-# Database Diff (MySQL ver.)
+# Database Diff
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7.0-blue.svg)
 ![Rust](https://img.shields.io/badge/Rust-1.100-orange.svg)
@@ -8,6 +8,7 @@
 ![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB.svg)
 ![SQLite](https://img.shields.io/badge/SQLite-3-003B57.svg)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1.svg)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13--18-4169E1.svg)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI/CD-2088FF.svg)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange.svg)
@@ -16,7 +17,7 @@
 
 [English](README.md) | 한국어
 
-[td-export](https://github.com/TeiNam/table-define-exporter)로 추출한 MySQL 스키마 정의서(`.sql`/`.md`)를 버전으로 쌓아 두고 관리하는 팀용 웹 도구입니다. 두 버전 사이에 무엇이 바뀌었는지 보여 주고, 그 변경을 만드는 MySQL 8.0/8.4 DDL을 생성합니다. DDL은 화면에 보여 주고 복사·다운로드만 하며, DB에 직접 실행하지 않습니다.
+[td-export](https://github.com/TeiNam/table-define-exporter)로 추출한 MySQL·PostgreSQL 스키마 정의서(`.sql`/`.md`, PostgreSQL 은 `.sql` 만)를 버전으로 쌓아 두고 관리하는 팀용 웹 도구입니다. 두 버전 사이에 무엇이 바뀌었는지 보여 주고, 그 변경을 만드는 MySQL 8.0/8.4 또는 PostgreSQL DDL을 생성합니다. DDL은 화면에 보여 주고 복사·다운로드만 하며, DB에 직접 실행하지 않습니다. PostgreSQL 지원과 한계는 [PostgreSQL](#postgresql)을 참고하세요. 아래 절은 따로 적지 않으면 MySQL 기준입니다.
 
 ## 주요 기능
 
@@ -41,6 +42,37 @@
 | DMS 매핑 | AWS DMS table-mapping JSON: `selection` include/exclude(`%` 와일드카드), `transformation` 의 schema·table·column rename, `remove-column`. 그 밖의 action 은 경고로만 보여 주고 반영하지 않습니다. 룰 20,000개·20MB 까지 |
 
 td-export 사용법은 [table-define-exporter](https://github.com/TeiNam/table-define-exporter)를 참고하세요.
+
+## PostgreSQL
+
+PostgreSQL 스키마도 MySQL 과 같게 저장·비교하고 DDL 을 만듭니다. MySQL 동작과 응답은 바뀌지 않습니다. PostgreSQL 의 Database 는 PostgreSQL database 하나(`endpoint:port/database`)이고, Schema 는 그 database 의 스키마입니다.
+
+| 항목 | 내용 |
+|---|---|
+| 내보내기 | td-export 0.1.54+ 가 PostgreSQL `.sql` 을 스키마별 파일로 냅니다. 0.1.37–0.1.53 의 PostgreSQL 출력은 이유와 함께 거부합니다(0.1.54 이상으로 다시 내보내세요). 그보다 오래된 PostgreSQL 출력은 PostgreSQL 로 알아보지 못하고 MySQL 정의서로 읽습니다 |
+| 받는 파일 | 스키마 `.sql` 만 받습니다. PostgreSQL `.md`(CHECK·타입·시퀀스·함수·파티션이 없음)와 `.cross-schema-fk.sql` 은 이유와 함께 거부합니다 |
+| 비교 객체 | 테이블(파티션 부모·하위 파티션·외부 테이블 포함), 컬럼, 제약(PK·UNIQUE·CHECK·EXCLUDE·FK), 인덱스, 코멘트, 뷰, 머티리얼라이즈드 뷰, 함수, 프로시저, 시퀀스, 타입(enum·domain·composite·range), 확장. 반대 방향 DDL 과 테이블·컬럼·인덱스 rename 반영은 MySQL 과 같습니다. CI 에서 만든 DDL 을 실제 PostgreSQL 13·17·18 에 실행해 확인합니다 |
+| Database 와 Schema | Database 의 dialect 는 첫 업로드가 정하고 바꿀 수 없습니다. 다른 종류를 올리면 거부합니다. Schema 이름은 파일 머리의 `/* Database : x */` 스키마 이름과 같아야 합니다(정의 글에 스키마 이름이 들어 있기 때문). 이름 제안: `schema(endpoint_port@database).sql` → Database `endpoint:port/database`. 비교는 같은 dialect, 같은 스키마 이름의 버전끼리만 합니다 |
+| 완전성 | TARGET 에 없다는 이유로 나오는 삭제 문장은 TARGET 끝에 `/* PostgreSQL database dump complete */` 가 있을 때만 실행 SQL 입니다. td-export 0.1.54–0.1.59 는 이 표시를 쓰지 않아, 이 릴리스로 낸 파일에서는 없어진 객체의 삭제가 늘 `[수동 확인 필요]` 주석으로 나오고 다시 내보내라는 안내가 붙습니다. 끝 표시를 쓰는 td-export 릴리스로 다시 내보내면 SQL 로 나옵니다. 잘린 덤프는 완전하다고 보지 않습니다 |
+| 비교하지 않는 것 | 다른 스키마를 참조하는 FK 와 다른 스키마 identity 시퀀스를 쓰는 기본값(`.cross-schema-fk.sql`), 컬럼 순서(PostgreSQL 은 순서를 바꿀 수 없어 새 컬럼은 끝에 붙입니다), td-export 가 내지 않는 것: 트리거·RLS 정책·권한·OWNER·집계 함수·연산자·캐스트·UNLOGGED·저장 파라미터·TABLESPACE·INHERITS·시퀀스 현재값·확장 VERSION·릴레이션 밖 객체의 코멘트. 다른 스키마와의 의존은 확인하지 않아, 다른 스키마의 뷰가 쓰는 컬럼을 바꾸는 DDL 은 PostgreSQL 이 오류로 멈춥니다 |
+| 수동 확인 | 안전하게 만들 수 없는 변경은 이유를 쓴 `[수동 확인 필요]` 주석으로 남깁니다: enum 값 삭제·순서 변경, 도메인 기반 타입·composite 속성·range 정의 변경, serial ↔ identity, identity 시퀀스 이름이 BASE 와 다른 컬럼, 파티션 키 변경, 일반·파티션·외부 테이블 사이 전환, 외부 테이블 서버·옵션 변경(이 셋은 그 테이블의 다른 문장도 함께 수동), 확장의 스키마 변경과 확장 지우기(늘 수동), PG18 `NOT NULL … NO INHERIT` 변경, 일반 컬럼을 생성 컬럼으로 바꾸기와 생성 컬럼이 쓰는 컬럼의 타입 변경, TARGET 이 완전하다고 확인되지 않을 때 없어진 객체의 DROP 과 그와 함께 지우고 다시 만들어야 하는 문장(이름이 다른 PK·UNIQUE 키로 바꾸기, 지울 뷰가 읽는 컬럼의 타입 변경·삭제), 테이블·컬럼 이름 바꾸기 매핑이 이름 충돌·매핑 충돌로 무시된 테이블의 문장, 안전하게 실행할 수 없는 글(따옴표 밖 `\`, 여러 문장, psql 이 문장 끝으로 보지 않는 괄호·BEGIN 이 남는 문장, 제어 문자, ALTER 문장의 따옴표·괄호 밖 쉼표, 타입 변경의 USING, RESTART·옵션 사이의 OWNED BY·정수가 아닌 값처럼 생성기가 내지 않는 시퀀스·identity 옵션 등)이 든 문장과 그 문장에 묶인 문장 전체 |
+| 실행 SQL 의 알림 | ASCII 밖 글자가 든 문장은 첫 줄(다른 머리보다 앞)이 `SET client_encoding = 'UTF8';` 입니다. UHC·SJIS 같은 클라이언트 전용 인코딩의 psql 도 서버와 같은 곳에서 문장을 끊습니다(실행 뒤 세션 인코딩은 UTF8 로 남습니다). 스크립트는 `psql -v ON_ERROR_STOP=1 -f …` 로 돌리세요. ON_ERROR_STOP 없이 한 트랜잭션(`-1`)으로 돌리면 앞 문장의 오류로 머리 `SET` 도 실패할 수 있습니다. 함수·프로시저 문장 앞에는 `SET check_function_bodies = false;`, `'…'` 안에 `\` 가 든 문장 앞에는 `SET standard_conforming_strings = on;` 가 붙습니다. 타입 변경에는 `USING` 을 붙이지 않고(자동 형변환이 없으면 붙여야 한다는 알림), `numeric` scale·시간 정밀도가 줄면 값이 반올림된다는 알림이 붙습니다. DEFAULT 없는 NOT NULL 컬럼 추가는 행이 있으면 실패한다는 알림이 붙습니다. 뷰·함수를 지우고 다시 만들면 권한(GRANT·EXECUTE)이 처음 상태로 돌아간다는 알림이 붙습니다(td-export 는 권한을 내지 않습니다). MV 는 만든 뒤 따로 된 `REFRESH MATERIALIZED VIEW` 문장이 붙습니다 |
+| 믿을 수 있는 입력 | 안전 검사는 정의 글에 끼운 명령·절을 막지만, 덤프의 정의(제약·식·뷰·함수 본문)는 TARGET 정의로 그대로 적용합니다. 믿을 수 있는 출처의 정의서만 올리고, 실행 전에 DDL 을 읽으세요 |
+| MySQL 전용 | ALTER 적용, DMS 전환 매핑과 전환 탭. MySQL 버전과 PostgreSQL 버전의 비교는 지원하지 않습니다 |
+
+업로드 거부(아래 메시지와 받지 않는 PostgreSQL 파일)는 HTTP 오류가 아닙니다: `POST /uploads` 는 200 으로 답하고 그 파일에 `{ status: 'error', message }` 를 줍니다. 나머지는 서버가 400 으로 답합니다.
+
+업로드 거부 메시지:
+
+- `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`
+- `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`
+
+400 오류:
+
+- `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`
+- `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`
+- `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`
+- `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`
 
 ## ALTER 적용
 
@@ -76,7 +108,7 @@ ALTER 문 몇 개 때문에 실제 DB에 적용하고 td-export로 다시 뽑는
 | 이어 붙이기 | 같은 uid가 있을 때의 기본값(**이어 붙이기**)입니다. 서버 Database의 이름은 그대로입니다. Schema는 이름으로 짝을 짓고, 서버에 없는 Schema는 통째로 복사합니다. 이미 있는 Schema는 버전 목록을 (버전 번호, 원본 SHA-256, 모델 해시)로 비교합니다. 서버 목록이 파일 목록의 앞부분이면 더 새로운 버전만 덧붙입니다. 파일 목록이 서버 목록의 앞부분이면(파일이 뒤처졌거나 같음) 오류가 아니라 "이미 최신"입니다. 그 밖에는 이력이 갈라진 것이므로 Database를 거부합니다(덮어쓰기를 사용). 덧붙일 첫 버전의 번호가 서버의 다음 버전 번호보다 낮을 때도 거부합니다. 서버에서 지운 버전이 되살아나는 것을 막기 위해서입니다. 내용이 같은 리비전은 재사용합니다. rename 매핑은 새 버전이 관련되거나 서버에 그 쌍의 매핑이 없을 때 가져오고, 양쪽에 같은 쌍이 있는데 내용이 다르면 서버 것을 두고 경고합니다. DMS 매핑은 (From Schema, To Schema) 쌍마다 같은 "목록의 앞부분" 규칙을 따릅니다 |
 | 덮어쓰기 | 서버 Database의 내용을 파일의 내용으로 바꿉니다. **덮어쓰기**를 고르고 **확인할 이름**에 서버 Database 이름을 입력해야 하며, 서버 Database의 이름은 그대로 둡니다 |
 | 매핑 다시 잇기 | 같은 파일 안의 상대는 바로 잇고, 파일 밖의 상대는 서버에서 (uid, Schema 이름, 버전 번호 또는 리비전)으로 찾습니다. 찾지 못하면 그 매핑만 빠지고 미리보기에 나옵니다(거부가 아닙니다). 덮어쓸 때는 이 Database와 서버의 다른 Database 사이 매핑을 유지하고, 새 내용에 같은 Schema와 버전이 있으면 다시 잇습니다. 나머지는 빠지는 매핑으로 나열됩니다 |
-| 파일 검사 | 먼저 암호로 파일을 풀고, 푼 파일을 검사합니다. 이 도구의 파일이어야 하고(`PRAGMA application_id`), 무결성·외래 키 검사를 통과해야 하며 뷰와 트리거가 없어야 합니다. 저장된 해시는 다시 계산합니다. 이전 앱 버전의 파일은 가져올 때 마이그레이션하고, 더 새로운 앱 버전의 파일은 거부합니다(앱을 업데이트하세요). 이번 릴리스에서 스키마가 v10으로 올랐으므로 양쪽 모두 이 버전 이상이어야 합니다 |
+| 파일 검사 | 먼저 암호로 파일을 풀고, 푼 파일을 검사합니다. 이 도구의 파일이어야 하고(`PRAGMA application_id`), 무결성·외래 키 검사를 통과해야 하며 뷰와 트리거가 없어야 합니다. 저장된 해시는 다시 계산합니다. PostgreSQL Database 는 버전마다 객체 모델이 그 버전에 저장된 원문을 파서로 읽은 것과 같아야 하며, 다르면 파일 전체를 거부합니다(**가져온 파일의 PostgreSQL 모델이 원문과 다릅니다 — 내보낸 그대로의 .tdm 을 쓰세요**). 이전 앱 버전의 파일은 가져올 때 마이그레이션하고, 더 새로운 앱 버전의 파일은 거부합니다(앱을 업데이트하세요). 이번 릴리스에서 스키마가 v11로 올랐으므로 양쪽 모두 이 버전 이상이어야 합니다 |
 | 제한 | 파일당 512MB, admin과 dba만 사용할 수 있습니다 |
 
 ## Docker로 실행
@@ -218,6 +250,9 @@ npm run build:wasm   # Rust core → WebAssembly (packages/core/wasm). 위 스�
 cargo test --workspace            # Rust 테스트: core, 그리고 0.1.x와의 골든 대조를 포함한 서버 (CI는 cargo fmt --check, cargo clippy도 실행)
 npm run test:mysql -w @tdm/core   # 생성 DDL과 ALTER 적용 결과를 MySQL 8.0/8.4 컨테이너에서 실제로 적용해 검증 (Docker 필요)
                                   #   (포트는 MYSQL80_PORT / MYSQL84_PORT 로 변경, 기본 33080 / 33084)
+TD_EXPORT=/path/to/td-export npm run test:pg -w @tdm/core   # 생성 DDL을 PostgreSQL 13/17/18 컨테이너에서 실제로 적용해 검증
+                                  #   (Docker 와 td-export 0.1.59 바이너리 필요: TD_EXPORT 또는 PATH. PG_IT=1 이 없으면 건너뜀)
+                                  #   (포트는 PG13_PORT / PG17_PORT / PG18_PORT 로 변경, 기본 55613 / 55617 / 55618, 127.0.0.1 에만 열림)
 ```
 
 ## CI

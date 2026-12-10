@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use tdm_core::canonical::canonical_json;
+use tdm_core::dialect::{Dialect, DumpKind, rejection, sniff_dump};
 use tdm_core::diff::routine_name_key;
 use tdm_core::error::CoreError;
 use tdm_core::js::{cmp_utf16, number_to_string};
@@ -14,6 +15,8 @@ use tdm_core::parse_dump::{
     ParseWarning, ParseWarningCode, ParseWarningKind, ParsedDump, parse_sql_dump,
 };
 use tdm_core::parse_md::parse_md_dump;
+use tdm_core::pg::key::object_key as pg_object_key;
+use tdm_core::pg::parse::{PgParsedDump, parse_pg_dump};
 use tdm_core::suggest::SourceFormat;
 
 use crate::app::ApiError;
@@ -24,14 +27,16 @@ use crate::repos::catalog::{ensure_database, ensure_schema};
 use crate::repos::evidence::{
     JudgedBy, evidence_json, load_stale_reason, save_evidence, stored_evidence_json,
 };
+use crate::repos::versions::PG_OBJECT_LISTS;
 use crate::time::{iso_from_ms, now_ms};
 
-/// 모델의 객체 목록 (tables·views·routines 순서로 저장한다)
+/// MySQL 모델의 객체 목록 (tables·views·routines 순서로 저장한다)
 const OBJECT_LISTS: [&str; 3] = ["tables", "views", "routines"];
 const ROUTINE_KINDS: [&str; 2] = ["function", "procedure"];
 const DUMP_HINT: &str = " — 스키마 덤프(td-export) 파일인지 확인하세요";
 const EMPTY_SCHEMA_MESSAGE: &str = "객체가 0개인 빈 스키마입니다 — 이 버전을 TARGET 으로 비교하면 객체 삭제는 수동 확인으로 막힙니다";
 const UNVERIFIED_REASON: &str = "완전한 덤프인지 확인할 수 없습니다";
+/// MySQL 만: PG 의 끝 표시 없음 사유(PG_NO_TRAILER)는 다시 내보내면 DROP 을 SQL 로 낸다는 안내까지 담고 있다
 const UNVERIFIED_SUFFIX: &str = " — 이 버전을 TARGET 으로 비교하면 DROP TABLE·VIEW·ROUTINE·COLUMN·PARTITION 은 수동 확인 문장으로 나옵니다 (td-export 0.1.30+ 로 다시 추출하면 실행 문장으로 나옵니다)";
 
 const LATEST_SQL: &str = "SELECT id, version_no, model_hash, source_format FROM schema_versions WHERE schema_id = ? ORDER BY version_no DESC LIMIT 1";
@@ -94,9 +99,11 @@ pub struct IngestResult {
 /// 검사를 마친 업로드
 struct Checked {
     format: SourceFormat,
+    /// 정의서의 dialect. Database 가 없으면 이 dialect 로 만들고, 있으면 같아야 한다
+    dialect: Dialect,
     evidence: SchemaEvidence,
     hash: String,
-    /// 파서가 만든 SchemaModel 의 JSON
+    /// 파서가 만든 모델(MySQL SchemaModel·PgSchemaModel)의 JSON
     model: Value,
     warnings: Vec<ParseWarning>,
 }
@@ -128,21 +135,38 @@ fn name_of(obj: &Value) -> String {
     text_field(obj, "name").to_owned()
 }
 
-/// `objectKey`: 루틴 이름은 대소문자를 구분하지 않는다 (core diff 와 같은 키)
-fn object_key(obj: &Value) -> String {
+/// MySQL 루틴은 이름 대소문자만 다르면 같은 객체다 (core diff 와 같은 키). PG 는 이름을 접지 않는다
+fn has_folded_key(dialect: Dialect, obj: &Value) -> bool {
+    dialect == Dialect::Mysql && is_routine(obj)
+}
+
+/// `objectKey`: MySQL 루틴 이름은 대소문자를 구분하지 않는다. PG 는 (kind, name) 을 대소문자 그대로 쓴다
+fn object_key(dialect: Dialect, obj: &Value) -> String {
     let (kind, name) = (text_field(obj, "kind"), text_field(obj, "name"));
-    if is_routine(obj) {
-        format!("{kind}:{}", routine_name_key(name))
-    } else {
-        format!("{kind}:{name}")
+    match dialect {
+        Dialect::Mysql if is_routine(obj) => format!("{kind}:{}", routine_name_key(name)),
+        Dialect::Mysql => format!("{kind}:{name}"),
+        Dialect::Postgresql => pg_object_key(kind, name),
     }
 }
 
-/// tables·views·routines 순서의 객체 JSON
-fn objects_of(model: &Value) -> impl Iterator<Item = &Value> {
-    OBJECT_LISTS.into_iter().flat_map(|key| {
+fn mysql_key(obj: &Value) -> String {
+    object_key(Dialect::Mysql, obj)
+}
+
+/// 모델의 객체 목록 이름 (저장 순서)
+fn object_lists(dialect: Dialect) -> &'static [&'static str] {
+    match dialect {
+        Dialect::Mysql => &OBJECT_LISTS,
+        Dialect::Postgresql => &PG_OBJECT_LISTS,
+    }
+}
+
+/// 목록 순서의 객체 JSON (MySQL tables·views·routines, PG 는 모델 필드 순서)
+fn objects_of(dialect: Dialect, model: &Value) -> impl Iterator<Item = &Value> {
+    object_lists(dialect).iter().flat_map(|key| {
         model
-            .get(key)
+            .get(*key)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -161,8 +185,16 @@ fn sorted_by(items: Option<&Value>, key: fn(&Value) -> String) -> Value {
     Value::Array(keyed.into_iter().map(|(_, obj)| obj.clone()).collect())
 }
 
-/// `modelHash`: 덤프 안 객체 순서가 바뀌어도 같은 모델로 본다. 루틴이 없으면 루틴 지원 전과 같은 해시가 나오도록 키를 넣지 않는다
-pub fn model_hash(model: &Value) -> String {
+/// `modelHash`: 덤프 안 객체 순서가 바뀌어도 같은 모델로 본다
+pub fn model_hash(dialect: Dialect, model: &Value) -> String {
+    match dialect {
+        Dialect::Mysql => mysql_model_hash(model),
+        Dialect::Postgresql => pg_model_hash(model),
+    }
+}
+
+/// MySQL: 루틴이 없으면 루틴 지원 전과 같은 해시가 나오도록 키를 넣지 않는다
+fn mysql_model_hash(model: &Value) -> String {
     let mut key = Map::new();
     key.insert("tables".into(), sorted_by(model.get("tables"), name_of));
     key.insert("views".into(), sorted_by(model.get("views"), name_of));
@@ -171,17 +203,74 @@ pub fn model_hash(model: &Value) -> String {
         .and_then(Value::as_array)
         .is_some_and(|r| !r.is_empty())
     {
-        key.insert("routines".into(), sorted_by(routines, object_key));
+        key.insert("routines".into(), sorted_by(routines, mysql_key));
     }
     sha256(&canonical_json(&Value::Object(key)))
 }
 
-/// `parseSource`
-pub fn parse_source(format: SourceFormat, text: &str) -> Result<ParsedDump, CoreError> {
-    match format {
-        SourceFormat::Sql => parse_sql_dump(text),
-        SourceFormat::Md => Ok(parse_md_dump(text)),
+/// PG: 여섯 목록을 모두 이름순으로 (빈 목록도 키를 넣는다)
+fn pg_model_hash(model: &Value) -> String {
+    let key: Map<String, Value> = PG_OBJECT_LISTS
+        .iter()
+        .map(|list| ((*list).to_owned(), sorted_by(model.get(*list), name_of)))
+        .collect();
+    sha256(&canonical_json(&Value::Object(key)))
+}
+
+/// dialect 에 맞는 파서가 읽은 정의서
+#[derive(Debug, Clone)]
+pub enum ParsedSource {
+    Mysql(ParsedDump),
+    Postgresql(PgParsedDump),
+}
+
+impl ParsedSource {
+    pub fn warnings(&self) -> &[ParseWarning] {
+        match self {
+            Self::Mysql(p) => &p.warnings,
+            Self::Postgresql(p) => &p.warnings,
+        }
     }
+
+    /// 원문 판정 (파서는 늘 판정한다)
+    pub fn evidence(&self) -> Option<&SchemaEvidence> {
+        match self {
+            Self::Mysql(p) => p.model.evidence.as_ref(),
+            Self::Postgresql(p) => p.model.evidence.as_ref(),
+        }
+    }
+
+    /// 저장하는 모델 JSON
+    pub fn model_json(&self) -> serde_json::Result<Value> {
+        match self {
+            Self::Mysql(p) => serde_json::to_value(&p.model),
+            Self::Postgresql(p) => serde_json::to_value(&p.model),
+        }
+    }
+}
+
+/// `parseSource`. PG 파서는 실패하지 않는다 (문제는 경고·parseError·증거로 낸다). PG 는 SQL 만 받는다
+pub fn parse_source(
+    dialect: Dialect,
+    format: SourceFormat,
+    text: &str,
+) -> Result<ParsedSource, CoreError> {
+    match (dialect, format) {
+        (Dialect::Mysql, SourceFormat::Sql) => parse_sql_dump(text).map(ParsedSource::Mysql),
+        (Dialect::Mysql, SourceFormat::Md) => Ok(ParsedSource::Mysql(parse_md_dump(text))),
+        (Dialect::Postgresql, SourceFormat::Sql | SourceFormat::Md) => {
+            Ok(ParsedSource::Postgresql(parse_pg_dump(text)))
+        }
+    }
+}
+
+/// PG 원문을 업로드처럼 읽은 스키마 이름과 저장할 (객체 키, 모델 JSON) 목록 — `.tdm` 가져오기가 저장된 모델과 견준다
+pub(crate) fn pg_stored_objects(text: &str) -> serde_json::Result<(String, Vec<(String, String)>)> {
+    let model = serde_json::to_value(parse_pg_dump(text).model)?;
+    let objects = objects_of(Dialect::Postgresql, &model)
+        .map(|obj| (object_key(Dialect::Postgresql, obj), canonical_json(obj)))
+        .collect();
+    Ok((text_field(&model, "name").to_owned(), objects))
 }
 
 /// `source_format` 열의 값
@@ -209,6 +298,18 @@ fn format_of(filename: &str) -> Result<SourceFormat, AppError> {
         Ok(SourceFormat::Md)
     } else {
         Err(bad_request("지원하지 않는 파일 형식입니다 (.sql, .md)"))
+    }
+}
+
+/// 덤프 종류로 나눈다 (파일 이름과 내용으로 판별). 받지 않는 PostgreSQL 파일(0.1.53 이하·cross-schema FK·Markdown)은 그 이유로 400 이다
+fn dialect_of_dump(filename: &str, text: &str) -> Result<Dialect, AppError> {
+    let kind = sniff_dump(filename, text);
+    match kind {
+        DumpKind::Mysql => Ok(Dialect::Mysql),
+        DumpKind::Postgresql => Ok(Dialect::Postgresql),
+        DumpKind::PgLegacy | DumpKind::PgCrossSchema | DumpKind::PgMarkdown => {
+            Err(bad_request(rejection(kind).unwrap_or_default()))
+        }
     }
 }
 
@@ -264,31 +365,30 @@ fn schema_warning(code: ParseWarningCode, object: &str, message: String) -> Pars
     }
 }
 
-/// `withEmptySchemaWarning`: 객체 0개는 td-export SQL 헤더(`/* Database : x */`)가 있으면 빈 스키마로 받고 경고를 남긴다. 그 밖(헤더 없는 SQL, MD)은 거부한다
+/// `withEmptySchemaWarning`: 객체 0개는 td-export SQL 헤더(`/* Database : x */`)가 있으면 빈 스키마로 받고 경고를 남긴다. 그 밖(헤더 없는 SQL, MD)은 거부한다.
+/// PG 는 헤더가 있는 파일만 PG 로 판별하므로 스키마 이름을 읽었으면 받는다
 fn with_empty_schema_warning(
+    dialect: Dialect,
     format: SourceFormat,
-    parsed: &ParsedDump,
+    model: &Value,
+    mut warnings: Vec<ParseWarning>,
 ) -> Result<Vec<ParseWarning>, AppError> {
-    let model = &parsed.model;
-    let mut warnings = parsed.warnings.clone();
-    if !(model.tables.is_empty() && model.views.is_empty() && model.routines.is_empty()) {
+    if objects_of(dialect, model).next().is_some() {
         return Ok(warnings);
     }
-    if format != SourceFormat::Sql || model.name.is_empty() {
+    let name = text_field(model, "name");
+    if format != SourceFormat::Sql || name.is_empty() {
         return Err(bad_request("파일에서 테이블이나 뷰를 찾지 못했습니다"));
     }
     let message = EMPTY_SCHEMA_MESSAGE.to_owned();
-    warnings.push(schema_warning(
-        ParseWarningCode::EmptySchema,
-        &model.name,
-        message,
-    ));
+    warnings.push(schema_warning(ParseWarningCode::EmptySchema, name, message));
     Ok(warnings)
 }
 
-/// `withUnverifiedWarning`: 완전하다는 증거도 불완전하다는 증거도 없는 파일(td-export 0.1.15 SQL 등)은 받되, 이 버전을 TARGET 으로 비교하면
-/// 삭제 문장이 수동 확인이 된다고 안내한다 (15회차 3)
+/// `withUnverifiedWarning`: 완전하다는 증거도 불완전하다는 증거도 없는 파일(td-export 0.1.15 SQL, 끝 표시 없는 PG SQL 등)은 받되, 이 버전을
+/// TARGET 으로 비교하면 삭제 문장이 수동 확인이 된다고 안내한다 (15회차 3)
 fn with_unverified_warning(
+    dialect: Dialect,
     evidence: &SchemaEvidence,
     name: &str,
     mut warnings: Vec<ParseWarning>,
@@ -297,16 +397,35 @@ fn with_unverified_warning(
         return warnings;
     }
     let reason = evidence.reason.as_deref().unwrap_or(UNVERIFIED_REASON);
-    let message = format!("{reason}{UNVERIFIED_SUFFIX}");
+    let suffix = match dialect {
+        Dialect::Mysql => UNVERIFIED_SUFFIX,
+        Dialect::Postgresql => "",
+    };
+    let message = format!("{reason}{suffix}");
     warnings.push(schema_warning(ParseWarningCode::Unverified, name, message));
     warnings
 }
 
+/// PG 정의 글(기본값·CHECK·인덱스·뷰·함수)에는 스키마 이름이 들어 있어, 다른 이름으로 저장하면 DDL 의 한정자가 틀린다 (대소문자까지 같아야 한다)
+fn assert_pg_schema_name(
+    dialect: Dialect,
+    model: &Value,
+    schema_name: &str,
+) -> Result<(), AppError> {
+    let header = text_field(model, "name");
+    match dialect {
+        Dialect::Postgresql if header != schema_name => Err(bad_request(format!(
+            "PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({header})과 같아야 합니다"
+        ))),
+        Dialect::Mysql | Dialect::Postgresql => Ok(()),
+    }
+}
+
 /// `assertUniqueNames`
-fn assert_unique_names(model: &Value) -> Result<(), AppError> {
+fn assert_unique_names(dialect: Dialect, model: &Value) -> Result<(), AppError> {
     let mut seen = HashSet::new();
-    for obj in objects_of(model) {
-        if !seen.insert(object_key(obj)) {
+    for obj in objects_of(dialect, model) {
+        if !seen.insert(object_key(dialect, obj)) {
             let name = text_field(obj, "name");
             return Err(bad_request(format!(
                 "같은 이름의 객체가 두 번 정의되어 있습니다: {name}"
@@ -328,23 +447,29 @@ fn unjudged() -> SchemaEvidence {
 /// DB 를 보기 전 단계: 형식·파싱·거부 검사·경고·모델 해시 (ingest 의 트랜잭션 앞부분)
 fn check(input: &IngestInput<'_>) -> Result<Checked, ApiError> {
     let format = format_of(input.filename)?;
-    let parsed = parse_source(format, input.text).map_err(core_error)?;
-    assert_schema_dump(&parsed.warnings)?;
-    assert_identified(&parsed.warnings)?;
+    let dialect = dialect_of_dump(input.filename, input.text)?;
+    let parsed = parse_source(dialect, format, input.text).map_err(core_error)?;
+    assert_schema_dump(parsed.warnings())?;
+    assert_identified(parsed.warnings())?;
+    let model = parsed
+        .model_json()
+        .map_err(|e| ApiError::Unhandled(Box::new(e)))?;
+    assert_pg_schema_name(dialect, &model, input.schema_name)?;
     // 완전성 증거를 버전마다 저장해 diff 가 TARGET 일 때 증거가 complete 가 아니면 부재 기반 파괴 문장을 막는다 (15회차)
     let evidence = input
         .evidence
-        .or(parsed.model.evidence.as_ref())
+        .or(parsed.evidence())
         .cloned()
         .unwrap_or_else(unjudged);
-    let warnings = with_empty_schema_warning(format, &parsed)?;
-    let warnings = with_unverified_warning(&evidence, &parsed.model.name, warnings);
-    let model =
-        serde_json::to_value(&parsed.model).map_err(|e| ApiError::Unhandled(Box::new(e)))?;
-    assert_unique_names(&model)?;
-    let hash = model_hash(&model);
+    let warnings = parsed.warnings().to_vec();
+    let warnings = with_empty_schema_warning(dialect, format, &model, warnings)?;
+    let name = text_field(&model, "name");
+    let warnings = with_unverified_warning(dialect, &evidence, name, warnings);
+    assert_unique_names(dialect, &model)?;
+    let hash = model_hash(dialect, &model);
     Ok(Checked {
         format,
+        dialect,
         evidence,
         hash,
         model,
@@ -360,7 +485,7 @@ pub fn ingest(conn: &Connection, input: &IngestInput<'_>) -> Result<IngestResult
 }
 
 fn save(conn: &Connection, input: &IngestInput<'_>, up: Checked) -> Result<IngestResult, ApiError> {
-    let database_id = ensure_database(conn, input.database_name)?;
+    let database_id = ensure_database(conn, input.database_name, up.dialect)?;
     let schema_id = ensure_schema(conn, database_id, input.schema_name)?;
     if let Some((version_id, version_no)) = duplicate_of(conn, schema_id, &up)? {
         return Ok(IngestResult {
@@ -392,10 +517,25 @@ fn save(conn: &Connection, input: &IngestInput<'_>, up: Checked) -> Result<Inges
         "INSERT INTO schema_version_sources (version_id, source_text) VALUES (?, ?)",
         (version_id, input.text),
     )?;
-    save_evidence(conn, version_id, &up.evidence, JudgedBy::Ingest, None)?;
+    save_evidence(
+        conn,
+        version_id,
+        &up.evidence,
+        JudgedBy::Ingest,
+        up.dialect,
+        None,
+    )?;
+    // MySQL 루틴만 이 접은 키로 찾는다 (PG 는 이름 그대로 찾는다)
     let mut routine_ids = routine_object_ids(conn, schema_id)?;
-    for obj in objects_of(&up.model) {
-        link_object(conn, schema_id, version_id, obj, &mut routine_ids)?;
+    for obj in objects_of(up.dialect, &up.model) {
+        link_object(
+            conn,
+            schema_id,
+            version_id,
+            up.dialect,
+            obj,
+            &mut routine_ids,
+        )?;
     }
     if let Some(on_created) = input.on_created {
         on_created(version_id)?;
@@ -471,12 +611,14 @@ pub fn routine_object_ids(
 fn object_id_of(
     conn: &Connection,
     schema_id: i64,
+    dialect: Dialect,
     obj: &Value,
     routine_ids: &mut HashMap<String, i64>,
 ) -> rusqlite::Result<i64> {
     let (kind, name) = (text_field(obj, "kind"), text_field(obj, "name"));
-    let found = if is_routine(obj) {
-        routine_ids.get(&object_key(obj)).copied()
+    let folded = has_folded_key(dialect, obj);
+    let found = if folded {
+        routine_ids.get(&object_key(dialect, obj)).copied()
     } else {
         conn.query_row(FIND_OBJECT, (schema_id, kind, name), |row| row.get(0))
             .optional()?
@@ -489,8 +631,8 @@ fn object_id_of(
         (schema_id, kind, name),
     )?;
     let id = conn.last_insert_rowid();
-    if is_routine(obj) {
-        routine_ids.insert(object_key(obj), id);
+    if folded {
+        routine_ids.insert(object_key(dialect, obj), id);
     }
     Ok(id)
 }
@@ -500,10 +642,11 @@ fn link_object(
     conn: &Connection,
     schema_id: i64,
     version_id: i64,
+    dialect: Dialect,
     obj: &Value,
     routine_ids: &mut HashMap<String, i64>,
 ) -> Result<(), ApiError> {
-    let object_id = object_id_of(conn, schema_id, obj, routine_ids)?;
+    let object_id = object_id_of(conn, schema_id, dialect, obj, routine_ids)?;
     let json = canonical_json(obj);
     let content_hash = sha256(&json);
     let last: Option<(i64, String)> = conn

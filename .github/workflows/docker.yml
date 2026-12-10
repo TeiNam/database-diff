@@ -110,9 +110,84 @@ jobs:
           MYSQL84_PORT: '33084'
         run: npx vitest run test/mysql.int.test.ts test/apply.int.test.ts
 
+  # 생성 DDL 실증 테스트 (test:pg): PostgreSQL 13·17·18 service 컨테이너에 v1(역방향은 v1+v2 마이그레이션)을 만들고 → 생성 DDL 실행 →
+  # td-export 로 다시 내보내 TARGET 과 비교. 이미지 태그는 packages/core/docker-compose.test.yml 과 같게 둔다.
+  # SQL 은 컨테이너 안의 psql(서버와 같은 판)로 실행하므로 service 컨테이너 id 를 넘긴다
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      pg13:
+        image: postgres:13.23
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['127.0.0.1:55613:5432']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-retries 60
+      pg17:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['127.0.0.1:55617:5432']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-retries 60
+      pg18:
+        image: postgres:18.7
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['127.0.0.1:55618:5432']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-retries 60
+    # td-export: testdata/pg 샘플을 만든 판. 리눅스 x86_64 릴리스 tar.gz 의 SHA256 으로 확인한다
+    env:
+      TD_EXPORT_VERSION: v0.1.59
+      TD_EXPORT_SHA256: 8dabe79d4cf4b339548ad88fd14f4dd5765ec59142a9b44fe5e310fcde1053a1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
+      - name: Rust 툴체인 · wasm-bindgen 준비
+        run: |
+          rustup toolchain install --no-self-update
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
+      - run: npm run build:wasm
+      # tar.gz 에는 td-export 하나만 있다. 그 이름만 풀어 둔다
+      - name: td-export 내려받기
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/td-export.tar.gz" "https://github.com/TeiNam/rdbms-table-definer/releases/download/${TD_EXPORT_VERSION}/td-export-linux-x86_64.tar.gz"
+          echo "${TD_EXPORT_SHA256}  ${RUNNER_TEMP}/td-export.tar.gz" | sha256sum -c -
+          mkdir "${RUNNER_TEMP}/td-export-bin"
+          tar -xzf "${RUNNER_TEMP}/td-export.tar.gz" -C "${RUNNER_TEMP}/td-export-bin" td-export
+          "${RUNNER_TEMP}/td-export-bin/td-export" --version
+      - name: test:pg (PostgreSQL 13 · 17 · 18)
+        working-directory: packages/core
+        env:
+          PG_IT: '1'
+          TD_EXPORT: ${{ runner.temp }}/td-export-bin/td-export
+          PG13_CONTAINER: ${{ job.services.pg13.id }}
+          PG17_CONTAINER: ${{ job.services.pg17.id }}
+          PG18_CONTAINER: ${{ job.services.pg18.id }}
+          PG13_PORT: '55613'
+          PG17_PORT: '55617'
+          PG18_PORT: '55618'
+        run: npx vitest run test/pg.int.test.ts
+
   # 계산만 한다 (태그는 이미지가 올라간 뒤 release 잡에서 만든다)
   version:
-    needs: [test, test-mysql]
+    needs: [test, test-mysql, test-postgres]
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:

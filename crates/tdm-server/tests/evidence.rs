@@ -94,7 +94,7 @@ fn temp_db() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-/// 지금 앱으로 올린 뒤 증거 표(007)·파생 표(009)·databases.uid(010)를 지우고 user_version 을 5 로 내려, 006 이전 앱이 남긴 DB 처럼 만든다
+/// 지금 앱으로 올린 뒤 증거 표(007)·파생 표(009)·databases.uid(010)·databases.dialect(011)를 지우고 user_version 을 5 로 내려, 006 이전 앱이 남긴 DB 처럼 만든다
 fn v5_db(path: &Path, uploads: &[(&str, &str)]) -> Vec<i64> {
     let db = open_db(path).unwrap();
     let conn = db.lock();
@@ -114,7 +114,7 @@ fn v5_db(path: &Path, uploads: &[(&str, &str)]) -> Vec<i64> {
             ingest(&conn, &input).unwrap().version_id
         })
         .collect();
-    conn.execute_batch("DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; DROP TABLE schema_version_derivations; DROP TABLE schema_version_evidence; PRAGMA user_version = 5")
+    conn.execute_batch("DROP INDEX ux_databases_uid; ALTER TABLE databases DROP COLUMN uid; ALTER TABLE databases DROP COLUMN dialect; DROP TABLE schema_version_derivations; DROP TABLE schema_version_evidence; PRAGMA user_version = 5")
         .unwrap();
     ids
 }
@@ -152,7 +152,7 @@ fn v5_versions_are_judged_from_source_and_drops_follow_the_verdict() {
     };
     let db = open_db(&path).unwrap();
     let conn = db.lock();
-    assert_eq!(int(&conn, "PRAGMA user_version"), 10);
+    assert_eq!(int(&conn, "PRAGMA user_version"), 11);
     assert_eq!(
         evidence_rows(&conn),
         json!([
@@ -271,6 +271,8 @@ fn rejudging_golden_g1_keeps_every_verdict() {
     let path = dir.path().join("tdm.db");
     fs::copy(G1, &path).unwrap();
     let conn = Connection::open(&path).unwrap();
+    // 기동(open_db)처럼 마이그레이션(v10 → 011) 뒤에 재판정한다: 저장 모델을 읽는 쿼리가 databases.dialect 를 본다
+    migrate(&conn, None).unwrap();
     let verdicts = "SELECT version_id, level, evidence_json, stale_reason FROM schema_version_evidence ORDER BY version_id";
     let before = all(&conn, verdicts);
     conn.execute(

@@ -31,7 +31,7 @@ describe('인증 흐름', () => {
     renderApp('/');
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login'));
     expect(screen.getByRole('heading', { name: 'Database Diff' })).toBeInTheDocument();
-    expect(screen.getByText('MySQL ver.')).toBeInTheDocument();
+    expect(screen.getByText('MySQL · PostgreSQL')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/TeiNam/database-diff');
     expect(screen.getByText(/^v\d+\.\d+\.\d+/)).toBeInTheDocument();
   });

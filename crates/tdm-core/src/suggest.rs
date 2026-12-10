@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{read_arg, to_json};
+use crate::dialect::{Dialect, DumpKind, sniff_dump};
 use crate::error::CoreError;
 use crate::js::{DOT_CLASS, SPACE_CLASS, js_trim, js_trim_end, regex};
 
@@ -37,6 +38,9 @@ pub struct TargetSuggestion {
     pub database_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema_name: Option<String>,
+    /// PostgreSQL 정의서일 때만 싣는다 (MySQL 응답에는 키가 없다)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialect: Option<Dialect>,
 }
 
 /// td-export: {schema}({endpoint}).sql|md
@@ -73,6 +77,7 @@ pub fn suggest_target(filename: &str, text: &str) -> TargetSuggestion {
     let Some((name, ext)) = matched else {
         return TargetSuggestion::default();
     };
+    let is_pg = sniff_dump(filename, text) != DumpKind::Mysql;
     let format = if ext.eq_ignore_ascii_case("sql") {
         SourceFormat::Sql
     } else {
@@ -84,7 +89,13 @@ pub fn suggest_target(filename: &str, text: &str) -> TargetSuggestion {
     };
     TargetSuggestion {
         format: Some(format),
-        database_name: with_endpoint.as_ref().map(|c| database_of(group(c, 2))),
+        database_name: with_endpoint.as_ref().map(|c| {
+            if is_pg {
+                pg_database_of(group(c, 2))
+            } else {
+                database_of(group(c, 2))
+            }
+        }),
         // TS `fromText || match[1]`
         schema_name: Some(
             from_text
@@ -92,7 +103,16 @@ pub fn suggest_target(filename: &str, text: &str) -> TargetSuggestion {
                 .unwrap_or(name)
                 .to_owned(),
         ),
+        dialect: is_pg.then_some(Dialect::Postgresql),
     }
+}
+
+/// PG: `{endpoint}[_{port}]@{database}` → `{endpoint}[:{port}]/{database}`. `@` 가 없으면(--source-label) 괄호 안 값 그대로
+fn pg_database_of(label: &str) -> String {
+    label.split_once('@').map_or_else(
+        || label.to_owned(),
+        |(endpoint, db)| format!("{}/{db}", database_of(endpoint)),
+    )
 }
 
 /// TS `SQL_HEADER.exec(text)?.[1]`. regex-lite 는 리터럴로 건너뛰지 못해 처음부터 찾으면 머리말 없는 큰 업로드를 끝까지 훑는다 (20 MB 에 0.8–1.4 s, 최종 리뷰 M-3).
@@ -146,7 +166,60 @@ mod tests {
             format: Some(format),
             database_name: database_name.map(String::from),
             schema_name: Some(schema_name.into()),
+            dialect: None,
         }
+    }
+
+    const PG_HEAD: &str = "/* Database : sales */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\n";
+
+    fn pg(schema: &str, database: &str) -> TargetSuggestion {
+        TargetSuggestion {
+            dialect: Some(Dialect::Postgresql),
+            ..suggestion(SourceFormat::Sql, schema, Some(database))
+        }
+    }
+
+    #[test]
+    fn suggests_postgresql_names() {
+        let sales = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/pg/td-export-0.1.59/pg18/v2/sales(127.0.0.1_55418@shop).sql"
+        ))
+        .unwrap();
+        let cases = [
+            (
+                "sales(127.0.0.1_55418@shop).sql",
+                sales.as_str(),
+                "sales",
+                "127.0.0.1:55418/shop",
+            ),
+            ("public(db.local@app).sql", PG_HEAD, "sales", "db.local/app"),
+            ("public(prod-main).sql", PG_HEAD, "sales", "prod-main"),
+        ];
+        for (filename, text, schema, database) in cases {
+            assert_eq!(
+                suggest_target(filename, text),
+                pg(schema, database),
+                "{filename}"
+            );
+        }
+        let json = serde_json::to_string(&suggest_target("a(h@d).sql", PG_HEAD)).unwrap();
+        assert!(json.contains(r#""dialect":"postgresql""#), "{json}");
+    }
+
+    /// 최종 리뷰 A-I1: 라벨에 `@` 가 든 MySQL Markdown 은 MySQL 제안 규칙 그대로이고 응답에 `dialect` 키가 없다
+    #[test]
+    fn mysql_markdown_with_at_label_stays_mysql() {
+        let md = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/core/test/fixtures/td-export-0152/shop.md"
+        ))
+        .unwrap();
+        let got = suggest_target("app(ops@prod).md", &md);
+        assert_eq!(got.dialect, None);
+        assert_eq!(got.database_name.as_deref(), Some("ops@prod"));
+        let json = serde_json::to_value(&got).unwrap();
+        assert!(json.get("dialect").is_none(), "{json}");
     }
 
     /// 조사 §5.2: `.` 은 줄 끝 4자를 빼고, `/i` 는 ASCII 만 접고(ſql 은 sql 이 아니다), `\s`·`trim` 은 JS 공백이다 (U+0085 는 글자)

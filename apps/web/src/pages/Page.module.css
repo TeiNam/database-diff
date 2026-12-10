@@ -14,3 +14,4 @@
 .error { color: var(--del); font-size: var(--text-sm); }
 /* ALTER 스크립트 원문: 긴 줄은 접어서 표 너비를 밀어내지 않는다 */
 .script { margin: 0; font: var(--code)/var(--code-lh) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge { font-size: var(--text-xs, 11px); padding: 1px 6px; border-radius: var(--radius); border: 1px solid var(--border-strong); color: var(--fg-muted, inherit); font-family: inherit; }

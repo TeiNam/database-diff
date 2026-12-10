@@ -90,7 +90,10 @@ fn collect(start: usize, renames: &[&TableDiff], by_old: &HashMap<&str, usize>) 
 }
 
 /// 새 이름이 아직 다른 테이블의 이름이 아닌 절부터 내보낸다. 남은 것이 모두 순환이면 하나를 임시 이름으로 비켜 둔다
-fn order(pending: Vec<(String, String)>, used: &mut HashSet<String>) -> Vec<(String, String)> {
+pub(crate) fn order(
+    pending: Vec<(String, String)>,
+    used: &mut HashSet<String>,
+) -> Vec<(String, String)> {
     let mut out = vec![];
     let mut rest = pending;
     while !rest.is_empty() {

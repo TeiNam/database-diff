@@ -9,7 +9,7 @@ use crate::model::{Column, Index, IndexKind, Table};
 use crate::print::print_column;
 
 /// (op, 이름, from, to) 의 drop 마다 서명이 같은 첫 add(아직 쓰지 않은 이름)를 짝짓는다: (drop 이름, add 이름)
-fn pair_candidates<'a, T: 'a>(
+pub(crate) fn pair_candidates<'a, T: 'a>(
     changes: impl Iterator<Item = (Op, &'a str, Option<&'a T>, Option<&'a T>)>,
     sig: impl Fn(&T) -> String,
 ) -> Vec<(&'a str, &'a str)> {
@@ -37,7 +37,11 @@ fn change_parts<T>(c: &Change<T>) -> (Op, &str, Option<&T>, Option<&T>) {
     (c.op, &c.name, c.from.as_ref(), c.to.as_ref())
 }
 
-fn candidate(kind: RenameKind, table: Option<&str>, (from, to): (&str, &str)) -> RenameMapping {
+pub(crate) fn candidate(
+    kind: RenameKind,
+    table: Option<&str>,
+    (from, to): (&str, &str),
+) -> RenameMapping {
     RenameMapping {
         kind,
         table: table.map(str::to_owned),

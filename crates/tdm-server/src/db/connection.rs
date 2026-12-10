@@ -23,7 +23,7 @@ macro_rules! migration {
 }
 
 /// 파일 이름 순서. 번호는 파일 이름 앞 세 자리다
-const MIGRATIONS: [(u32, &str); 10] = [
+const MIGRATIONS: [(u32, &str); 11] = [
     migration!(1, "001_init.sql"),
     migration!(2, "002_migration_mappings.sql"),
     migration!(3, "003_schema_v3.sql"),
@@ -34,6 +34,7 @@ const MIGRATIONS: [(u32, &str); 10] = [
     migration!(8, "008_version_model_check.sql"),
     migration!(9, "009_version_derivations.sql"),
     migration!(10, "010_database_uid.sql"),
+    migration!(11, "011_postgresql.sql"),
 ];
 
 const PRAGMAS: &str = concat!(
@@ -223,7 +224,7 @@ mod tests {
             .filter(|(_, sql)| is_fk_off(sql))
             .map(|&(version, _)| version)
             .collect();
-        assert_eq!(fk_off, [3, 4]);
+        assert_eq!(fk_off, [3, 4, 11]);
     }
 
     /// 파일 이름에서 읽던 번호를 손으로 옮겼으므로, 폴더의 `NNN_*.sql` 과 번호·내용이 같은지 본다
@@ -248,7 +249,7 @@ mod tests {
             assert_eq!(file[..3].parse::<u32>().unwrap(), version, "{file}");
             assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), sql, "{file}");
         }
-        assert_eq!(latest_migration_version(), 10);
+        assert_eq!(latest_migration_version(), 11);
     }
 
     #[test]

@@ -42,11 +42,11 @@ const SECTIONS: Section[] = [
 ];
 
 // 서술형 열만 줄바꿈하고, 식별자·타입 같은 열은 한 줄로 두어 글자 중간에서 끊기지 않게 한다
-const WRAP_HEADERS = new Set(['Comment', 'Details', 'Expression']);
+const WRAP_HEADERS = new Set(['Comment', 'Details', 'Expression', 'Definition']);
 
 const asTable = (o?: DiffObject) => (o?.kind === 'table' ? o : undefined);
 
-interface GridRow {
+export interface GridRow {
   a?: string[];
   b?: string[];
   status: Status;
@@ -54,7 +54,7 @@ interface GridRow {
 }
 
 // 한 섹션을 표 하나로 그린다: BASE 절반 | 간격 | TARGET 절반이 같은 <tr> 에 있어 행 높이가 항상 같다
-function GridTable({ title, headers, rows }: { title: string; headers: string[]; rows: GridRow[] }) {
+export function GridTable({ title, headers, rows }: { title: string; headers: string[]; rows: GridRow[] }) {
   const half = (cells: string[] | undefined, other: string[] | undefined, side: 'base' | 'target', row: GridRow) =>
     headers.map((_, k) => {
       const value = cells?.[k] ?? '';
@@ -98,7 +98,7 @@ function GridTable({ title, headers, rows }: { title: string; headers: string[];
 }
 
 // 보이는 셀이 같아도 diff 가 변경으로 본 행(charset·위치 등 일부 속성)은 mod 로 표시한다
-function rowStatus(a: string[] | undefined, b: string[] | undefined, flagged: boolean): Status {
+export function rowStatus(a: string[] | undefined, b: string[] | undefined, flagged: boolean): Status {
   if (!a) return 'add';
   if (!b) return 'del';
   return flagged || a.join('\u0000') !== b.join('\u0000') ? 'mod' : 'same';

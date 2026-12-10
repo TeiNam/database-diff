@@ -5,7 +5,7 @@ import type { ObjectKind } from '../api/types';
 export type { ObjectKind };
 export type Tab = 'summary' | 'diff' | 'ddl' | 'migration';
 
-const OBJECT_KINDS: readonly string[] = ['table', 'view', 'function', 'procedure'];
+const OBJECT_KINDS: readonly string[] = ['table', 'view', 'function', 'procedure', 'materialized_view', 'sequence', 'type', 'extension'];
 const kindOf = (v: string | null): ObjectKind => (v !== null && OBJECT_KINDS.includes(v) ? v : 'table') as ObjectKind;
 
 const TABS: readonly string[] = ['summary', 'diff', 'ddl', 'migration'];

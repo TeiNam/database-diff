@@ -30,6 +30,7 @@ const AREAS: &[Dispatch] = &[
     crate::migration_flow::dispatch, // migration-flow.ts
     crate::parse_dump::dispatch,     // parse-dump.ts
     crate::parse_md::dispatch,       // parse-md.ts
+    crate::pg::dispatch,             // pg.ts
     crate::print::dispatch,          // print.ts
     suggest::dispatch,               // suggest.ts
     test_hooks,                      // 테스트 전용
@@ -137,6 +138,9 @@ fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
     use crate::migration_flow::MigrationFlow;
     use crate::model::SchemaModel;
     use crate::parse_dump::ParsedDump;
+    use crate::pg::diff::PgSchemaDiff;
+    use crate::pg::model::PgSchemaModel;
+    use crate::pg::parse::PgParsedDump;
     use crate::suggest::TargetSuggestion;
 
     let type_name = args.first().and_then(Value::as_str).unwrap_or_default();
@@ -158,6 +162,9 @@ fn roundtrip_for_test(name: &str, args: &[Value]) -> Result<Value, CoreError> {
         ParsedDump,
         SchemaModel,
         SchemaDiff,
+        PgParsedDump,
+        PgSchemaModel,
+        PgSchemaDiff,
         Statement,
         DmsMapping,
         DmsWarning,

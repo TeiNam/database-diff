@@ -30,14 +30,19 @@ use crate::partial_fill::{
 use crate::print::{print_foreign_key, print_routine, print_table, print_view};
 use crate::table_rename::{rename_groups, rename_table_sql};
 
-/// `Statement.kind` (`'table' | 'view' | RoutineKind`). card-bundle.ts 의 `Kind` 도 이 타입이다
+/// `Statement.kind` (`'table' | 'view' | RoutineKind`, PG 는 `materialized_view`·`sequence`·`type`·`extension` 도).
+/// card-bundle.ts 의 `Kind` 도 이 타입이다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Table,
     View,
     Function,
     Procedure,
+    MaterializedView,
+    Sequence,
+    Type,
+    Extension,
 }
 
 impl Kind {
@@ -48,6 +53,10 @@ impl Kind {
             Kind::View => "view",
             Kind::Function => "function",
             Kind::Procedure => "procedure",
+            Kind::MaterializedView => "materialized_view",
+            Kind::Sequence => "sequence",
+            Kind::Type => "type",
+            Kind::Extension => "extension",
         }
     }
 }
@@ -611,7 +620,8 @@ fn pinned_indexes(d: &TableDiff, drops: &[&Change<ForeignKey>]) -> Vec<String> {
 
 /// 문장 머리 주석: '-- [~] TABLE 이름'. 이름의 줄바꿈은 이스케이프된다 (comment-text)
 pub fn statement_header(op: Op, kind: Kind, object: &str) -> String {
-    let kind = kind.as_str().to_uppercase();
+    // `materialized_view` 는 `MATERIALIZED VIEW` 로 보인다 (MySQL 종류에는 `_` 가 없다)
+    let kind = kind.as_str().to_uppercase().replace('_', " ");
     comment_line(&format!("[{}] {kind} {object}", mark(op)))
 }
 

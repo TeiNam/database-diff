@@ -9,6 +9,7 @@ use tdm_core::apply::print_dump::print_sql_dump;
 use tdm_core::apply::types::{
     ApplyDefaults, ApplyError, ApplyOptions, ApplyResult, PartialApplyDefaults, is_apply_failure,
 };
+use tdm_core::dialect::Dialect;
 use tdm_core::diff::{Op, RenameMapping, SchemaDiff, diff_schemas};
 use tdm_core::error::CoreError;
 use tdm_core::model::{EvidenceLevel, SchemaEvidence, SchemaModel, literal};
@@ -21,7 +22,7 @@ use crate::repos::evidence::load_evidence;
 use crate::repos::renames::write_renames;
 use crate::repos::versions::{
     VersionDetail, VersionFingerprint, VersionMeta, VersionRef, get_version_fingerprint,
-    latest_sql_version, load_version,
+    get_version_meta, latest_sql_version, load_version,
 };
 use crate::services::alter_defaults::suggest_sql_mode;
 use crate::services::alter_round_trip::{RoundTripInput, round_trip_mismatches};
@@ -39,6 +40,7 @@ const MISSING_EXPECTED_BASE: &str = "저장하려면 미리보기가 돌려준 �
 const STALE_BASE: &str = "기준 버전이 바뀌었습니다 — 미리보기 뒤에 다른 곳에서 지우고 다시 올렸을 수 있습니다. 미리보기를 다시 실행하세요";
 const MD_BASE: &str =
     "MD 로 올린 버전에는 ALTER 를 적용할 수 없습니다 — SQL 덤프 버전을 기준으로 고르세요";
+const MYSQL_ONLY: &str = "ALTER 적용은 MySQL 버전에서만 할 수 있습니다";
 const BAD_FILENAME: &str = "ALTER 스크립트 파일 이름은 .sql 로 끝나야 합니다";
 const NO_CHANGES: &str = "변경 없음 — 스크립트를 적용해도 기준 버전과 같습니다";
 const ROUND_TRIP_LOG: &str = "ALTER 안전망: 출력한 덤프를 다시 읽은 결과가 적용 결과와 다릅니다";
@@ -204,6 +206,12 @@ pub fn apply_alter_with(
     input: &AlterInput<'_>,
     print: &Printer,
 ) -> Result<AlterResult, ApiError> {
+    // DB 를 보지 않는 입력 검사가 먼저다 (없는 버전이어도 400)
+    if !input.dry_run && input.expected_base.is_none() {
+        return Err(bad_request(MISSING_EXPECTED_BASE));
+    }
+    // PG 버전은 지문·모델(PG 모양)을 보기 전에 가린다 (없는 버전은 404)
+    check_mysql_base(&get_version_meta(conn, input.base_id)?)?;
     let (current, latest) = check_expected_base(conn, input)?;
     let base = load_version(conn, input.base_id)?;
     check_base(&base)?;
@@ -267,14 +275,12 @@ fn reprint(
 }
 
 /// 기준 버전은 행 ID 로 가리키는데, 가장 큰 ID 의 버전을 지우면 다른 업로드가 그 ID 를 다시 쓴다. 지문이 없으면 미리보기 뒤에 바뀐 버전에
-/// 그대로 적용되므로 저장은 지문을 요구한다 (R4-01). 모델을 읽기 전에 가린다. 지금의 base 와 그 스키마의 최신 SQL 버전을 돌려준다 (없는 버전은 404)
+/// 그대로 적용되므로 저장은 지문을 요구한다 (R4-01 — 지문이 없는 저장은 apply_alter_with 가 맨 앞에서 거부한다). 모델을 읽기 전에 가린다.
+/// 지금의 base 와 그 스키마의 최신 SQL 버전을 돌려준다 (없는 버전은 404)
 fn check_expected_base(
     conn: &Connection,
     input: &AlterInput<'_>,
 ) -> Result<(PreviewBase, VersionRef), ApiError> {
-    if !input.dry_run && input.expected_base.is_none() {
-        return Err(bad_request(MISSING_EXPECTED_BASE));
-    }
     let (current, latest) = current_base(conn, input.base_id)?;
     // 미리보기 뒤에 기준 버전이 바뀌었다 (R4-01·R5-01)
     let expected = input.expected_base.as_ref();
@@ -299,8 +305,18 @@ fn current_base(conn: &Connection, base_id: i64) -> Result<(PreviewBase, Version
     Ok((current, latest))
 }
 
-/// MD 출처와 예전 파서로 저장된 모델(stale)은 기준이 될 수 없다
+/// ALTER 적용(과 그 기본값 제안)은 MySQL 버전에서만 한다 — PostgreSQL 은 ALTER 를 모델에 적용하는 core 가 없다
+pub fn check_mysql_base(version: &VersionMeta) -> Result<(), ApiError> {
+    if version.dialect == Dialect::Mysql {
+        Ok(())
+    } else {
+        Err(bad_request(MYSQL_ONLY))
+    }
+}
+
+/// PostgreSQL 버전, MD 출처와 예전 파서로 저장된 모델(stale)은 기준이 될 수 없다
 fn check_base(base: &VersionDetail) -> Result<(), ApiError> {
+    check_mysql_base(&base.version)?;
     if base.version.source_format != "sql" {
         return Err(bad_request(MD_BASE));
     }

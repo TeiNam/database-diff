@@ -35,7 +35,7 @@ fn vacuum_into_makes_consistent_snapshot_of_running_db() {
     let copy = open_db(&target).unwrap();
     let conn = copy.lock();
     assert_eq!(int(&conn, "SELECT COUNT(*) AS n FROM users"), 1);
-    assert_eq!(int(&conn, "PRAGMA user_version"), 10);
+    assert_eq!(int(&conn, "PRAGMA user_version"), 11);
 }
 
 /// 이미 있는 파일은 덮어쓰지 않는다
@@ -103,7 +103,7 @@ fn backup_command_messages_and_exit_codes() {
     );
     assert_eq!(
         int(&open_db(&snap).unwrap().lock(), "PRAGMA user_version"),
-        10
+        11
     );
     assert_eq!(
         run(&["./snap.db"]),

@@ -6,7 +6,7 @@ export interface ParseWarning {
   // non-schema: 스키마 정의가 아닌 문장·구조 (업로드 거부), incomplete: 끊긴 파일 등 불완전하다는 증거 (저장하되 경고),
   // unverified: 완전한 덤프라는 증거도 불완전하다는 증거도 없음 (td-export 0.1.15 SQL 등 — 업로드 시 서버가 붙인다. 삭제 문장은 수동 확인)
   code: 'parse-error' | 'round-trip' | 'empty-schema' | 'non-schema' | 'incomplete' | 'unverified';
-  kind: 'table' | 'view' | 'routine' | 'schema';
+  kind: 'table' | 'view' | 'routine' | 'schema' | 'sequence' | 'type' | 'extension'; // sequence·type·extension 은 PostgreSQL 덤프만
   object: string;
   line: number;
   message: string;

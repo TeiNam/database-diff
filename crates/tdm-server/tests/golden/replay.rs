@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use tdm_server::app::{AppContext, build_app_with};
 use tdm_server::config::Config;
-use tdm_server::db::connection::open_db;
+use tdm_server::db::connection::{migrate, open_db};
 use tdm_server::server::Logger;
 use tdm_server::services::transfer::bundle::open_bundle;
 use tdm_server::services::transfer::crypto::decrypt_bundle;
@@ -73,7 +73,7 @@ pub struct G1App {
     _dir: TempDir,
 }
 
-/// open_db 가 기동 때처럼 G1 사본을 연다 (마이그레이션 없음, 재판정은 할 일이 없다)
+/// open_db 가 기동 때처럼 G1 사본을 연다 (v10 이라 011 만 돈다, 재판정은 할 일이 없다)
 pub fn g1_app(config: Config) -> G1App {
     let dir = TempDir::with_prefix("tdm-golden-").unwrap();
     let path = dir.path().join("tdm.db");
@@ -97,7 +97,8 @@ fn g1_uids() -> Vec<(String, String)> {
         .collect()
 }
 
-/// 세션 표를 뺀 모든 행. 표마다 모든 열로 정렬한다 (VACUUM INTO 는 정수 기본 키가 없는 표의 rowid 를 다시 매길 수 있다)
+/// 세션 표를 뺀 모든 행. 표마다 모든 열로 정렬한다 (VACUUM INTO 는 정수 기본 키가 없는 표의 rowid 를 다시 매길 수 있다).
+/// 골든은 v10 이라 011 의 databases.dialect 가 없다: 값이 mysql 인 그 키만 뺀다 (다른 값이면 비교에서 드러난다)
 pub fn dump_without_sessions(conn: &Connection) -> Value {
     let tables = common::strings(
         conn,
@@ -111,10 +112,31 @@ pub fn dump_without_sessions(conn: &Connection) -> Value {
             let columns = conn.prepare(&select).unwrap().column_count();
             let order: Vec<String> = (1..=columns).map(|i| i.to_string()).collect();
             let rows = all(conn, &format!("{select} ORDER BY {}", order.join(", ")));
+            let rows = if t == "databases" {
+                without_mysql_dialect(&rows)
+            } else {
+                rows
+            };
             (t, rows)
         })
         .collect::<Map<_, _>>()
         .into()
+}
+
+fn without_mysql_dialect(rows: &Value) -> Value {
+    let rows = rows.as_array().expect("행 목록");
+    rows.iter()
+        .map(|row| -> Value {
+            let row = row.as_object().expect("행");
+            row.iter()
+                .filter(|(column, value)| {
+                    !(*column == "dialect" && value.as_str() == Some("mysql"))
+                })
+                .map(|(column, value)| (column.clone(), value.clone()))
+                .collect::<Map<_, _>>()
+                .into()
+        })
+        .collect()
 }
 
 /// `template` 의 `0` 자리는 ASCII 숫자, 나머지는 같은 바이트인 구간을 `mask` 로 바꾼다
@@ -449,6 +471,11 @@ fn same_export(golden: &str, body: &[u8]) -> Result<(), String> {
     decrypt_bundle(&golden_path(golden), &node, PASSPHRASE)
         .map_err(|e| format!("Node 파일 복호화 {e}"))?;
     open_bundle(&rust).map_err(|e| format!("open_bundle {}", e.message))?;
+    // Node 파일은 v10 이다: 받는 쪽(open_bundle 의 verify)처럼 이 앱의 마이그레이션으로 최신까지 올려 비교한다
+    // (011 이 databases.dialect 를 mysql 로 채우고 objects 를 같은 행으로 다시 만든다. 골든 파일 자체는 그대로 둔다)
+    let upgraded = Connection::open(&node).map_err(|e| format!("Node 파일 열기 {e}"))?;
+    migrate(&upgraded, None).map_err(|e| format!("Node 파일 마이그레이션 {e}"))?;
+    drop(upgraded);
     let (rust, node) = (logical(&rust), logical(&node));
     if rust == node {
         Ok(())

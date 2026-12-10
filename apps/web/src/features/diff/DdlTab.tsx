@@ -2,8 +2,9 @@ import type { Statement } from '@tdm/core';
 import { commentLine, renderDdl, statementHeader, statementText } from '@tdm/core';
 import { useEffect, useRef, useState } from 'react';
 import { useFreshDiff } from '../../api/hooks';
-import type { DiffResponse } from '../../api/types';
+import type { AnyDiffResponse } from '../../api/types';
 import { Icon } from '../../components/Icon';
+import { isPartialDiff } from '../../lib/object-diff';
 import { useSchemaContext } from '../../hooks/useSchemaContext';
 import { copyText } from '../../lib/clipboard';
 import { downloadText } from '../../lib/download';
@@ -46,12 +47,12 @@ function CopyButton({ getText, label = '복사', disabled = false }: { getText: 
 const safeFileName = (name: string) => name.replace(/[\\/:*?"<>|\s]/g, '_');
 
 // partial: MD 출처 diff 면 한 문장만 복사해도 전체 DDL 처럼 [MD 기반] 안내를 맨 앞에 붙인다
-function StatementBlock({ st, partial, refresh }: { st: Statement; partial: boolean; refresh: () => Promise<DiffResponse> }) {
+function StatementBlock({ st, partial, refresh }: { st: Statement; partial: boolean; refresh: () => Promise<AnyDiffResponse> }) {
   const header = `${MARK[st.op]} ${st.kind.toUpperCase()} ${st.object}`;
   const text = renderDdl([st], partial);
   const getText = async () => {
     const fresh = await refresh();
-    if (!fresh.statements.some((x) => renderDdl([x], fresh.diff.partial) === text)) throw new StaleStatementError();
+    if (!fresh.statements.some((x) => renderDdl([x], isPartialDiff(fresh.diff)) === text)) throw new StaleStatementError();
     return text;
   };
   return (
@@ -73,7 +74,7 @@ const DIRECTIONS = ['forward', 'backward'] as const;
 
 // 앱은 DDL을 실행하지 않는다. 보여 주고 복사·다운로드만 한다.
 // 다른 사용자가 매핑·rename 을 바꿨을 수 있어 복사·다운로드 직전에 최신 diff 를 다시 받아 그 결과를 쓴다
-export function DdlTab({ data }: { data: DiffResponse }) {
+export function DdlTab({ data }: { data: AnyDiffResponse }) {
   const ctx = useSchemaContext();
   const refresh = useFreshDiff(data.base.id, data.target.id);
   const [downloadFailed, setDownloadFailed] = useState(false);
@@ -107,7 +108,7 @@ export function DdlTab({ data }: { data: DiffResponse }) {
       {data.statements.length === 0 ? (
         <p className={s.empty}>적용할 DDL이 없습니다</p>
       ) : (
-        data.statements.map((st, i) => <StatementBlock key={i} st={st} partial={data.diff.partial} refresh={refresh} />)
+        data.statements.map((st, i) => <StatementBlock key={i} st={st} partial={isPartialDiff(data.diff)} refresh={refresh} />)
       )}
     </section>
   );

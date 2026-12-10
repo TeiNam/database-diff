@@ -1,6 +1,7 @@
 //! 버전의 완전성 판정과 stale 사유 (repos/evidence.ts, 정찰 §3.6·H29)
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
+use tdm_core::dialect::Dialect;
 use tdm_core::js::quote_json_string;
 use tdm_core::model::{EvidenceLevel, SchemaEvidence};
 
@@ -25,6 +26,10 @@ impl JudgedBy {
 /// 2: 17회차 (원문 없는 버전·저장 모델 JSON 손상 버전도 stale). 파서·완전성 판정 결과가 바뀌면 tests/judge_rev.rs 의 스냅샷
 /// 검사가 실패한다 — Node 의 JUDGE_REV 와 함께 이 판을 올리고 스냅샷을 다시 만든다 (17회차 5)
 pub const JUDGE_REV: i64 = 2;
+/// PostgreSQL 버전의 판정 규칙 판. MySQL 판을 올리면 MySQL 버전 전체를 다시 판정하므로 따로 둔다 — PG 파서·완전성 판정 결과가 바뀌면
+/// tests/judge_rev.rs 의 PG 스냅샷 검사가 실패한다. 이 판을 올리고 스냅샷을 다시 만든다. 올릴 때 `.tdm` 가져오기의 PG 모델 대조
+/// (transfer/bundle.rs `verify_pg_models`)도 다시 정한다 — 옛 파일의 PG 버전은 지금 파서 모델과 달라 거부된다
+pub const PG_JUDGE_REV: i64 = 1;
 
 const UNREADABLE_REASON: &str = "저장된 완전성 판정을 읽지 못했습니다";
 const SAVE_SQL: &str = "INSERT INTO schema_version_evidence (version_id, level, evidence_json, judged_by, judge_rev, stale_reason) VALUES (?, ?, ?, ?, ?, ?)
@@ -110,12 +115,21 @@ pub fn stored_evidence_json(
     .optional()
 }
 
-/// `saveEvidence`. stale_reason: 저장 모델이 원문을 지금 파서로 다시 파싱한 모델과 다를 때의 사유 (업로드 때는 항상 같아 None)
+/// 버전 dialect 의 판정 규칙 판
+pub fn judge_rev_of(dialect: Dialect) -> i64 {
+    match dialect {
+        Dialect::Mysql => JUDGE_REV,
+        Dialect::Postgresql => PG_JUDGE_REV,
+    }
+}
+
+/// `saveEvidence`. 판은 버전 dialect 의 것이다. stale_reason: 저장 모델이 원문을 지금 파서로 다시 파싱한 모델과 다를 때의 사유 (업로드 때는 항상 같아 None)
 pub fn save_evidence(
     conn: &Connection,
     version_id: i64,
     e: &SchemaEvidence,
     judged_by: JudgedBy,
+    dialect: Dialect,
     stale_reason: Option<&str>,
 ) -> rusqlite::Result<()> {
     let params = (
@@ -123,7 +137,7 @@ pub fn save_evidence(
         level_str(e.level),
         evidence_json(e),
         judged_by.as_str(),
-        JUDGE_REV,
+        judge_rev_of(dialect),
         stale_reason,
     );
     conn.execute(SAVE_SQL, params)?;

@@ -1,4 +1,4 @@
-//! db.test.ts. 끝의 골든 G1 경우는 TS 대응이 없다(정찰 §9.2 G1: Node 가 만든 DB 를 마이그레이션 없이 연다)
+//! db.test.ts. 끝의 골든 G1 경우는 TS 대응이 없다(정찰 §9.2 G1: Node 가 만든 v10 DB 를 011 만 돌려 연다)
 mod common;
 
 use std::fs;
@@ -51,7 +51,7 @@ fn migrations_create_tables_and_raise_user_version() {
             "version_objects",
         ]
     );
-    assert_eq!(int(&conn, "PRAGMA user_version"), 10);
+    assert_eq!(int(&conn, "PRAGMA user_version"), 11);
     assert_eq!(int(&conn, "PRAGMA foreign_keys"), 1);
 }
 
@@ -63,7 +63,7 @@ fn reopening_does_not_repeat_migrations() {
     drop(open_db(&path).unwrap());
     let db = open_db(&path).unwrap();
     let conn = db.lock();
-    assert_eq!(int(&conn, "PRAGMA user_version"), 10);
+    assert_eq!(int(&conn, "PRAGMA user_version"), 11);
     assert_eq!(int(&conn, "PRAGMA synchronous"), 1); // NORMAL
     assert_eq!(int(&conn, "PRAGMA journal_size_limit"), 67108864);
 }
@@ -116,7 +116,7 @@ fn refuses_db_newer_than_app() {
     assert!(message.contains("구 버전"));
     assert_eq!(
         message,
-        "DB 스키마 버전(999)이 이 앱이 아는 최신 버전(10)보다 높습니다. 구 버전 이미지로 내려간 것 같습니다 — 새 버전으로 실행하거나 백업에서 복원하세요"
+        "DB 스키마 버전(999)이 이 앱이 아는 최신 버전(11)보다 높습니다. 구 버전 이미지로 내려간 것 같습니다 — 새 버전으로 실행하거나 백업에서 복원하세요"
     );
 }
 
@@ -218,6 +218,24 @@ fn table_rows(conn: &Connection) -> Vec<(String, Vec<Vec<Value>>)> {
         .collect()
 }
 
+/// 011 이 databases 끝에 더하는 dialect 열: 옛 Database 는 모두 mysql 이다 (정렬은 앞 열에서 끝나 그대로다)
+fn with_mysql_dialect(tables: Vec<(String, Vec<Vec<Value>>)>) -> Vec<(String, Vec<Vec<Value>>)> {
+    tables
+        .into_iter()
+        .map(|(table, rows)| {
+            if table != "databases" {
+                return (table, rows);
+            }
+            let mysql = Value::Text("mysql".to_owned());
+            let rows = rows
+                .into_iter()
+                .map(|row| [row, vec![mysql.clone()]].concat())
+                .collect();
+            (table, rows)
+        })
+        .collect()
+}
+
 /// 앱의 표·인덱스 정의 (sqlite_master)
 fn schema(conn: &Connection) -> Vec<Vec<Value>> {
     let mut stmt = conn
@@ -236,20 +254,21 @@ fn journal_mode(conn: &Connection) -> String {
         .unwrap()
 }
 
-/// open_db 가 G1 사본을 마이그레이션 없이 연다. 기동 시 재판정(backfill)도 할 일이 없어 표 내용은 그대로이고(브리프: G1 에서 아무것도 바꾸지 않는다) WAL 로 바뀐다
+/// open_db 가 G1 사본(v10)에 011 만 돌려 연다. 기동 시 재판정(backfill)도 할 일이 없어 표 내용은 databases 의 dialect 열(모두 mysql)이
+/// 붙는 것 말고 그대로이고(브리프: G1 에서 아무것도 바꾸지 않는다) WAL 로 바뀐다
 fn check_g1(path: &Path, journal_before: &str) {
     let before = Connection::open(path).unwrap();
     assert_eq!(journal_mode(&before), journal_before);
     assert_eq!(int(&before, "PRAGMA user_version"), 10);
-    let rows = table_rows(&before);
+    let rows = with_mysql_dialect(table_rows(&before));
     drop(before);
 
     let db = open_db(path).unwrap();
     {
         let conn = db.lock();
-        assert_eq!(int(&conn, "PRAGMA user_version"), 10);
+        assert_eq!(int(&conn, "PRAGMA user_version"), 11);
         assert_eq!(journal_mode(&conn), "wal");
-        // 마이그레이션이 돌았다면 003 이 업로드 데이터를 비우고 010 은 열을 다시 더하다 실패한다. 재판정이 돌았다면 judged_by 가 backfill 이 된다
+        // 003~010 이 다시 돌았다면 003 이 업로드 데이터를 비우고 010 은 열을 다시 더하다 실패한다. 재판정이 돌았다면 judged_by 가 backfill 이 된다
         assert_eq!(table_rows(&conn), rows);
         assert_eq!(
             strings(&conn, "SELECT username FROM users ORDER BY id", []),
@@ -261,9 +280,9 @@ fn check_g1(path: &Path, journal_before: &str) {
     close_db(db).unwrap();
 }
 
-/// 골든 G1 을 마이그레이션 없이 연다 (VACUUM INTO 결과라 delete 저널)
+/// 골든 G1 을 011 만 돌려 연다 (VACUUM INTO 결과라 delete 저널)
 #[test]
-fn opens_golden_g1_without_migration() {
+fn opens_golden_g1_with_only_migration_011() {
     let dir = tempfile::tempdir().unwrap();
     check_g1(&g1_copy(dir.path()), "delete");
 }

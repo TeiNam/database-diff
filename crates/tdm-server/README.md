@@ -81,6 +81,18 @@ Roles: `admin` (everything, including account management), `dba` (every data cha
 
 A migration mapping belongs to a Schema pair (As-Is → To-Be). Uploading again for the same pair adds a revision, and the latest revision is applied automatically whenever the BASE version belongs to the From Schema and the TARGET version to the To Schema. When BASE and TARGET are the other way round, the reverse pair's DMS mapping and manual renames are inverted so the revert DDL also uses RENAME (manual renames for a pair take precedence; if the pair was never saved — saving an empty list counts — the renames saved for the reverse pair are inverted and returned with `reversed: true`; the table of a column/index rename is mapped through the inverted manual table renames, then the DMS table renames; only renames actually applied by the reverse pair's diff are inverted). When a manual table rename overrides a DMS table rename, the DMS column/index renames move to the final table correspondence. The Migration table is built only for the forward pair. Renames in `GET /diff` carry `source: 'dms' | 'manual'`. `PUT /diff/renames` saves manual renames only: entries identical to a DMS-derived rename are dropped on the server before the 500-entry limit is applied, and a save where two mappings (at least one manual) go to the same name is rejected with 400.
 
+### PostgreSQL
+
+- JSON responses carry `"dialect": "postgresql"` only for PostgreSQL: on the Database objects of `GET /tree`, on `VersionMeta`, and on `diff`, `baseModel`, and `targetModel` of `GET /diff`. MySQL responses have no `dialect` key and are unchanged.
+- The dialect of a Database is decided by its first upload and cannot be changed (`PATCH /databases/:id` does not accept it). `POST /databases` takes an optional `dialect` (`mysql` by default): a Database created through the API without it is MySQL, so a PostgreSQL upload to it is rejected. `.tdm` export and import carry the dialect; a `.tdm` file exported before PostgreSQL support is imported as MySQL.
+- Upload rejections are not an HTTP error: `POST /uploads` answers 200 with `{ status: 'error', message }` per file. The messages are:
+  - `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`; `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`; rejected PostgreSQL files (`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 or earlier).
+- New 400 responses:
+  - `GET /diff` and `PUT /diff/renames`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`; `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
+  - `POST /versions/:id/alter` and `GET /versions/:id/alter-defaults`: `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`.
+  - `POST /migrations` and `GET /migration-flow?base=&target=`: `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`.
+- A PostgreSQL TARGET without the `/* PostgreSQL database dump complete */` trailer is not complete: drop statements for absent objects are returned as `[수동 확인 필요]` comments.
+
 ## Testing
 
 ```bash

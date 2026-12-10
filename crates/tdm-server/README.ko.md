@@ -81,6 +81,18 @@ nginx·ALB 같은 리버스 프록시 뒤에 두면 모든 요청의 소켓 주�
 
 전환 매핑은 Schema 쌍(As-Is → To-Be)에 붙습니다. 같은 쌍에 다시 올리면 리비전이 늘고, BASE 버전이 From Schema, TARGET 버전이 To Schema 에 속하면 최신 리비전이 자동 적용됩니다. BASE·TARGET 이 반대이면 역쌍의 DMS 매핑과 수동 rename 을 뒤집어 rename 으로 반영해 되돌리기 DDL 에도 RENAME 이 나옵니다(그 쌍에 저장된 수동 매핑이 있으면 그것을 쓰고, 그 쌍에 저장한 적이 없을 때만 — 빈 목록 저장도 저장입니다 — 역쌍에 저장된 수동 매핑을 뒤집어 `reversed: true` 로 돌려줌. 컬럼·인덱스 rename 의 테이블은 뒤집은 수동 테이블 rename, 없으면 DMS 테이블 rename 으로 대응시킴. 역쌍 diff 에서 실제로 적용된 rename 만 뒤집음). 수동 테이블 rename 이 DMS 테이블 rename 을 덮으면 DMS 컬럼·인덱스 rename 의 테이블도 최종 테이블 대응으로 옮깁니다. 전환 표는 정방향 쌍에서만 만듭니다. `GET /diff` 의 `renames` 항목에는 `source: 'dms' | 'manual'` 이 붙습니다. `PUT /diff/renames` 는 수동 rename 만 저장하며, DMS 에서 온 rename 과 같은 항목은 500개 한도를 적용하기 전에 서버가 거릅니다. 같은 이름으로 가는 매핑이 둘 이상(그중 수동 매핑 포함)이면 400 으로 거부합니다.
 
+### PostgreSQL
+
+- JSON 응답은 PostgreSQL 일 때만 `"dialect": "postgresql"` 을 싣습니다: `GET /tree` 의 Database 객체, `VersionMeta`, `GET /diff` 의 `diff`·`baseModel`·`targetModel`. MySQL 응답에는 `dialect` 키가 없고 바뀌지 않았습니다.
+- Database 의 dialect 는 첫 업로드가 정하고 바꿀 수 없습니다(`PATCH /databases/:id` 가 받지 않습니다). `POST /databases` 는 선택 필드 `dialect`(기본 `mysql`)를 받습니다: API 로 `dialect` 없이 만든 Database 는 MySQL 이라 PostgreSQL 업로드가 거부됩니다. `.tdm` 내보내기·가져오기가 dialect 를 함께 옮기고, PostgreSQL 지원 이전에 내보낸 `.tdm` 은 MySQL 로 들어옵니다.
+- 업로드 거부는 HTTP 오류가 아닙니다: `POST /uploads` 는 200 으로 답하고 파일마다 `{ status: 'error', message }` 를 줍니다. 메시지는 다음과 같습니다:
+  - `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`, `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`, 거부하는 PostgreSQL 파일(`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 이하).
+- 새로 생긴 400 응답:
+  - `GET /diff`, `PUT /diff/renames`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`, `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
+  - `POST /versions/:id/alter`, `GET /versions/:id/alter-defaults`: `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`.
+  - `POST /migrations`, `GET /migration-flow?base=&target=`: `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`.
+- `/* PostgreSQL database dump complete */` 끝 표시가 없는 PostgreSQL TARGET 은 완전하지 않아, 없어진 객체의 삭제 문장이 `[수동 확인 필요]` 주석으로 나옵니다.
+
 ## 테스트
 
 ```bash

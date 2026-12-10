@@ -3,6 +3,7 @@ pub mod alter;
 pub mod alter_defaults;
 pub mod alter_round_trip;
 pub mod cache;
+pub mod diff_dialect;
 pub mod diff_service;
 pub mod evidence_backfill;
 pub mod ingest;

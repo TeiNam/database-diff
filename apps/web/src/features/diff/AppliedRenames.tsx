@@ -1,6 +1,6 @@
 import type { RenameMapping } from '@tdm/core';
 import type { ReactNode } from 'react';
-import type { DiffResponse, SourcedRename } from '../../api/types';
+import type { AnyDiffResponse, SourcedRename } from '../../api/types';
 import { Banner } from '../../components/Banner';
 import s from './diff.module.css';
 
@@ -15,7 +15,7 @@ export const manualRenames = (renames: SourcedRename[]): RenameMapping[] =>
 
 // 적용된 rename(수동·DMS)을 출처와 함께, 적용하지 못한 rename 을 이유와 함께 보여 준다. 화면 배너와 HTML 리포트가 함께 쓴다
 // renderRelease: 이 쌍에 저장된 수동 매핑 옆에 둘 해제 버튼 (없으면 읽기 전용). dmsOpen: DMS 목록을 펼친 채로 둔다 (리포트)
-export function AppliedRenames({ data, renderRelease, dmsOpen = false }: { data: DiffResponse; renderRelease?: (mapping: RenameMapping) => ReactNode; dmsOpen?: boolean }) {
+export function AppliedRenames({ data, renderRelease, dmsOpen = false }: { data: AnyDiffResponse; renderRelease?: (mapping: RenameMapping) => ReactNode; dmsOpen?: boolean }) {
   const manual = manualRenames(data.renames);
   const reversed = new Set(data.renames.filter((r) => r.reversed).map(describeRename));
   const dms = data.renames.filter(isDms);

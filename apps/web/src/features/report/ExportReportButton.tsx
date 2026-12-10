@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { DiffResponse } from '../../api/types';
+import type { AnyDiffResponse } from '../../api/types';
 import { Icon } from '../../components/Icon';
 import { downloadText } from '../../lib/download';
 import { APP_VERSION } from '../../meta';
@@ -18,14 +18,14 @@ type ExportState = { status: 'idle' } | { status: 'pending' } | { status: 'faile
 
 // 지금 고른 BASE·TARGET 비교와 보기 방식으로 HTML 리포트를 만들어 내려받는다. load 는 테스트에서 바꿔 끼운다
 export function ExportReportButton({ data, mode, layout, generatedBy, load = loadReportModule }: {
-  data?: DiffResponse; mode: 'sql' | 'grid'; layout: 'split' | 'unified'; generatedBy?: string; load?: () => Promise<ReportModule>;
+  data?: AnyDiffResponse; mode: 'sql' | 'grid'; layout: 'split' | 'unified'; generatedBy?: string; load?: () => Promise<ReportModule>;
 }) {
   const [state, setState] = useState<ExportState>({ status: 'idle' });
   const [scope, setScope] = useState<'changes' | 'all'>('changes');
   const [includeAdded, setIncludeAdded] = useState(true);
   const [includeDropped, setIncludeDropped] = useState(true);
   const pending = state.status === 'pending';
-  const run = async (diff: DiffResponse) => {
+  const run = async (diff: AnyDiffResponse) => {
     setState({ status: 'pending' });
     try {
       const report = await load();
