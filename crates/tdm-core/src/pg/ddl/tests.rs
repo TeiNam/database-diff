@@ -7,7 +7,7 @@ use super::generate_pg_ddl;
 use crate::ddl::{Kind, Statement, render_ddl, statement_header};
 use crate::diff::{Change, Op, RenameMapping};
 use crate::pg::diff::{PgSchemaDiff, PgTableDiff, diff_pg_schemas};
-use crate::pg::model::{PgRoutine, PgSchemaModel};
+use crate::pg::model::{PgColumn, PgConstraint, PgRoutine, PgSchemaModel, PgTable, PgType, PgView};
 use crate::pg::parse::parse_pg_dump;
 
 const ROOT: &str = concat!(
@@ -351,4 +351,93 @@ fn fk_of_unchanged_table_is_dropped_before_its_key_changes() {
             .contains("참조하는 키가 TARGET 에 없어"),
         "{stmts:#?}"
     );
+}
+
+/// 실행 문장(수동 확인이 아닌 것)의 SQL
+fn executable(stmts: &[Statement]) -> Vec<&str> {
+    (stmts.iter())
+        .filter(|st| !st.body.comment)
+        .map(|st| st.body.sql.as_str())
+        .collect()
+}
+
+/// 머리 SET 다섯 줄 + 섹션들 (td-export 형식)
+fn dump(sections: &str) -> PgSchemaModel {
+    let text = format!(
+        "/* Database : s */\nSET client_encoding = 'UTF8';\nSET standard_conforming_strings = on;\nSET search_path = '';\nSET check_function_bodies = false;\nCREATE SCHEMA IF NOT EXISTS \"s\";\n\n{sections}/* PostgreSQL database dump complete */\n"
+    );
+    let parsed = parse_pg_dump(&text);
+    assert!(parsed.warnings.is_empty(), "{:#?}", parsed.warnings);
+    parsed.model
+}
+
+/// 최종 리뷰 B-C1: PG `.tdm` 가져오기는 모델을 다시 파싱하지 않는다. 모델 글 칸(뷰 본문·컬럼 기본값·CHECK·타입 정의)에 끼운 여분의 문장은
+/// 출력기가 그 객체에 내는 문장이 아니므로 그 객체의 문장 묶음 전체가 수동이다 — 어느 것도 실행 문장으로 `DROP TABLE` 을 내지 않는다
+#[test]
+fn injected_statements_in_model_text_never_execute() {
+    let name = "view-change-recreates-dependents";
+    let target = model(name, "target.sql");
+    let views = (target.views.iter().cloned())
+        .map(|v| match v.name.as_str() {
+            "v1" => PgView {
+                body: " SELECT 1 AS a;\nDROP TABLE s.t".to_owned(),
+                ..v
+            },
+            _ => v,
+        })
+        .collect();
+    let forged = PgSchemaModel { views, ..target };
+    let stmts = generate_pg_ddl(&diff_pg_schemas(&model(name, "base.sql"), &forged, &[]));
+    assert!(executable(&stmts).is_empty(), "{stmts:#?}");
+
+    let base = dump("");
+    let target = dump(
+        "/* Extensions, Types, Sequences & Functions */\nCREATE TYPE \"s\".\"e\" AS ENUM ('a');\n\n/* Table : n */\nCREATE TABLE \"s\".\"n\" (\n    \"c\" integer DEFAULT 0\n);\nCOMMENT ON TABLE \"s\".\"n\" IS 'n';\n\n\n/* Table : k */\nCREATE TABLE \"s\".\"k\" (\n    \"c\" integer,\n    CONSTRAINT \"k_c_check\" CHECK ((c > 0))\n);\nCOMMENT ON TABLE \"s\".\"k\" IS 'k';\n\n\n",
+    );
+    let forge = |t: PgTable| match t.name.as_str() {
+        "n" => {
+            let columns = (t.columns.iter().cloned())
+                .map(|c| PgColumn {
+                    default: Some("0); DROP TABLE s.t; CREATE TABLE s.x (y int".to_owned()),
+                    ..c
+                })
+                .collect();
+            PgTable { columns, ..t }
+        }
+        _ => {
+            let constraints = (t.constraints.iter().cloned())
+                .map(|c| PgConstraint {
+                    def: "CHECK ((c > 0)); DROP TABLE s.t; SELECT (1)".to_owned(),
+                    ..c
+                })
+                .collect();
+            PgTable { constraints, ..t }
+        }
+    };
+    let types = (target.types.iter().cloned())
+        .map(|t| PgType {
+            def: format!("{}; DROP TABLE s.t", t.def),
+            ..t
+        })
+        .collect();
+    let forged = PgSchemaModel {
+        tables: target.tables.iter().cloned().map(forge).collect(),
+        types,
+        ..target
+    };
+    let stmts = generate_pg_ddl(&diff_pg_schemas(&base, &forged, &[]));
+    assert!(executable(&stmts).is_empty(), "{stmts:#?}");
+    assert_eq!(stmts.len(), 5, "{stmts:#?}");
+    // 끼운 문장이 든 문장은 안전 검사 사유, 같은 객체의 나머지는 묶음 사유다
+    let reason = |sql: &str| {
+        find(&stmts, sql)
+            .body
+            .sql
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(reason("DEFAULT 0); DROP TABLE").contains("안전하게 실행할 수 없는 글"));
+    assert!(reason("COMMENT ON TABLE \"s\".\"n\"").contains("함께 실행해야 하는 묶음"));
 }

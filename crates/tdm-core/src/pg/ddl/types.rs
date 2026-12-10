@@ -1,11 +1,11 @@
 //! 사용자 타입의 문장: enum 값 더하기(`ADD VALUE … BEFORE|AFTER`), 도메인 `ALTER DOMAIN`, 만들기·지우기.
 //! enum 값 지우기·순서 바꾸기, 도메인 기본 타입, composite·range 정의 변경은 수동 확인이다 (설계 §8.4)
-use super::{Ctx, Draft, split_statements, unreadable};
+use super::{Ctx, Draft, unreadable, without_semicolon};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
 use crate::pg::lexer::{TokenKind, quote_ident, quote_literal, read_ident, tokens};
 use crate::pg::model::{PgType, PgTypeVariant};
-use crate::pg::print::{print_type, qualified};
+use crate::pg::print::{qualified, type_statements};
 
 const ENUM_REASON: &str = "enum 값을 지우거나 순서를 바꾸려면 타입을 다시 만들어야 합니다";
 const ENUM_NOTE: &str = "새 enum 값은 이 문장을 커밋한 뒤에야 쓸 수 있습니다 — 한 트랜잭션으로 묶어 실행하면 그 값을 쓰는 뒤 문장이 실패합니다";
@@ -26,8 +26,8 @@ pub(super) fn type_changes(ctx: &Ctx) -> Vec<Draft> {
                 let raw = b.raw_ddl.clone().unwrap_or_default();
                 vec![draft(c, raw).unread_if(true)]
             }
-            (Op::Add, _, Some(b)) => (split_statements(&print_type(b)).into_iter())
-                .map(|sql| draft(c, sql))
+            (Op::Add, _, Some(b)) => (without_semicolon(type_statements(b)).into_iter())
+                .map(|sql| draft(c, sql).in_bundle(&format!("type:{}", c.name)))
                 .collect(),
             (Op::Modify, Some(a), Some(b)) => modify(ctx, c, a, b),
             _ => vec![],

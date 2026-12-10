@@ -5,7 +5,6 @@
 use std::collections::{HashMap, HashSet};
 
 use super::diff::PgSchemaDiff;
-use super::lexer::{ItemKind, scan};
 use super::model::{PgRoutine, PgViewKind};
 use crate::ddl::{Kind, Statement};
 use crate::ddl_alter::{StatementBody, manual_body, manual_note, sql_body};
@@ -203,14 +202,11 @@ fn view_kind(kind: PgViewKind) -> Kind {
     }
 }
 
-/// 출력기가 낸 `;` 로 끝나는 문장들을 문장마다 끝 `;` 없이 나눈다
-fn split_statements(text: &str) -> Vec<String> {
-    (scan(text).items.into_iter())
-        .filter(|item| item.kind == ItemKind::Statement)
-        .map(|item| {
-            let sql = item.text.strip_suffix(';').unwrap_or(&item.text);
-            sql.to_owned()
-        })
+/// 출력기가 낸 문장들(각각 `;`)의 끝 `;` 를 뗀다. 글을 다시 나누지 않는다 — 모델 글(뷰 본문·기본값·CHECK 등)에 끼운 여분의
+/// 문장은 출력기가 낸 한 문장 안에 남아 안전 검사(§8.3)가 수동으로 돌린다 (최종 리뷰 B-C1)
+fn without_semicolon(statements: Vec<String>) -> Vec<String> {
+    (statements.into_iter())
+        .map(|s| s.strip_suffix(';').map(str::to_owned).unwrap_or(s))
         .collect()
 }
 

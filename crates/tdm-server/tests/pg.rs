@@ -19,7 +19,7 @@ use tdm_server::repos::versions::load_version;
 use tdm_server::services::cache::AppCache;
 use tdm_server::services::diff_service::compute_diff;
 use tdm_server::services::evidence_backfill::{STALE_MODEL_REASON, backfill_evidence};
-use tdm_server::services::ingest::{IngestInput, ingest};
+use tdm_server::services::ingest::{IngestInput, ingest, sha256};
 
 use common::{LoggedIn, Res, dms_fixture, fixture, insert_user, logged_in_app, strings};
 
@@ -579,6 +579,58 @@ fn tdm_roundtrip_keeps_pg_objects() {
         "{report}"
     );
     assert_eq!(picture(&ctx.tgt), picture(&ctx.src));
+}
+
+/// 최종 리뷰 B-C1: PG `.tdm` 가져오기는 모델을 다시 파싱하지 않는다. 해시를 맞춰 뷰 본문에 문장을 끼운 모델을 가져와 비교해도
+/// 끼운 문장은 실행 문장이 아니다 — core 가드가 출력기 문장 하나에 남은 여분의 문장을 잡고, 그 뷰 묶음 전체를 수동으로 돌린다
+#[test]
+fn forged_tdm_view_body_never_executes() {
+    let ctx = support::setup();
+    let name = "view-change-recreates-dependents";
+    for file in ["base.sql", "target.sql"] {
+        ingest_as_admin(&ctx.src.lock(), "P", "s", &scenario(name, file));
+    }
+    let tdm = ctx.exported(&["P"]);
+    {
+        let file = Connection::open(&tdm.path).unwrap();
+        let (id, json): (i64, String) = file
+            .query_row(
+                "SELECT r.id, r.model_json FROM object_revisions r JOIN objects o ON o.id = r.object_id
+                 WHERE o.kind = 'view' AND o.name = 'v1' ORDER BY r.revision_no DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let mut model: Value = serde_json::from_str(&json).unwrap();
+        model["body"] = json!(" SELECT 1 AS a;\nDROP TABLE s.t");
+        let forged = model.to_string();
+        file.execute(
+            "UPDATE object_revisions SET model_json = ?, content_hash = ? WHERE id = ?",
+            (&forged, sha256(&forged), id),
+        )
+        .unwrap();
+    }
+    let report = ctx.import_file(&tdm.path, support::none());
+    assert_eq!(report["databases"][0]["status"], json!("ok"), "{report}");
+    let conn = ctx.tgt.lock();
+    let (base, target) = (
+        support::version_id_of(&conn, "P", 1),
+        support::version_id_of(&conn, "P", 2),
+    );
+    let res = compute_diff(&conn, &AppCache::default(), base, target, None).unwrap();
+    let statements = serde_json::to_value(&res.statements).unwrap();
+    let statements = statements.as_array().unwrap();
+    let injected: Vec<&Value> = (statements.iter())
+        .filter(|st| {
+            st["sql"]
+                .as_str()
+                .is_some_and(|s| s.contains("DROP TABLE s.t"))
+        })
+        .collect();
+    assert_eq!(injected.len(), 1, "{statements:#?}");
+    for st in statements {
+        assert_eq!(st["comment"], json!(true), "{st:#}");
+    }
 }
 
 /// 기동 backfill 은 PG 버전을 PG_JUDGE_REV 와 견주고 PG 파서·PG 모델 해시로 다시 판정한다. MySQL 버전은 JUDGE_REV 그대로다

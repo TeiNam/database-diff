@@ -214,6 +214,17 @@ pub fn print_table_blocks(
     if let Some(raw) = unparsed(&t.parse_error, &t.raw_ddl) {
         return (raw.to_owned(), Vec::new());
     }
+    let (block, deferred) = table_statements(schema, t, sequences);
+    (block.join("\n"), deferred)
+}
+
+/// `print_table_blocks` 의 문장들 (각각 `;`, 원문 여부는 보지 않는다). DDL 은 이 목록을 그대로 문장으로 쓴다 —
+/// 모델 글에 끼운 여분의 문장은 한 문장 안에 남아 안전 검사가 잡는다
+pub(crate) fn table_statements(
+    schema: &str,
+    t: &PgTable,
+    sequences: &[PgSequence],
+) -> (Vec<String>, Vec<String>) {
     let target = qualified(schema, &t.name);
     let object = match t.relkind {
         PgRelkind::Foreign => "FOREIGN TABLE",
@@ -239,7 +250,7 @@ pub fn print_table_blocks(
             column_comments,
         ))
         .collect();
-    (block.join("\n"), deferred_statements(schema, &target, t))
+    (block, deferred_statements(schema, &target, t))
 }
 
 /// `CREATE [MATERIALIZED ]VIEW …[ WITH (…)] AS\n{body}[\nWITH … CHECK OPTION|\nWITH NO DATA];` → 인덱스 → 코멘트
@@ -247,6 +258,11 @@ pub fn print_view(schema: &str, v: &PgView) -> String {
     if let Some(raw) = unparsed(&v.parse_error, &v.raw_ddl) {
         return raw.to_owned();
     }
+    view_statements(schema, v).join("\n")
+}
+
+/// `print_view` 의 문장들 (각각 `;`, 원문 여부는 보지 않는다)
+pub(crate) fn view_statements(schema: &str, v: &PgView) -> Vec<String> {
     let target = qualified(schema, &v.name);
     let (object, no_data) = match v.kind {
         PgViewKind::View => ("VIEW", None),
@@ -272,8 +288,7 @@ pub fn print_view(schema: &str, v: &PgView) -> String {
             v.comment.as_deref(),
             column_comments,
         ))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 /// pg_get_functiondef 원문 + `;`
@@ -310,11 +325,15 @@ pub fn print_type(t: &PgType) -> String {
     if let Some(raw) = unparsed(&t.parse_error, &t.raw_ddl) {
         return raw.to_owned();
     }
+    type_statements(t).join("\n")
+}
+
+/// `print_type` 의 문장들 (각각 `;`, 원문 여부는 보지 않는다)
+pub(crate) fn type_statements(t: &PgType) -> Vec<String> {
     once(&t.def)
         .chain(&t.extra)
         .map(|statement| format!("{statement};"))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 /// `CREATE EXTENSION` 문장 하나. 앞의 `CREATE SCHEMA IF NOT EXISTS "{schema}";`(확장 스키마가 파일

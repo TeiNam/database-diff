@@ -6,7 +6,7 @@ use super::order::dependency_order;
 use super::rekey::{
     changed_keys, elsewhere, fk_target, readd, referenced, rekeyed, rekeyed_elsewhere,
 };
-use super::{Ctx, Draft, columns, split_statements, unreadable};
+use super::{Ctx, Draft, columns, unreadable, without_semicolon};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
 use crate::pg::diff::PgTableDiff;
@@ -14,7 +14,7 @@ use crate::pg::lexer::{find_top_level_keyword, quote_ident, quote_literal};
 use crate::pg::model::{
     PgConstraint, PgConstraintKind, PgIndex, PgPartition, PgRelkind, PgSequence, PgTable,
 };
-use crate::pg::print::{partition_statements, print_table_blocks};
+use crate::pg::print::{partition_statements, table_statements};
 use crate::table_rename::order;
 
 const PARTITION_KEY_REASON: &str = "파티션 키 변경은 자동으로 만들지 않습니다";
@@ -263,8 +263,8 @@ fn member_renames<T>(
         .collect()
 }
 
-/// 새 테이블과 그 td-export 블록 `(블록, 미룬 문장)`
-type NewTableBlock<'a> = (&'a PgTableDiff, &'a PgTable, (String, Vec<String>));
+/// 새 테이블과 그 td-export 블록 `(블록 문장들, 미룬 문장들)`
+type NewTableBlock<'a> = (&'a PgTableDiff, &'a PgTable, (Vec<String>, Vec<String>));
 
 /// 새 테이블과 바뀐 시퀀스 중 그 테이블이 소유하는 것 (OWNED BY 는 테이블 블록이 낸다)
 fn new_table_blocks<'a>(ctx: &'a Ctx) -> Vec<NewTableBlock<'a>> {
@@ -276,21 +276,27 @@ fn new_table_blocks<'a>(ctx: &'a Ctx) -> Vec<NewTableBlock<'a>> {
         .filter(|d| d.op == Op::Add)
         .filter_map(|d| {
             let t = d.to.as_ref()?;
-            Some((d, t, print_table_blocks(ctx.schema(), t, &sequences)))
+            Some((d, t, table_statements(ctx.schema(), t, &sequences)))
         })
         .collect()
+}
+
+/// 새 테이블 문장 하나 (블록과 미룬 문장이 한 묶음 — 하나가 수동이면 그 테이블 문장 모두 수동이다)
+fn new_table_draft(d: &PgTableDiff, sql: String) -> Draft {
+    Draft::new(&d.name, Kind::Table, Op::Add, sql).in_bundle(&format!("new-table:{}", d.name))
 }
 
 /// §8.1-7: 새 테이블 (FK·NOT VALID 제약·미룬 기본값은 §8.1-11). td-export 블록 순서라 하위 파티션 인덱스 이름이 지켜진다
 pub(super) fn new_tables(ctx: &Ctx) -> Vec<Draft> {
     (new_table_blocks(ctx).into_iter())
         .flat_map(|(d, t, (block, _))| {
-            let draft = |sql: String| Draft::new(&d.name, Kind::Table, Op::Add, sql);
             if unreadable(&t.parse_error, &t.raw_ddl) {
-                let raw = t.raw_ddl.clone().unwrap_or(block);
-                return vec![draft(raw).unread_if(true)];
+                let raw = t.raw_ddl.clone().unwrap_or_else(|| block.join("\n"));
+                return vec![new_table_draft(d, raw).unread_if(true)];
             }
-            split_statements(&block).into_iter().map(draft).collect()
+            (without_semicolon(block).into_iter())
+                .map(|sql| new_table_draft(d, sql))
+                .collect()
         })
         .collect()
 }
@@ -427,12 +433,6 @@ fn index_adds(t: &Table) -> Vec<Draft> {
         .collect()
 }
 
-fn without_semicolon(statements: Vec<String>) -> Vec<String> {
-    (statements.into_iter())
-        .map(|s| s.strip_suffix(';').map(str::to_owned).unwrap_or(s))
-        .collect()
-}
-
 /// 새 하위 파티션(PARTITION OF·외부 컬럼 옵션·자체 제약·코멘트)과 경계 바꾸기(DETACH 뒤 ATTACH)
 fn partitions(t: &Table) -> Vec<Draft> {
     (t.d.partitions.iter())
@@ -535,7 +535,7 @@ pub(super) fn fk_adds(ctx: &Ctx) -> Vec<Draft> {
                     .map(|(t, _)| t)
                     .into_iter()
                     .collect();
-                Draft::new(&d.name, Kind::Table, Op::Add, sql).fk_adds(refs)
+                new_table_draft(d, sql).fk_adds(refs)
             })
     });
     let tables = paired(ctx);

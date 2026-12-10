@@ -1,12 +1,12 @@
 //! 테이블 밖 객체의 문장: 뷰·MV, 함수·프로시저, 시퀀스, 확장 (타입은 types.rs)
 use super::guard::ROUTINE_HEAD;
 use super::order::{references, unique};
-use super::{Ctx, Draft, split_statements, unreadable, view_kind};
+use super::{Ctx, Draft, unreadable, view_kind, without_semicolon};
 use crate::ddl::Kind;
 use crate::diff::{Change, Op};
 use crate::pg::lexer::{quote_ident, quote_literal};
 use crate::pg::model::{PgExtension, PgRoutine, PgRoutineKind, PgSequence, PgView, PgViewKind};
-use crate::pg::print::{print_sequence, print_view};
+use crate::pg::print::{print_sequence, view_statements};
 
 const GRANT_NOTE: &str = "다시 만들면 이 뷰의 권한(GRANT)이 사라집니다 — td-export 는 권한을 내지 않으니 따로 다시 주세요";
 const EXTENSION_DROP_REASON: &str =
@@ -75,15 +75,11 @@ pub(super) fn view_creates(ctx: &Ctx) -> Vec<Draft> {
         };
         let unread = view_unread(from) || view_unread(to);
         let drafts = create_view(ctx, view, op);
-        let bundle = ctx.views.recreated.get(name);
+        // 새 뷰도 만들기·인덱스·코멘트·REFRESH 가 한 묶음이다
+        let bundle =
+            (ctx.views.recreated.get(name).cloned()).unwrap_or_else(|| format!("view:{name}"));
         (drafts.into_iter())
-            .map(|d| {
-                let d = d.unread_if(unread);
-                match bundle {
-                    Some(key) => d.in_bundle(key),
-                    None => d,
-                }
-            })
+            .map(|d| d.unread_if(unread).in_bundle(&bundle))
             .collect()
     });
     let targeted = (ctx.diff.views.iter())
@@ -100,7 +96,7 @@ fn create_view(ctx: &Ctx, v: &PgView, op: Op) -> Vec<Draft> {
     }
     let refs = references(ctx.schema(), &v.body).relations;
     let reads: Vec<String> = refs.into_iter().filter(|n| *n != v.name).collect();
-    let statements = split_statements(&print_view(ctx.schema(), v));
+    let statements = without_semicolon(view_statements(ctx.schema(), v));
     let refresh = (v.kind == PgViewKind::MaterializedView).then(|| {
         let sql = format!("REFRESH MATERIALIZED VIEW {}", ctx.name(&v.name));
         Draft::new(&v.name, kind, Op::Modify, sql)
