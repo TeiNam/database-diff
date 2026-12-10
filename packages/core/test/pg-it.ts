@@ -42,13 +42,24 @@ export function psql(container: string, db: string, sql: string): void {
   execFileSync('docker', ['exec', '-i', container, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', db, '-f', '-'], { input: sql, stdio: 'pipe' });
 }
 
+// 실행 파일이 없으면 맨 ENOENT 대신 TD_EXPORT 설정 방법을 알려 준다
+function runTdExport(args: string[], env: NodeJS.ProcessEnv): void {
+  const bin = process.env.TD_EXPORT || 'td-export';
+  try {
+    execFileSync(bin, args, { input: '\n\n', stdio: 'pipe', env });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    throw new Error(`td-export 를 찾을 수 없습니다 (${bin}). 0.1.59 바이너리를 PATH 에 두거나 TD_EXPORT=/경로/td-export 로 지정하세요`);
+  }
+}
+
 // td-export 로 db 의 모든 스키마를 SQL 로 내보내 읽는다 (testdata/pg/scripts/export.sh 와 같은 인자). 키는 정의서 머리의 스키마 이름
 export function exportSchemas(port: number, db: string): Map<string, PgParsedDump> {
   const dir = mkdtempSync(join(tmpdir(), 'tdm-pg-it-'));
   try {
     // --target-db·--except-tables 를 주지 않으면 stdin 으로 묻는다: 빈 줄 두 개 = 전체 스키마, 제외 없음. 비밀번호는 환경변수로만 넘긴다
-    execFileSync(process.env.TD_EXPORT || 'td-export', ['--db-type', 'postgresql', '--endpoint', '127.0.0.1', '--port', String(port), '--user', 'postgres',
-      '--database', db, '--ssl-mode', 'disable', '--output', 'sql', '--output-dir', dir], { input: '\n\n', stdio: 'pipe', env: { ...process.env, TD_EXPORT_PASSWORD: 'test' } });
+    runTdExport(['--db-type', 'postgresql', '--endpoint', '127.0.0.1', '--port', String(port), '--user', 'postgres',
+      '--database', db, '--ssl-mode', 'disable', '--output', 'sql', '--output-dir', dir], { ...process.env, TD_EXPORT_PASSWORD: 'test' });
     // 스키마 파일만 읽는다 (.cross-schema-fk.sql 은 비교하지 않는다 — 설계 §4.3)
     const files = readdirSync(dir).filter((f) => f.endsWith(').sql'));
     return new Map(files.map((f) => {

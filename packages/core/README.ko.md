@@ -2,7 +2,7 @@
 
 [English](README.md) | 한국어
 
-td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비교해 BASE를 TARGET으로 바꾸는 MySQL 8.0/8.4 DDL을 만드는 패키지다. 구현은 Rust core(`crates/tdm-core`)이고, `npm run build:wasm`이 WebAssembly로 빌드해 패키지에 넣는다. TypeScript 쪽에는 타입·상수·오류 클래스와 인자를 JSON으로 넘기는 래퍼만 있다. 런타임 의존성이 없고 `node:` 모듈을 쓰지 않으므로 서버와 브라우저에서 함께 쓴다. WebAssembly를 막은 브라우저(`'wasm-unsafe-eval'` 없는 Content-Security-Policy, WebAssembly를 끈 설정)에서는 불러올 수 없다. 앱은 생성한 DDL을 보여 주고 복사하게 할 뿐, 직접 실행하지 않는다.
+td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비교해 BASE를 TARGET으로 바꾸는 MySQL 8.0/8.4 DDL을 만드는 패키지다. PostgreSQL 덤프(`.sql`)는 아래 `pg*` 함수로 다루며, 모델과 diff 타입이 따로 있다. 구현은 Rust core(`crates/tdm-core`)이고, `npm run build:wasm`이 WebAssembly로 빌드해 패키지에 넣는다. TypeScript 쪽에는 타입·상수·오류 클래스와 인자를 JSON으로 넘기는 래퍼만 있다. 런타임 의존성이 없고 `node:` 모듈을 쓰지 않으므로 서버와 브라우저에서 함께 쓴다. WebAssembly를 막은 브라우저(`'wasm-unsafe-eval'` 없는 Content-Security-Policy, WebAssembly를 끈 설정)에서는 불러올 수 없다. 앱은 생성한 DDL을 보여 주고 복사하게 할 뿐, 직접 실행하지 않는다.
 
 ## 공개 API
 
@@ -16,8 +16,13 @@ td-export 덤프(`.sql`, `.md`)를 스키마 모델로 읽고, 두 버전을 비
 | `renderDdl(stmts, partial?)` | `Statement[]` → 문자열 | 객체별 머리 주석, `notes`, 문장 끝 `;`를 붙인다 |
 | `applyScript(base, script, { schemaName, defaults? })` | 모델 + ALTER 스크립트 → `ApplyResult` | MySQL 8.0/8.4가 처리하는 방식대로 모델의 복사본에 스크립트를 적용하고, 적용할 수 없는 첫 문장에서 멈춘다(부분 결과 없음). 성공은 `{ ok: true, model, applied, renames, defaults }`로 새 모델, 적용한 문장 수, BASE → 결과 rename, 쓴 스키마 기본값을 돌려준다. 실패는 `{ ok: false, error }`이고 `error`는 `index`(1부터, 문장 하나의 잘못이 아니면 0), `line`, `statement`(앞 500자), `reason`이다. SQL 덤프에서 읽은 모델에 쓴다 |
 | `printSqlDump(model)` | 모델 → SQL 덤프 문자열 | `parseSqlDump`가 다시 읽으면 같은 모델이 나오도록 만든 td-export 0.1.52 형식 덤프로 출력한다. 이 왕복은 설계 목표이지 보장이 아니다: 원래 덤프에서 왕복하지 않던 객체(파싱하지 못한 객체, `rawDdl`이 남은 객체)는 그대로 남고, 서버가 저장 전에 다시 읽은 모델을 적용 결과와 비교한다. 안전하게 출력할 수 없는 모델(`*/`가 든 스키마 이름 등)이면 `ApplyFailure`를 던진다 |
+| `pgParseDump(text)` | PostgreSQL SQL 덤프 → `{ model, warnings, … }` | td-export PostgreSQL `.sql` 을 `PgSchemaModel`(`dialect: 'postgresql'`)로 읽는다 |
+| `pgPrintModel(model)` | `PgSchemaModel` → `Record<string, string>` | 모든 객체를 한 번에 출력하고 `pgObjectKey(kind, name)` 를 키로 쓴다 |
+| `pgObjectKey(kind, name)` | 종류 + 이름 → 문자열 | `pgPrintModel` 결과에서 객체의 키(이름은 대소문자를 구분한다) |
+| `pgDiffSchemas(base, target, renames?)` | PostgreSQL 모델 둘 → `PgSchemaDiff` | 객체 종류별 변경(테이블·뷰·루틴·시퀀스·타입·확장). `dialect: 'postgresql'` 이 실린다 |
+| `pgGenerateDdl(diff)` | `PgSchemaDiff` → `Statement[]` | PostgreSQL 문장을 만든다. `renderDdl` 로 글을 만든다 |
 
-파싱 경고(`ParseWarning`)의 `code`는 `'parse-error'`(파싱 실패) 또는 `'round-trip'`(재출력 결과가 원문과 다름)이고, `kind`는 `'table'` 또는 `'view'`다.
+파싱 경고(`ParseWarning`)의 `code`는 `'parse-error'`(파싱 실패) 또는 `'round-trip'`(재출력 결과가 원문과 다름)이고, `kind`는 `'table'`, `'view'`, PostgreSQL 에서는 `'sequence'`·`'type'`·`'extension'`도 된다. `suggestTarget`은 파일의 `dialect`도 돌려준다.
 
 `applyScript`의 `schemaName`은 편집하는 스키마의 이름이고(다른 스키마를 붙인 이름은 거부한다), `defaults`는 덤프에 없는 스키마 기본 문자셋·콜레이션 `{ charset?, collation? }`이다. 주지 않은 값은 `MYSQL_DEFAULTS`(`utf8mb4` / `utf8mb4_0900_ai_ci`)로 채우고, 둘 중 하나만 주면 다른 하나를 그 값에서 구한다. 지원 범위 밖의 문장은 `reason` 끝에 td-export로 다시 뽑으라는 안내를 붙여 거부한다. 지원 범위는 [설계 문서](../../docs/superpowers/specs/2026-10-13-alter-apply-design.md)에 있다.
 
@@ -61,6 +66,7 @@ const sql = renderDdl(generateDdl(diff), diff.partial);
 npm test -w @tdm/core        # 단위·골든 테스트
 npm run typecheck -w @tdm/core   # 전체 + src 전용(types: [], node: 사용 금지) 타입 검사
 npm run test:mysql -w @tdm/core  # 실 MySQL 8.0/8.4 컨테이너에서 base + 생성 DDL = target 확인
+TD_EXPORT=/path/to/td-export npm run test:pg -w @tdm/core  # 같은 확인을 PostgreSQL 13/17/18 컨테이너에서
 docker compose -f packages/core/docker-compose.test.yml down   # 컨테이너 정리
 ```
 
@@ -72,5 +78,7 @@ docker tag public.ecr.aws/docker/library/mysql:8.0 mysql:8.0
 docker pull public.ecr.aws/docker/library/mysql:8.4
 docker tag public.ecr.aws/docker/library/mysql:8.4 mysql:8.4
 ```
+
+`test:pg`는 같은 compose 파일로 `postgres` 13·17·18을 띄운다(포트 55613·55617·55618, `PG13_PORT`·`PG17_PORT`·`PG18_PORT`로 변경). `127.0.0.1`에만 열리고 비밀번호는 `test`다. Docker와 td-export 0.1.59 바이너리(샘플 파일과 CI가 쓰는 판)가 필요하다: `TD_EXPORT=/path/to/td-export`로 지정하고, 비우면 `PATH`의 `td-export`를 쓴다. 바이너리가 없으면 `TD_EXPORT`를 알려 주는 메시지로 실패한다. `PG_IT=1`이 없으면 PostgreSQL 시험은 건너뛰므로 `npm test -w @tdm/core`에는 Docker가 필요 없다. 위 `docker compose … down`이 이 컨테이너도 지운다.
 
 골든 시나리오는 `test/fixtures/scenarios/<이름>/`(base.sql, target.sql, expected.sql)에 있고 `test/helpers.ts`의 `SCENARIOS`에 등록하면 골든 테스트와 실 MySQL 테스트가 모두 돈다. MD TARGET 시나리오(`test/fixtures/scenarios-md/`)는 실행 가능한 왕복이 아니므로 `MD_SCENARIOS`에 따로 등록하고 골든 테스트만 돈다.

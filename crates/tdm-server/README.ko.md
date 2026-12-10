@@ -84,10 +84,11 @@ nginx·ALB 같은 리버스 프록시 뒤에 두면 모든 요청의 소켓 주�
 ### PostgreSQL
 
 - JSON 응답은 PostgreSQL 일 때만 `"dialect": "postgresql"` 을 싣습니다: `GET /tree` 의 Database 객체, `VersionMeta`, `GET /diff` 의 `diff`·`baseModel`·`targetModel`. MySQL 응답에는 `dialect` 키가 없고 바뀌지 않았습니다.
-- Database 의 dialect 는 첫 업로드가 정하고 바꿀 수 없습니다(`PATCH /databases/:id` 가 받지 않습니다). `.tdm` 내보내기·가져오기가 함께 옮깁니다.
+- Database 의 dialect 는 첫 업로드가 정하고 바꿀 수 없습니다(`PATCH /databases/:id` 가 받지 않습니다). `POST /databases` 는 선택 필드 `dialect`(기본 `mysql`)를 받습니다: API 로 `dialect` 없이 만든 Database 는 MySQL 이라 PostgreSQL 업로드가 거부됩니다. `.tdm` 내보내기·가져오기가 dialect 를 함께 옮기고, PostgreSQL 지원 이전에 내보낸 `.tdm` 은 MySQL 로 들어옵니다.
+- 업로드 거부는 HTTP 오류가 아닙니다: `POST /uploads` 는 200 으로 답하고 파일마다 `{ status: 'error', message }` 를 줍니다. 메시지는 다음과 같습니다:
+  - `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`, `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`, 거부하는 PostgreSQL 파일(`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 이하).
 - 새로 생긴 400 응답:
-  - `POST /uploads`: `이 Database 는 MySQL 입니다 — PostgreSQL 정의서는 다른 Database 에 올리세요` / `이 Database 는 PostgreSQL 입니다 — MySQL 정의서는 다른 Database 에 올리세요`, `PostgreSQL 은 Schema 이름이 정의서의 스키마 이름({x})과 같아야 합니다`, 거부하는 PostgreSQL 파일(`.md`, `.cross-schema-fk.sql`, td-export 0.1.53 이하).
-  - `GET /diff`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`, `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
+  - `GET /diff`, `PUT /diff/renames`: `MySQL 버전과 PostgreSQL 버전은 비교할 수 없습니다`, `PostgreSQL 은 이름이 같은 스키마끼리만 비교합니다 ({a} ↔ {b})`.
   - `POST /versions/:id/alter`, `GET /versions/:id/alter-defaults`: `ALTER 적용은 MySQL 버전에서만 할 수 있습니다`.
   - `POST /migrations`, `GET /migration-flow?base=&target=`: `DMS 전환 매핑은 MySQL 스키마에서만 쓸 수 있습니다`.
 - `/* PostgreSQL database dump complete */` 끝 표시가 없는 PostgreSQL TARGET 은 완전하지 않아, 없어진 객체의 삭제 문장이 `[수동 확인 필요]` 주석으로 나옵니다.

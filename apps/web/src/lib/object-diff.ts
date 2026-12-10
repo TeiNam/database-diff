@@ -78,12 +78,11 @@ export const unchangedEntries = (data: AnyDiffResponse): ObjectEntry[] =>
 export const namesOf = (model: SchemaModel | PgSchemaModel, kind: ObjectKind): string[] =>
   (isPgModel(model) ? pgObjectsOf(model, kind) : objectsOf(model, kind)).map((o) => o.name);
 
-// isPg: PG 이름은 대소문자를 구분하므로 루틴도 정확히 일치할 때만 같은 객체다
-export function opOf(diff: SchemaDiff | PgSchemaDiff, kind: ObjectKind, name: string, isPg = false): Op | undefined {
+// PG diff 는 pgOpOf(이름 대소문자 구분)로 간다. MySQL 루틴만 대소문자를 가리지 않는다
+export function opOf(diff: SchemaDiff | PgSchemaDiff, kind: ObjectKind, name: string): Op | undefined {
   if (isPgDiff(diff)) return pgOpOf(diff, kind, name);
-  if (isRoutineKind(kind)) return (diff.routines ?? []).find((d) => d.kind === kind && (isPg ? d.name === name : sameRoutineName(d.name, name)))?.op;
-  // PG 전용 종류의 diff 는 PG diff 화면(별도 작업)에서 채운다
-  if (!isCardKind(kind)) return undefined;
+  if (isRoutineKind(kind)) return (diff.routines ?? []).find((d) => d.kind === kind && sameRoutineName(d.name, name))?.op;
+  if (!isCardKind(kind)) return undefined; // PG 전용 종류는 MySQL diff 에 없다
   const list = kind === 'table' ? diff.tables : diff.views;
   return list.find((d) => d.name === name || (kind === 'table' && (d as TableDiff).oldName === name && d.op === 'rename'))?.op;
 }
@@ -114,8 +113,7 @@ export function objectEntry(kind: ObjectKind, name: string, base: SchemaModel | 
   if (isPgDiff(diff) && isPgModel(base) && isPgModel(target)) return pgObjectEntry(kind, name, base, target, diff);
   if (isPgDiff(diff)) return undefined; // PG diff 는 위에서 처리된다 (모델이 다른 dialect 인 입력은 없다)
   if (!isCardKind(kind)) return undefined;
-  const isPg = isPgModel(target);
-  const matches = (n: string) => (isRoutineKind(kind) && !isPg ? sameRoutineName(n, name) : n === name);
+  const matches = (n: string) => (isRoutineKind(kind) ? sameRoutineName(n, name) : n === name);
   const changed = changedObjects(diff).find((e) => e.kind === kind && matches(e.name));
   if (changed) return changed;
   const pick = (m: SchemaModel | PgSchemaModel) => objectsOf(m as SchemaModel, kind).find((o) => matches(o.name));
