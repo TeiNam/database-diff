@@ -14,6 +14,7 @@ use super::model::*;
 use super::print::{
     print_extension, print_routine, print_sequence, print_table, print_type, print_view,
 };
+use super::{HEADER_SETS, TRAILER};
 use crate::completeness::Cut;
 use crate::model::{EvidenceLevel, UNIDENTIFIED_NAME, literal};
 use crate::parse_dump::{ParseWarning, ParseWarningCode, ParseWarningKind, ROUND_TRIP, warning};
@@ -34,16 +35,8 @@ const AFTER_TABLES_LABEL: &str = "/* Functions using table row types */";
 const FOREIGN_KEYS_LABEL: &str = "/* Foreign Keys */";
 const TABLE_LABEL: (&str, &str) = ("/* Table : ", " */");
 const DATABASE_LABEL: (&str, &str) = ("/* Database : ", " */");
-/// 파일을 끝까지 썼다는 표시 (td-export 0.1.59 이하는 쓰지 않는다)
-const TRAILER: &str = "/* PostgreSQL database dump complete */";
 /// 조회에 실패한 DDL 자리 표시 `/* DDL 조회 실패 — 실행 로그의 경고를 확인하세요 */` 의 앞부분
 const MARKER_PREFIX: &str = "/* DDL 조회 실패";
-const HEADER_SETS: [&str; 4] = [
-    "SET client_encoding = 'UTF8';",
-    "SET standard_conforming_strings = on;",
-    "SET search_path = '';",
-    "SET check_function_bodies = false;",
-];
 const SCHEMA_HEAD: &str = "CREATE SCHEMA IF NOT EXISTS ";
 const EXTENSION_HEAD: &str = "CREATE EXTENSION IF NOT EXISTS ";
 

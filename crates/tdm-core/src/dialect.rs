@@ -1,6 +1,8 @@
 //! 업로드 파일이 MySQL 인지 PostgreSQL 인지 알아본다 (PG 는 td-export 0.1.54+ SQL 만 받는다)
 use serde::{Deserialize, Serialize};
 
+use crate::pg::HEADER_SETS;
+
 #[cfg(test)]
 mod tests;
 
@@ -29,13 +31,6 @@ pub enum DumpKind {
     PgMarkdown,
 }
 
-/// 2–5행 (1행은 `/* Database : … */`)
-const PG_HEADER_TAIL: [&str; 4] = [
-    "SET client_encoding = 'UTF8';",
-    "SET standard_conforming_strings = on;",
-    "SET search_path = '';",
-    "SET check_function_bodies = false;",
-];
 const PG_TABLE_ROW: &str = "|BASE TABLE|";
 
 /// 파일 이름과 내용으로 덤프 종류를 가른다. 줄 끝 `\r\n` 과 UTF-8 BOM 은 무시한다
@@ -55,10 +50,10 @@ pub fn sniff_dump(filename: &str, text: &str) -> DumpKind {
     {
         return DumpKind::PgCrossSchema;
     }
-    let tail: Vec<&str> = lines.take(PG_HEADER_TAIL.len()).collect();
-    if first.starts_with("/* Database : ") && tail == PG_HEADER_TAIL {
+    let tail: Vec<&str> = lines.take(HEADER_SETS.len()).collect();
+    if first.starts_with("/* Database : ") && tail == HEADER_SETS {
         DumpKind::Postgresql
-    } else if tail.first() == Some(&PG_HEADER_TAIL[0]) {
+    } else if tail.first() == Some(&HEADER_SETS[0]) {
         DumpKind::PgLegacy
     } else {
         DumpKind::Mysql
