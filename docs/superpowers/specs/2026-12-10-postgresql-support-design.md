@@ -53,7 +53,7 @@
 | td-export PG `.sql` 0.1.54+ | 1행 `/* Database : x */`, 2–5행이 `SET client_encoding = 'UTF8';` `SET standard_conforming_strings = on;` `SET search_path = '';` `SET check_function_bodies = false;` | 받는다 |
 | td-export PG `.sql` 0.1.37–0.1.52 | 2행이 `SET client_encoding` 인데 5행이 위와 다르다 | 400: td-export 0.1.54 이상으로 다시 내보내라 |
 | `.cross-schema-fk.sql` | 1행이 `/* Cross-schema : ` | 400: 스키마 파일만 올린다(다른 스키마 FK 는 비교하지 않는다) |
-| PG `.md` | 파일 이름 `{schema}({…@db}).md`, 또는 `BASE TABLE` 정보 행의 Engine 칸이 비었다 | 400: PostgreSQL 은 `.sql` 정의서만 받는다 |
+| PG `.md` | 본문이 먼저다. `BASE TABLE` 정보 행이 있으면 그 Engine 칸이 모두 비었을 때만 PG 다. 그 행이 없을 때(뷰만 있는 파일)만 파일 이름 마지막 `(…)` 에 `@` 가 있으면 PG 로 본다(`{schema}({…@db}).md`). `--source-label` 은 MySQL·PG 공통이라 라벨에 `@` 가 든 MySQL 파일도 있다 | 400: PostgreSQL 은 `.sql` 정의서만 받는다 |
 | 그 밖 | 지금처럼 MySQL 로 본다 | 변화 없음 |
 
 - 판별은 서버(`ingest`)가 내용으로 한다. 웹 미리보기는 같은 판별을 WASM 으로 부른다.
@@ -82,7 +82,7 @@ MySQL 규칙은 "TARGET 이 끝까지 왔다고 확인되는 덤프일 때만 �
 
 - td-export 0.1.54–0.1.59 의 PG SQL 에는 끝 표시(trailer)가 없다. 그래서 이 파일들은 `unknown` 이고, 없어진 객체를 지우는 문장은 `[수동 확인 필요]` 주석으로 나온다. 주석에는 "끝 표시가 있는 td-export 로 다시 내보내면 SQL 로 나온다"는 안내를 붙인다.
 - td-export 에 PG 끝 표시를 더한다(별도 저장소 작업, §11 T12). 같은 작업에서 스키마 객체 조회(타입·시퀀스·함수·확장)가 실패하면 그 섹션 라벨 아래에 실패 표시를 쓰게 한다. 지금은 경고만 남고 섹션이 통째로 빠져, 끝 표시만으로는 완전하다고 잘못 판정하게 된다. `/* Foreign Keys */` 섹션 뒤 마지막 줄 `/* PostgreSQL database dump complete */` 이다(pg_dump 의 끝 줄 `-- PostgreSQL database dump complete` 와 같은 말). 헤더와 이 줄이 모두 있으면 `complete`, 헤더만 있으면 `unknown` 이다.
-- 다음 중 하나면 `incomplete` 다: 헤더가 없다, `/* DDL 조회 실패` 표시가 있다, 마지막 문장이 `;` 로 끝나지 않는다, 알 수 없는 객체의 파싱 실패가 있다, 객체가 0개인데 헤더도 없다.
+- 다음 중 하나면 `incomplete` 다: 헤더가 없다, `/* DDL 조회 실패` 표시가 있다, 마지막 문장이 `;` 로 끝나지 않는다, 알 수 없는 객체의 파싱 실패가 있다, 객체가 0개다(헤더와 끝 표시가 있어도 — MySQL 과 같은 규칙이다). 그래서 정말 비어 있는 TARGET 스키마와 견주면 없어진 객체의 DROP 이 모두 수동이다.
 - 판정 결과는 MySQL 과 같은 `SchemaEvidence` 모양으로 저장한다. 이후 처리(`evidenceHold`, 버전 상속)는 공용 코드를 쓴다.
 
 ## 6. 데이터 모델
@@ -92,24 +92,32 @@ MySQL 규칙은 "TARGET 이 끝까지 왔다고 확인되는 덤프일 때만 �
 ```
 PgSchemaModel { dialect: "postgresql", name, extensions, types, sequences, routines, tables, views, evidence? }
 PgTable     { kind: "table", name, relkind: ordinary|partitioned|foreign, columns, constraints, indexes,
-              comment?, partitionBy?, partitions: PgPartition[], server?, options?, fidelity, parseError?, rawDdl? }
-PgColumn    { name, type, collation?, notNull, notNullName?, identity?, generated?, default?, comment?, fdwOptions? }
-PgIdentity  { always: bool, sequenceName?, options }          options = START/INCREMENT/MIN/MAX/CACHE/CYCLE
+              partitionBy?, partitions: PgPartition[], server?, options?, comment?, fidelity, parseError?, rawDdl? }
+PgColumn    { name, type, collation?, notNull, notNullName?, notNullNoInherit, identity?, generated?, default?,
+              defaultDeferred, comment?, fdwOptions? }
+              defaultDeferred = 기본값이 Foreign Keys 섹션의 ALTER TABLE … SET DEFAULT 에서 왔다
+PgIdentity  { always: bool, sequenceName?, options? }         sequenceName·options 는 원문 (START WITH … CACHE n[ CYCLE])
 PgGenerated { expr, stored: bool }                             stored=false 는 PG18 VIRTUAL
-PgConstraint{ name, kind: primary|unique|check|exclude|foreign, def, notValid }
-              def = pg_get_constraintdef 원문(FK 는 Foreign Keys 섹션에서 합친다)
-PgIndex     { name, def, unique, method, keys, include?, predicate? }   def = 정규화한 CREATE INDEX 원문
-PgPartition { name, bound, partitionBy?, constraints, indexes, comment?, foreign? }  하위 파티션(부모 객체 안에 둔다)
-PgView      { kind: "view"|"materialized_view", name, options?, checkOption?, body, indexes (MV), comment?, columnComments }
-PgRoutine   { kind: "function"|"procedure", name: "fname(identity 인자 타입)", schema, args, returns?, language,
-              def (pg_get_functiondef 원문), usesRowTypes: bool }
-PgSequence  { kind: "sequence", name, dataType?, start, increment, min, max, cache, cycle, ownedBy? }
-PgType      { kind: "type", name, typeKind: enum|domain|composite|range, labels | domain{base, collation?, default?,
-              notNull, notNullName?, checks[]} | attributes[] | range{subtype, collation?, multirange?} }
-PgExtension { kind: "extension", name, schema }
+PgConstraint{ name, kind: primary|unique|check|exclude|foreign|notnull, def, deferred }
+              def = pg_get_constraintdef 원문(NOT VALID 도 def 안에 있다)
+              deferred = Foreign Keys 섹션에서 왔다(FK, NOT VALID CHECK·NOT NULL). notnull 은 PG18 NOT VALID NOT NULL
+PgIndex     { name, table, def }                               table = ON 대상(자기 또는 하위 파티션), def = pg_get_indexdef 원문
+PgPartition { name, of, bound, partitionBy?, server?, options?, columnOptions[], constraints, comment? }
+              하위 파티션(부모 객체 안에 둔다). of = 바로 위 부모, 인덱스는 부모 테이블 indexes 에 table 로 둔다
+PgView      { kind: "view"|"materialized_view", name, options?, checkOption?, body, indexes (MV), comment?, columnComments,
+              fidelity, parseError?, rawDdl? }
+PgRoutine   { kind: "function"|"procedure", name: "fname(identity 인자 타입)", fname, args, returns?,
+              def (pg_get_functiondef 원문), afterTables: bool, fidelity, parseError?, rawDdl? }
+              afterTables = /* Functions using table row types */ 섹션에서 왔다
+PgSequence  { kind: "sequence", name, dataType?, start, increment, min, max, cache, cycle, ownedBy?{table, column},
+              fidelity, parseError?, rawDdl? }
+PgType      { kind: "type", name, typeKind: enum|domain|composite|range, labels? (enum), def (CREATE 원문),
+              extra[] (뒤따르는 ALTER DOMAIN … NOT VALID 등 원문), fidelity, parseError?, rawDdl? }
+PgExtension { kind: "extension", name, schema, fidelity }
 ```
 
-- 모든 객체는 `kind`, `name`, `fidelity`(늘 `full`), `parseError?`, `rawDdl?` 를 가진다. MySQL 객체와 같은 규칙이다.
+- 원문을 지키는 모양이다. 구조로 나누지 않은 칸(인덱스·제약 def, 타입 def, 루틴 def·args)은 하류가 원문을 다시 읽는다(예: 도메인 `ALTER DOMAIN` 은 `def` 를 읽어 만든다). 왕복 불변식(출력기 결과 = 원문)이 이 원문을 보증한다.
+- 확장 밖 모든 객체는 `kind`, `name`, `fidelity`(늘 `full`), `parseError?`, `rawDdl?` 를 가진다. MySQL 객체와 같은 규칙이다. 확장에는 `parseError`·`rawDdl` 이 없다 — 확장 문장을 읽지 못하면 객체 실패가 아니라 스키마 정의가 아닌 문장이 되어 업로드를 거부한다.
 - 이름은 스키마 안에서의 이름이고 대소문자를 구분한다(td-export 는 늘 `"…"` 로 인용한다). 함수·프로시저는 오버로드 때문에 `이름(identity 인자 타입)` 을 이름으로 쓴다. 예: `fn_order_total(bigint)`.
 - 하위 파티션은 부모 테이블 객체 안에 둔다(td-export 도 부모 블록 안에 낸다).
 - NOT NULL 이름(PG18): 기본 이름 `{table}_{col}_not_null` 이 아닐 때만 `notNullName` 이 있다. 비교할 때는 실효 이름(`notNullName` 또는 기본 이름)으로 본다. 그래야 PG17 덤프끼리, 컬럼 이름을 바꾼 PG18 덤프가 헛되이 다르지 않다.
@@ -162,49 +170,53 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 2. 다시 만들 뷰·MV 를 의존 역순으로 지운다. 다시 만들 뷰는 정의가 바뀐 뷰, 타입을 바꾸거나 지울 컬럼의 테이블을 참조하는 뷰, 이 둘을 참조하는 뷰다. 참조는 td-export 처럼 정의 텍스트에서 `schema.name` 을 찾는다. TARGET 에 없는 뷰·MV 도 여기서 지운다(남아 있으면 그 뷰가 읽는 컬럼의 DROP·ALTER TYPE 을 PG 가 거부한다). 이 DROP 도 §5 의 완전성 판정을 따른다.
 3. 시그니처나 반환 타입이 바뀌는 함수의 옛 것을 지운다.
 4. 이름 바꾸기: 테이블 → 컬럼 → 인덱스 → 제약(자동). 맞바꾸기와 이어 바꾸기는 임시 이름(`__tdm_tmp_N`)을 거친다.
-5. 확장 만들기, 타입 만들기·바꾸기(enum `ADD VALUE … BEFORE|AFTER`), 시퀀스 만들기·바꾸기.
+5. 확장 만들기, 타입 만들기·바꾸기(enum `ADD VALUE … BEFORE|AFTER`), 시퀀스 만들기·바꾸기. 새 타입끼리 같은 스키마 참조(composite 속성·배열 원소·domain 기반·range subtype·캐스트)가 있으면 쓰이는 타입을 먼저 만든다. 서로 무관하면 입력 순서다(서버는 PG 객체를 처음 저장한 순서로 넘기므로 덤프 순서와 다를 수 있다).
 6. 행 타입을 쓰지 않는 함수·프로시저 만들기·바꾸기(`CREATE OR REPLACE` 에 TARGET 의 `def` 원문).
 7. 새 테이블 만들기(FK 빼고, 하위 파티션·인덱스·코멘트·`OWNED BY` 포함).
 8. 있는 테이블 바꾸기: 제약 지우기 → 인덱스 지우기 → 컬럼 지우기·더하기·바꾸기 → 제약 더하기 → 인덱스 만들기 → 코멘트. 파티션은 `CREATE TABLE … PARTITION OF`, `DETACH`/`ATTACH`.
 9. 행 타입을 쓰는 함수(TARGET 덤프의 `/* Functions using table row types */` 에서 온 것).
 10. 뷰·MV 만들기(의존 순), MV 인덱스·코멘트, 그리고 MV 마다 `REFRESH MATERIALIZED VIEW`(td-export 원문이 `WITH NO DATA` 라 채우지 않으면 조회가 실패한다. 따로 된 문장이라 건너뛸 수 있다).
 11. FK 더하기.
-12. 없어진 객체 지우기: 테이블·하위 파티션 → 함수 → 시퀀스 → 타입. §5 의 완전성 판정을 따른다. 뷰·MV 는 2단계에서 지우고, 확장 지우기는 늘 수동이다(§8.4).
+12. 없어진 객체 지우기: 테이블·하위 파티션 → 함수 → 시퀀스 → 타입(그 타입을 쓰는 타입이 먼저). §5 의 완전성 판정을 따른다. 뷰·MV 는 2단계에서 지우고, 확장 지우기는 늘 수동이다(§8.4).
 
 ### 8.2 문장 규칙
 
 | 변경 | 문장 |
 |---|---|
-| 컬럼 더하기 | `ALTER TABLE t ADD COLUMN "c" type [COLLATE] [NOT NULL] [GENERATED …] [DEFAULT …]` |
-| 컬럼 타입 | `ALTER COLUMN "c" TYPE type` (USING 없음 — 명시 캐스트는 `varchar(n)` 을 좁힐 때 값을 조용히 자르지만, 대입 캐스트는 오류로 멈춘다). 기본 타입이 바뀌면(typmod·배열 표시를 뺀 이름이 다름) "자동 형변환이 없으면 USING 식을 붙여야 합니다" 알림. 기본값이 있으면 앞에 `DROP DEFAULT`, 뒤에 `SET DEFAULT` |
+| 컬럼 더하기 | `ALTER TABLE t ADD COLUMN "c" type [COLLATE] [NOT NULL] [GENERATED …] [DEFAULT …]`. DEFAULT 없는 NOT NULL(identity·생성 컬럼 아님)이면 "행이 있는 테이블에 더할 수 없다 — 기본값을 주거나 나눠 실행하라" 알림 |
+| 컬럼 타입 | `ALTER COLUMN "c" TYPE type` (USING 없음 — 명시 캐스트는 `varchar(n)` 을 좁힐 때 값을 조용히 자르지만, 대입 캐스트는 길이 typmod(`varchar(n)` 등)와 numeric 전체 자릿수가 넘치는 값에서 오류로 멈춘다). 기본 타입이 바뀌면(typmod·배열 표시를 뺀 이름이 다름) "자동 형변환이 없으면 USING 식을 붙여야 합니다" 알림. 기본 타입이 같고 numeric 소수 자릿수(scale, typmod 없음은 제한 없음)나 time·timestamp·interval 소수 초 정밀도(typmod 없음은 6)가 줄면 대입 캐스트가 값을 오류 없이 반올림하므로 "기존 값이 오류 없이 반올림됩니다" 알림. 기본값이 있으면 앞에 `DROP DEFAULT`, 뒤에 `SET DEFAULT`. 생성 컬럼이 쓰는 컬럼이면 수동(§8.4) |
 | 기본값 / NOT NULL | `SET DEFAULT`·`DROP DEFAULT` / `SET NOT NULL`·`DROP NOT NULL` |
-| identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등 |
+| identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등. 시퀀스 이름이 다르면(따로 만든 두 DB) 수동 확인 — 사유는 이름이 다르다는 것이고 두 이름을 알린다 |
 | 생성 컬럼 식 | BASE 도 생성 컬럼이면 컬럼을 지우고 다시 더한다(계산 값이라 잃는 데이터가 없다). STORED → 일반은 `DROP EXPRESSION`. 일반 → 생성은 수동(§8.4) |
-| 제약·인덱스 정의 변경 | 지우고 다시 만든다 |
+| 제약·인덱스 정의 변경 | 지우고 다시 만든다. 매핑으로 이름을 바꾼 인덱스의 정의(ON 대상·UNIQUE·`USING` 뒤 글)도 다르면 4단계 RENAME 뒤 새 이름으로 지우고 TARGET 정의로 만든다 |
 | PG18 NOT NULL 이름 | 양쪽에 이름이 있고 실효 이름이 다르면 `RENAME CONSTRAINT` |
 | 코멘트 | `COMMENT ON … IS '…'` / `IS NULL` |
 | 시퀀스 옵션 | `ALTER SEQUENCE … AS/INCREMENT BY/MINVALUE/MAXVALUE/START WITH/CACHE/[NO] CYCLE`, `OWNED BY` |
 | 도메인 | `ALTER DOMAIN … SET/DROP DEFAULT`, `SET/DROP NOT NULL`, `ADD/DROP CONSTRAINT` |
-| 함수 본문·속성 | `CREATE OR REPLACE` (시그니처·반환 타입·인자 이름이 같을 때). 아니면 지우고 만든다 |
+| 함수 본문·속성 | `CREATE OR REPLACE` (시그니처·반환 타입·인자 이름이 같을 때). 아니면 지우고 만든다 — 지우는 문장에 "EXECUTE 권한이 처음 상태로 돌아간다(새 함수는 PUBLIC 이 EXECUTE 할 수 있다), td-export 는 권한을 내지 않는다" 알림 |
 | 뷰 | 지우고 다시 만든다(§8.1-2, 10) |
 | 파티션 경계 | `DETACH PARTITION` 뒤 `ATTACH PARTITION … FOR VALUES …` |
 
 ### 8.3 안전 검사
 
-- 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(함수 문장의 `SET check_function_bodies = false;` 머리만 허용), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다, 탭·줄바꿈 말고 제어 문자(`\r`, NUL 등)가 없다(서버·psql 이 lexer 와 다르게 줄을 끊거나 글을 자르는 틈을 막는다). lexer 는 PG 처럼 `--` 주석을 `\r`·`\n` 에서 끝낸다. 어기면 수동 확인이다. 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 명령을 끼워 넣는 것을 막는다.
-- 지우고 다시 만드는 묶음(뷰·MV 재생성, 제약·인덱스 교체, 함수 DROP+CREATE, 생성 컬럼 재생성)은 한 문장이 수동이면 묶음 전체가 수동이다.
+- 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(알려진 머리만 허용 — 아래), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다, 탭·줄바꿈 말고 제어 문자(`\r`, NUL 등)가 없다(서버·psql 이 lexer 와 다르게 줄을 끊거나 글을 자르는 틈을 막는다). lexer 의 인용 경계는 PG·psql 과 같다: `--` 주석을 `\r`·`\n` 에서 끝내고, 달러 인용 태그는 0x80 이상 바이트도 받는다(`[A-Za-z\200-\377_][A-Za-z\200-\377_0-9]*`). 어기면 수동 확인이다. 조작한 덤프가 원문 글(기본값·CHECK·뷰 본문 등)로 명령을 끼워 넣는 것을 막는다.
+- 검사는 출력기가 객체마다 낸 문장 그대로 한다(출력 글을 `;` 로 다시 나누지 않는다). 모델 글 칸(뷰 본문, 기본값, 생성식, CHECK·EXCLUDE·FK def, 인덱스 def, 파티션 경계, 타입 정의, 루틴 def 등)에 여분의 문장·메타명령을 끼우면 출력기가 낸 한 문장 안에 남아 "문장이 하나다" 검사에 걸린다. PG `.tdm` 가져오기는 모델을 다시 파싱하지 않으므로 이 검사가 그 경로의 방어다. 같은 객체에서 나온 문장(새 테이블 블록과 미룬 문장, 뷰 만들기·인덱스·코멘트·REFRESH, 새 타입 문장)은 한 묶음이다.
+- 머리는 가드가 안전 검사 뒤에 붙인다(알려진 머리만 나간다). 일반 문자열 `'…'` 안에 `\` 가 든 실행 문장에는 `SET standard_conforming_strings = on;` 을 붙인다 — off 세션에서는 `\'` 가 문자열을 닫지 않아 서버·psql 이 문장 경계를 다르게 읽는다(정규식 CHECK 처럼 흔한 글이라 수동으로 돌리지 않는다). 함수·프로시저 문장에는 `SET check_function_bodies = false;` 를 붙인다. 둘 다면 `standard_conforming_strings` 가 먼저다.
+- 지우고 다시 만드는 묶음(뷰·MV 재생성, 제약·인덱스 교체, 함수 DROP+CREATE, 생성 컬럼 재생성, 타입 변경의 DROP DEFAULT·TYPE·SET DEFAULT)은 한 문장이 수동이면 묶음 전체가 수동이다. 함께 실패하는 문장도 묶는다: 이름이 다른 PK·UNIQUE 로 바꿀 때 옛 키 DROP 과 새 키 ADD(옛 PK 가 남은 채 새 PK 를 더하면 실패한다), 없어진 뷰·MV 의 DROP 과 그 뷰가 읽는 테이블의 컬럼 타입·콜레이션 변경·컬럼 지우기(뷰가 남으면 PG 가 거부한다). 한 문장이 여러 묶음에 들면 묶음끼리 이어진다.
 - 파싱하지 못한 객체(`parseError`)의 문장은 모두 수동이다.
 
 ### 8.4 수동 확인으로 남기는 것
 
 - enum 값을 지우거나 순서를 바꾸기(타입을 다시 만들어야 한다).
 - 도메인 기반 타입, composite 속성, range 정의 변경.
-- serial ↔ identity 전환, 파티션 키 변경, 일반 테이블 ↔ 파티션 테이블 ↔ 외부 테이블 전환, 외부 테이블 서버·옵션 변경.
+- serial ↔ identity 전환, 파티션 키 변경, 일반 테이블 ↔ 파티션 테이블 ↔ 외부 테이블 전환, 외부 테이블 서버·옵션 변경. 파티션 키·relkind·서버·옵션 변경이 있으면 그 테이블의 문장 전체(이름 바꾸기, 새 하위 파티션, DETACH/ATTACH, 컬럼·제약·인덱스, FK)가 수동이다(일반 테이블에 `PARTITION OF` 를 하면 실패한다).
+- 생성 컬럼이 쓰는 컬럼의 타입·콜레이션 변경(PG 13–18 이 `cannot alter type of a column used by a generated column` 으로 거부한다 — 생성 컬럼을 지우고 다시 만들어야 한다).
+- identity 시퀀스 이름이 BASE 와 다를 때(이름·종류·옵션을 직접 맞춘다).
 - 확장의 스키마 변경, 확장 지우기(확장은 database 전체에 걸치고 다른 스키마의 객체가 쓸 수 있다).
 - PG18 `NOT NULL … NO INHERIT` 의 변경.
 - 일반 컬럼을 생성 컬럼으로 바꾸기(컬럼을 지우고 다시 만들어야 해 지금 값이 사라진다).
 - 없어진 객체의 DROP 인데 TARGET 이 `complete` 가 아닐 때(§5).
-- 이름 바꾸기 매핑이 충돌하거나 무시될 때(MySQL 과 같은 규칙).
+- 이름 바꾸기 매핑이 충돌하거나 무시될 때(MySQL 과 같은 규칙·사유 글): 이름 충돌·매핑 충돌로 무시한 table 매핑은 from·to 두 테이블, column 매핑은 그 테이블의 문장 모두.
 
 ## 9. API 와 화면
 
