@@ -22,4 +22,5 @@ CREATE VIEW "s"."v_total" AS
    FROM s.v_amount;
 
 -- [~] VIEW v_total
+SET client_encoding = 'UTF8';
 COMMENT ON VIEW "s"."v_total" IS '합계';

@@ -25,6 +25,7 @@ CREATE TABLE "sales"."shipments" (
 CREATE INDEX ix_shipments_order ON sales.shipments USING btree (order_id);
 
 -- [+] TABLE shipments
+SET client_encoding = 'UTF8';
 COMMENT ON TABLE "sales"."shipments" IS '배송 정보';
 
 -- [~] TABLE order_events

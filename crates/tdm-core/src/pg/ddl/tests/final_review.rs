@@ -1,5 +1,6 @@
 //! 최종 리뷰 수정의 시험: 글로 만든 덤프·조작한 모델로 끼운 문장, 충돌 매핑, 묶음, 알림, 타입 순서를 본다
 use super::*;
+use crate::pg::ddl::guard::is_safe;
 
 mod crafted;
 mod misread;
@@ -111,6 +112,102 @@ fn backslash_in_standard_string_gets_scs_head() {
         "{}",
         f.body.sql
     );
+}
+
+/// 최종 리뷰 B-C1 (8b차): 바이트 ≥ 0x80 이 든 실행 문장은 `SET client_encoding = 'UTF8';` 줄로 시작한다 — UHC·SJIS 세션의 psql 은
+/// UTF-8 글자 뒤 `'` 를 가려 `'가' /* '; DROP …; -- */` 의 DROP 을 따로 보낸다. 머리는 인코딩 → SCS → 루틴 순서이고 줄마다 하나다.
+/// ASCII 문장과 수동으로 돌린 문장에는 붙지 않는다. 묶음으로 나중에 수동이 된 문장은 주석 처리한 원문에 머리 줄이 남는다
+/// (루틴·SCS 머리와 같다 — 주석을 벗겨 돌려도 머리가 먼저다)
+#[test]
+fn non_ascii_statement_starts_with_encoding_head() {
+    let routines = |e: &str, f: &str, g: &str, h: &str| {
+        let routine = |name: &str, config: &str, body: &str| {
+            format!(
+                "CREATE OR REPLACE FUNCTION s.{name}()\n RETURNS text\n LANGUAGE sql\n{config}AS $function$ SELECT {body} $function$;\n"
+            )
+        };
+        format!(
+            "/* Extensions, Types, Sequences & Functions */\nCREATE TYPE \"s\".\"e\" AS ENUM ({e});\n{}{}{}\n",
+            routine("f", "", f),
+            routine("g", " SET search_path TO 'a\\b'\n", g),
+            routine("h", "", h)
+        )
+    };
+    let table = |rest: &str| {
+        format!("/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"code\" text{rest}\n\n\n")
+    };
+    let view =
+        |body: &str| format!("/* Table : v */\nCREATE VIEW \"s\".\"v\" AS\n SELECT {body};\n\n\n");
+    let base = dump(&format!(
+        "{}{}{}",
+        routines("'가', '나'", "'a'", "'a'", "'a'"),
+        table("\n);"),
+        view("1 AS a")
+    ));
+    let target = dump(&format!(
+        "{}{}{}/* Table : w */\nCREATE VIEW \"s\".\"w\" AS\n SELECT :x AS \"가\";\nCOMMENT ON VIEW \"s\".\"w\" IS '나';\n\n\n",
+        routines("'가'", "'가'", "'나'", "'b'"),
+        table(
+            ",\n    \"n\" integer,\n    CONSTRAINT \"t_code_check\" CHECK ((code ~ '^가\\d+$'::text))\n);\nCOMMENT ON TABLE \"s\".\"t\" IS '표';"
+        ),
+        view("'가' /* '; DROP TABLE victim; -- */ AS a")
+    ));
+    let stmts = generate_pg_ddl(&diff_pg_schemas(&base, &target, &[]));
+    let sql = |text: &str| find(&stmts, text).body.sql.as_str();
+    let (enc, scs, routine) = (
+        "SET client_encoding = 'UTF8';\n",
+        "SET standard_conforming_strings = on;\n",
+        "SET check_function_bodies = false;\n",
+    );
+    assert_eq!(
+        sql("COMMENT ON TABLE"),
+        format!("{enc}COMMENT ON TABLE \"s\".\"t\" IS '표'")
+    );
+    assert_eq!(
+        sql("t_code_check"),
+        format!(
+            "{enc}{scs}ALTER TABLE \"s\".\"t\" ADD CONSTRAINT \"t_code_check\" CHECK ((code ~ '^가\\d+$'::text))"
+        )
+    );
+    assert!(sql("s.f()").starts_with(&format!("{enc}{routine}CREATE OR REPLACE FUNCTION")));
+    assert!(sql("s.g()").starts_with(&format!("{enc}{scs}{routine}CREATE OR REPLACE FUNCTION")));
+    assert!(sql("s.h()").starts_with(&format!("{routine}CREATE OR REPLACE FUNCTION")));
+    assert_eq!(
+        sql("ADD COLUMN \"n\""),
+        "ALTER TABLE \"s\".\"t\" ADD COLUMN \"n\" integer"
+    );
+    // 끼운 글은 UTF-8 로 읽으면 주석 안이라 실행 문장 하나다 — 머리가 psql 에도 그렇게 읽힌다
+    assert!(
+        sql("CREATE VIEW").starts_with(&format!(
+            "{enc}CREATE VIEW \"s\".\"v\" AS\n SELECT '가' /* '"
+        )),
+        "{stmts:#?}"
+    );
+    // 머리는 가드만 안전 검사 뒤에 붙인다 — 문장 SQL 앞에 온 SET 은 머리가 아니라 문장 하나 검사에 걸린다
+    assert!(!is_safe(sql("COMMENT ON TABLE"), false));
+    assert!(!is_safe(sql("s.f()"), true));
+    let manual = find(&stmts, "enum 값을 지우거나");
+    let unsafe_view = find(&stmts, "CREATE VIEW \"s\".\"w\"");
+    for held in [manual, unsafe_view] {
+        assert!(
+            is_manual(held) && !held.body.sql.contains("client_encoding"),
+            "{held:#?}"
+        );
+    }
+    let bundled = find(&stmts, "COMMENT ON VIEW \"s\".\"w\"");
+    assert!(
+        is_manual(bundled)
+            && (bundled.body.sql).contains(&format!("\n-- {enc}-- COMMENT ON VIEW \"s\".\"w\"")),
+        "{bundled:#?}"
+    );
+    for st in stmts.iter().filter(|st| !st.body.comment) {
+        let heads = st.body.sql.matches("SET client_encoding").count();
+        let expected = usize::from(!st.body.sql.is_ascii());
+        assert!(
+            heads == expected && (heads == 0 || st.body.sql.starts_with(enc)),
+            "{st:#?}"
+        );
+    }
 }
 
 /// 최종 리뷰 B-M5b: 함수·프로시저를 지우고 다시 만들면 EXECUTE 권한이 처음 상태(PUBLIC 에 EXECUTE)로 돌아간다 — 뷰처럼 알린다

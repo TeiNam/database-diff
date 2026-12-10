@@ -1,4 +1,5 @@
 -- [~] TABLE t
+SET client_encoding = 'UTF8';
 COMMENT ON TABLE "s"."t" IS 'it''s 표';
 
 -- [~] TABLE t

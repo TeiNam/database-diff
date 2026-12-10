@@ -46,9 +46,11 @@ ALTER TABLE "public"."customers" ADD COLUMN "marketing_opt_in" boolean NOT NULL 
 CREATE INDEX ix_customers_created_at ON public.customers USING btree (created_at DESC);
 
 -- [~] TABLE customers
+SET client_encoding = 'UTF8';
 COMMENT ON TABLE "public"."customers" IS '고객 마스터 (회원)';
 
 -- [~] TABLE customers
+SET client_encoding = 'UTF8';
 COMMENT ON COLUMN "public"."customers"."phone" IS '휴대전화 번호 (E.164 형식)';
 
 -- [~] TABLE products
@@ -85,6 +87,7 @@ CREATE VIEW "public"."v_active_products" AS
   WHERE p.is_active;
 
 -- [~] VIEW v_active_products
+SET client_encoding = 'UTF8';
 COMMENT ON VIEW "public"."v_active_products" IS '판매 중인 상품';
 
 -- [-] TABLE legacy_notes

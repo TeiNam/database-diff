@@ -10,6 +10,7 @@ CREATE TABLE "s"."c" (
 CREATE INDEX ix_c_p ON s.c USING btree (p_id);
 
 -- [+] TABLE c
+SET client_encoding = 'UTF8';
 COMMENT ON TABLE "s"."c" IS '자식';
 
 -- [+] TABLE c

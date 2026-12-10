@@ -17,6 +17,7 @@ WITH NO DATA;
 CREATE UNIQUE INDEX ux_m_id ON s.m USING btree (id);
 
 -- [~] MATERIALIZED VIEW m
+SET client_encoding = 'UTF8';
 COMMENT ON MATERIALIZED VIEW "s"."m" IS '집계';
 
 -- [~] MATERIALIZED VIEW m

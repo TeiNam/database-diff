@@ -14,6 +14,7 @@ CREATE VIEW "s"."v1" AS
    FROM s.t;
 
 -- [~] VIEW v1
+SET client_encoding = 'UTF8';
 COMMENT ON VIEW "s"."v1" IS '이름 목록';
 
 -- [~] VIEW v2
