@@ -111,6 +111,7 @@ PgRoutine   { kind: "function"|"procedure", name: "fname(identity 인자 타입)
               afterTables = /* Functions using table row types */ 섹션에서 왔다
 PgSequence  { kind: "sequence", name, dataType?, start, increment, min, max, cache, cycle, ownedBy?{table, column},
               fidelity, parseError?, rawDdl? }
+              dataType = smallint|integer|bigint (그 밖의 AS 글은 읽기 실패다), 수 칸은 정수 글
 PgType      { kind: "type", name, typeKind: enum|domain|composite|range, labels? (enum), def (CREATE 원문),
               extra[] (뒤따르는 ALTER DOMAIN … NOT VALID 등 원문), fidelity, parseError?, rawDdl? }
 PgExtension { kind: "extension", name, schema, fidelity }
@@ -186,7 +187,7 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 | 컬럼 더하기 | `ALTER TABLE t ADD COLUMN "c" type [COLLATE] [NOT NULL] [GENERATED …] [DEFAULT …]`. DEFAULT 없는 NOT NULL(identity·생성 컬럼 아님)이면 "행이 있는 테이블에 더할 수 없다 — 기본값을 주거나 나눠 실행하라" 알림 |
 | 컬럼 타입 | `ALTER COLUMN "c" TYPE type` (USING 없음 — 명시 캐스트는 `varchar(n)` 을 좁힐 때 값을 조용히 자르지만, 대입 캐스트는 길이 typmod(`varchar(n)` 등)와 numeric 전체 자릿수가 넘치는 값에서 오류로 멈춘다). 기본 타입이 바뀌면(typmod·배열 표시를 뺀 이름이 다름) "자동 형변환이 없으면 USING 식을 붙여야 합니다" 알림. 기본 타입이 같고 numeric 소수 자릿수(scale, typmod 없음은 제한 없음)나 time·timestamp·interval 소수 초 정밀도(typmod 없음은 6)가 줄면 대입 캐스트가 값을 오류 없이 반올림하므로 "기존 값이 오류 없이 반올림됩니다" 알림. 기본값이 있으면 앞에 `DROP DEFAULT`, 뒤에 `SET DEFAULT`. 생성 컬럼이 쓰는 컬럼이면 수동(§8.4) |
 | 기본값 / NOT NULL | `SET DEFAULT`·`DROP DEFAULT` / `SET NOT NULL`·`DROP NOT NULL` |
-| identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등. 시퀀스 이름이 다르면(따로 만든 두 DB) 수동 확인 — 사유는 이름이 다르다는 것이고 두 이름을 알린다. 한쪽에 시퀀스 글이 없으면(괄호 없는 identity) 이름을 몰라 "시퀀스 이름·옵션 글을 읽지 못함" 사유다 |
+| identity | 더하기 `ADD GENERATED … AS IDENTITY (…)`, 빼기 `DROP IDENTITY`, 종류 `SET GENERATED …`, 옵션 `SET INCREMENT BY …` 등. 시퀀스 이름이 다르면(따로 만든 두 DB) 수동 확인 — 사유는 이름이 다르다는 것이고 두 이름을 알린다. 한쪽에 시퀀스 글이 없으면(괄호 없는 identity) 이름을 몰라 "시퀀스 이름·옵션 글을 읽지 못함" 사유다. 옵션 글이 td-export 꼴이 아니어도 같은 사유다(§8.3 R3) |
 | 생성 컬럼 식 | BASE 도 생성 컬럼이면 컬럼을 지우고 다시 더한다(계산 값이라 잃는 데이터가 없다). STORED → 일반은 `DROP EXPRESSION`. 일반 → 생성은 수동(§8.4) |
 | 제약·인덱스 정의 변경 | 지우고 다시 만든다. 매핑으로 이름을 바꾼 인덱스의 정의(ON 대상·UNIQUE·`USING` 뒤 글)도 다르면 4단계 RENAME 뒤 새 이름으로 지우고 TARGET 정의로 만든다 |
 | PG18 NOT NULL 이름 | 양쪽에 이름이 있고 실효 이름이 다르면 `RENAME CONSTRAINT` |
@@ -199,14 +200,19 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 
 ### 8.3 안전 검사
 
-- 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(알려진 머리만 허용 — 아래), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다, 탭·줄바꿈 말고 제어 문자(`\r`, NUL 등)가 없다(서버·psql 이 lexer 와 다르게 줄을 끊거나 글을 자르는 틈을 막는다). lexer 의 인용 경계는 PG·psql 과 같다: `--` 주석을 `\r`·`\n` 에서 끝내고, 달러 인용 태그는 0x80 이상 바이트도 받는다(`[A-Za-z\200-\377_][A-Za-z\200-\377_0-9]*`). 끼운 절도 본다(아래 R1–R3). 어기면 수동 확인이다(사유 "안전하게 실행할 수 없는 글이 들어 있습니다"). 이 검사가 막는 것은 출력기가 낸 문장 모양 밖의 것이다: 다른 문장, psql 메타명령, 제어 문자로 어긋나는 문장 경계, ALTER 의 다른 동작, 타입 바꾸기의 USING, 정수가 아닌 옵션 값. 모양 안의 객체 정의 글(CHECK 식, 기본값, 뷰 본문의 내용)은 TARGET 이 정한 것이라 보지 않는다.
+- 실행할 문장마다 PG lexer 로 다시 읽어 확인한다: 문장이 하나다(알려진 머리만 허용 — 아래), 따옴표·달러 인용·주석 밖에 `\` 가 없다(psql 메타명령 `\!` 등을 막는다), 닫히지 않은 문자열·주석이 없다, 탭·줄바꿈 말고 제어 문자(`\r`, NUL 등)가 없다(서버·psql 이 lexer 와 다르게 줄을 끊거나 글을 자르는 틈을 막는다). lexer 의 인용 경계는 PG·psql 과 같다: `--` 주석을 `\r`·`\n` 에서 끝내고, 달러 인용 태그는 0x80 이상 바이트도 받는다(`[A-Za-z\200-\377_][A-Za-z\200-\377_0-9]*`). 끼운 절도 본다(아래 R1–R3). 어기면 수동 확인이다(사유 "안전하게 실행할 수 없는 글이 들어 있습니다"). 이 검사가 막는 것은 출력기가 낸 문장 모양 밖의 것이다: 다른 문장, psql 메타명령, 제어 문자로 어긋나는 문장 경계, ALTER 의 다른 동작, 타입 바꾸기의 USING, 시퀀스·identity 옵션 자리의 생성기 꼴 밖 글(RESTART, 옵션에 붙인 OWNED BY, 정수가 아닌 값 등). 모양 안의 객체 정의 글(CHECK 식, 기본값, 뷰 본문의 내용)은 TARGET 이 정한 것이라 보지 않는다.
 - 검사는 출력기가 객체마다 낸 문장 그대로 한다(출력 글을 `;` 로 다시 나누지 않는다). 모델 글 칸(뷰 본문, 기본값, 생성식, CHECK·EXCLUDE·FK def, 인덱스 def, 파티션 경계, 타입 정의, 루틴 def 등)에 여분의 문장·메타명령을 끼우면 출력기가 낸 한 문장 안에 남아 "문장이 하나다" 검사에 걸린다.
-  - 이 검사는 업로드와 `.tdm` 두 길을 함께 막는다. 원문을 꾸민 덤프는 파서를 그대로 지난다. Foreign Keys 섹션의 `ADD CONSTRAINT`·`SET DEFAULT` 나머지 글, identity 옵션 글, 컬럼 타입 글은 원문 그대로 모델에 실린다. 그래서 `.tdm` 가져오기 대조로는 막지 못하고, 직접 업로드에도 같은 틈이 있다.
+  - 이 검사는 업로드와 `.tdm` 두 길을 함께 막는다. 원문을 꾸민 덤프는 파서를 그대로 지난다. Foreign Keys 섹션의 `ADD CONSTRAINT`·`SET DEFAULT` 나머지 글, identity 옵션 글, 컬럼 타입 글은 원문 그대로 모델에 실린다. 그래서 `.tdm` 가져오기 대조로는 막지 못하고, 직접 업로드에도 같은 틈이 있다. 시퀀스 `AS` 타입 글은 파서가 smallint·integer·bigint 하나만 받는다. 다른 글이면 읽지 못한 시퀀스(이름을 아는 ParseError, 원문 그대로)라 그 시퀀스의 문장이 모두 수동이다.
   - `.tdm` 가져오기 대조(§9.1: 저장 모델이 원문을 다시 읽은 모델과 다르면 파일을 거부한다)는 원문은 두고 모델만 꾸민 파일의 경계다. 문장 하나 전체가 실리는 칸(타입·인덱스·루틴 def, 루틴 이름, 뷰 본문)을 바꾼 모델은 이 검사로 잡지 못하고 대조가 거부한다.
 - 끼운 절(R1–R3). 생성기는 ALTER 문장마다 동작 하나를 내고(identity `SET …` 절과 시퀀스 옵션은 쉼표 없이 잇는다) USING 을 내지 않는다.
   - R1: `ALTER` 로 시작하는 문장(TABLE·SEQUENCE·DOMAIN·INDEX·TYPE·VIEW 등)에 따옴표·달러 인용·인용 식별자·주석·괄호·대괄호 밖 `,` 가 있으면 수동이다. CHECK·FK def 와 기본값 글에 이은 `, DROP COLUMN …` 을 막는다. 괄호·대괄호 안의 `,`(`numeric(10,2)`, `ARRAY[1, 2]`, `EXCLUDE USING gist (a WITH =, b WITH &&)`, `FOR VALUES IN ('a', 'b')`, `WITH (MODULUS 4, REMAINDER 0)`)는 그대로다.
   - R2: `ALTER` 문장에서 괄호·인용 밖 `TYPE` 뒤에 `USING` 이 있으면 수동이다(`ALTER COLUMN … TYPE`·`SET DATA TYPE`). 컬럼 타입 글 `integer using null` 은 컬럼 값을 모두 바꾼다. ADD CONSTRAINT 의 `EXCLUDE USING gist` 는 TYPE 뒤가 아니라 그대로다.
-  - R3: 옵션 자리의 START [WITH]·INCREMENT [BY]·MINVALUE·MAXVALUE·CACHE·RESTART [WITH] 값은 정수여야 한다(앞의 `-` 는 된다). 옵션 자리는 CREATE·ALTER SEQUENCE 문장, `GENERATED … AS IDENTITY (…)` 괄호 안, ALTER 문장의 `SET` 바로 뒤다. 시퀀스 `AS` 타입은 smallint·integer·bigint 낱말 하나여야 한다. 아니면 수동이다(identity 옵션 글 `INCREMENT BY 2,DROP"a"` 등).
+  - R3: 시퀀스·identity 옵션 자리에는 생성기가 내는 꼴만 온다. 낱말은 lexer 토큰이라 빈칸·탭·줄바꿈·주석은 낱말 사이 구분일 뿐이다. 옵션은 `START WITH n`·`INCREMENT BY n`·`MINVALUE n`·`MAXVALUE n`·`CACHE n`·`CYCLE`·`NO CYCLE`·`NO MINVALUE`·`NO MAXVALUE` 이고, n 은 숫자로만 된 숫자 토큰 하나다(앞에 `-` 하나는 된다). `1.5`·`1e3`·`+1` 은 정수가 아니고, `0x10`·`1_000`·`2DROP` 은 숫자 뒤에 낱말이 남는다. 자리는 셋이다.
+    - CREATE·ALTER SEQUENCE 문장: 인용한 이름 뒤가 `[AS smallint|integer|bigint] 옵션*` 이다(AS 는 맨 앞에만). ALTER SEQUENCE 는 그 대신 `OWNED BY NONE` 이나 `OWNED BY` 인용 이름 하나만 올 수 있다. 생성기는 OWNED BY 를 옵션에 붙이지 않고 따로 된 문장으로만 낸다.
+    - `ALWAYS|DEFAULT AS IDENTITY (…)` 괄호 안(문장 종류와 깊이를 가리지 않는다): `[SEQUENCE NAME 인용 이름] 옵션*` 뒤에 `)` 가 온다.
+    - 깊이 0 의 `ALTER COLUMN "c"` 뒤가 identity 동작(뒤에 DEFAULT·NOT 이 오지 않는 `SET`, 또는 `RESTART`)이면 문장 끝까지 `SET GENERATED ALWAYS|BY DEFAULT` 와 `SET 옵션` 만 온다. `SET DEFAULT`·`SET NOT NULL`·`TYPE`·`DROP …`·`ADD GENERATED …` 는 이 자리가 아니다.
+    - 그 밖의 낱말(RESTART, 옵션 뒤의 OWNED BY, 제자리 밖 AS, `,` 등)이 있으면 수동이다. 예: identity 옵션 글 `INCREMENT BY 2<TAB>RESTART<TAB>WITH<TAB>1`, 시퀀스 타입 글 `integer CYCLE OWNED BY …`.
+  - 생성기도 같은 꼴만 낸다(가드는 겹 방어다). identity 옵션 글은 빈칸·탭·줄바꿈으로 나눠 td-export 꼴(`START WITH n INCREMENT BY n MINVALUE n MAXVALUE n CACHE n[ CYCLE]`, 값은 정수)일 때만 쓰고, `SET …` 절은 나눈 낱말로 다시 쓴다. 이 꼴이 아니면 그 글을 싣는 문장(옵션 바꾸기, identity 더하기, 컬럼 더하기, 생성 컬럼 재생성, 새 테이블의 CREATE TABLE)이 수동이다(사유 "identity 시퀀스 이름·옵션 글을 읽지 못해 자동으로 만들지 않습니다"). 시퀀스 모델의 타입·숫자 칸이 파서가 읽는 꼴이 아니면 읽지 못한 시퀀스처럼 그 문장이 모두 수동이다.
 - 같은 객체에서 나온 문장(새 테이블 블록과 미룬 문장, 새 하위 파티션의 `PARTITION OF`·외부 컬럼 옵션·자체 제약·코멘트와 미룬 제약, 뷰 만들기·인덱스·코멘트·REFRESH, 새 타입 문장)은 한 묶음이다.
 - 머리는 가드가 안전 검사 뒤에 붙인다(알려진 머리만 나간다). 일반 문자열 `'…'` 안에 `\` 가 든 실행 문장에는 `SET standard_conforming_strings = on;` 을 붙인다 — off 세션에서는 `\'` 가 문자열을 닫지 않아 서버·psql 이 문장 경계를 다르게 읽는다(정규식 CHECK 처럼 흔한 글이라 수동으로 돌리지 않는다). 함수·프로시저 문장에는 `SET check_function_bodies = false;` 를 붙인다. 둘 다면 `standard_conforming_strings` 가 먼저다.
 - 지우고 다시 만드는 묶음(뷰·MV 재생성, 제약·인덱스 교체, 함수 DROP+CREATE, 생성 컬럼 재생성, 타입 변경의 DROP DEFAULT·TYPE·SET DEFAULT)은 한 문장이 수동이면 묶음 전체가 수동이다. 함께 실패하는 문장도 묶는다: 이름이 다른 PK·UNIQUE 로 바꿀 때 옛 키 DROP 과 새 키 ADD(옛 PK 가 남은 채 새 PK 를 더하면 실패한다), 없어진 뷰·MV 의 DROP 과 그 뷰가 읽는 테이블의 컬럼 타입·콜레이션 변경·컬럼 지우기(뷰가 남으면 PG 가 거부한다). 한 문장이 여러 묶음에 들면 묶음끼리 이어진다.
@@ -298,6 +304,6 @@ Change<T> { op add|drop|modify|rename, name, oldName?, from?, to?, fields: strin
 | PG Schema 이름 = 헤더 스키마 이름, 다른 이름끼리 비교는 400 | 정의 글의 한정자를 다시 쓰지 않아도 된다(plpgsql 본문은 안전하게 바꿀 수 없다) | 다른 이름 비교가 필요하면 한정자 정규화를 더한다 |
 | 타입 변경에 USING 을 붙이지 않는다 | 좁히는 변경이 값을 조용히 자르지 않고 오류로 멈춘다 | 자동 형변환이 없는 변경은 사용자가 USING 을 붙여야 한다 |
 | MV 를 만든 뒤 REFRESH 문장을 낸다 | `WITH NO DATA` 그대로면 조회가 실패한다 | 큰 MV 는 오래 걸린다 — 따로 된 문장이라 빼고 돌릴 수 있다 |
-| PG 안전 검사(한 문장, 따옴표 밖 `\` 금지, 끼운 ALTER 절 R1–R3, 묶음 수동) | MySQL guard 와 같은 목적(조작한 덤프의 명령 끼워 넣기 차단) | 정상 글이 걸리면 그 문장만 수동이 된다 |
+| PG 안전 검사(한 문장, 따옴표 밖 `\` 금지, 끼운 절 R1–R3 — ALTER 쉼표·USING·시퀀스·identity 옵션 꼴, 묶음 수동) | MySQL guard 와 같은 목적(조작한 덤프의 명령 끼워 넣기 차단) | 정상 글이 걸리면 그 문장만 수동이 된다 |
 | 다른 스키마 의존은 알리지 않는다 | 스키마 하나만 비교한다. PG 가 오류로 멈춘다 | 사용자가 스키마 순서를 정해야 한다 |
 | 뷰는 바꿀 때 지우고 다시 만든다 | `CREATE OR REPLACE VIEW` 는 열을 줄이거나 바꿀 수 없다 | 권한(GRANT)이 사라진다 — td-export 가 권한을 내지 않으므로 알림만 한다 |
