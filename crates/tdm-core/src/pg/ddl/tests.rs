@@ -674,3 +674,35 @@ fn retype_of_column_used_by_generated_column_is_manual() {
     let st = find(&s, "TYPE bigint");
     assert!(st.body.sql.contains("생성 컬럼이 쓰는 컬럼이라"), "{st:#?}");
 }
+
+/// 최종 리뷰 B-M9: DEFAULT 없는 NOT NULL 컬럼 더하기(identity·생성 컬럼 아님)에는 행이 있는 테이블에서 실패한다는 알림을 단다
+#[test]
+fn not_null_column_without_default_warns() {
+    let table = |extra: &str| {
+        dump(&format!(
+            "/* Table : t */\nCREATE TABLE \"s\".\"t\" (\n    \"id\" integer NOT NULL{extra}\n);\n\n\n"
+        ))
+    };
+    let target = table(concat!(
+        ",\n    \"a\" integer NOT NULL",
+        ",\n    \"b\" integer NOT NULL DEFAULT 0",
+        ",\n    \"c\" bigint NOT NULL GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME \"s\".\"t_c_seq\" START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 CACHE 1)",
+        ",\n    \"d\" integer NOT NULL GENERATED ALWAYS AS ((id * 2)) STORED",
+        ",\n    \"e\" integer"
+    ));
+    let s = generate_pg_ddl(&diff_pg_schemas(&table(""), &target, &[]));
+    let notes = |column: &str| {
+        find(&s, &format!("ADD COLUMN \"{column}\""))
+            .body
+            .notes
+            .clone()
+    };
+    let warned = notes("a").unwrap_or_default();
+    assert!(
+        warned.iter().any(|n| n.contains("행이 있는 테이블")),
+        "{warned:?}"
+    );
+    for column in ["b", "c", "d", "e"] {
+        assert_eq!(notes(column), None, "{column}");
+    }
+}

@@ -10,6 +10,7 @@ use crate::pg::model::{PgColumn, PgIdentity};
 use crate::pg::print::{column_line, identity_clause};
 
 const USING_NOTE: &str = "자동 형변환이 없으면 USING 식을 붙여야 합니다";
+const NOT_NULL_ADD_NOTE: &str = "DEFAULT 없는 NOT NULL 컬럼은 행이 있는 테이블에 더할 수 없습니다 — 기본값을 주거나, NOT NULL 없이 더해 값을 채운 뒤 SET NOT NULL 하세요";
 const NO_INHERIT_REASON: &str = "NOT NULL 의 NO INHERIT 변경은 자동으로 만들지 않습니다";
 const FDW_REASON: &str = "외부 테이블 컬럼 옵션 변경은 자동으로 만들지 않습니다";
 const SERIAL_REASON: &str = "serial(기본값 시퀀스) ↔ identity 전환은 자동으로 만들지 않습니다";
@@ -55,7 +56,15 @@ pub(super) fn drops(t: &Table) -> Vec<Draft> {
 pub(super) fn adds(t: &Table) -> Vec<Draft> {
     (t.d.columns.iter())
         .filter(|c| c.op == Op::Add)
-        .filter_map(|c| Some(t.draft(t.alter(&format!("ADD COLUMN {}", add_line(c.to.as_ref()?))))))
+        .filter_map(|c| {
+            let y = c.to.as_ref()?;
+            // identity·생성 컬럼은 값을 PG 가 채운다
+            let unfilled =
+                y.not_null && y.default.is_none() && y.identity.is_none() && y.generated.is_none();
+            let note = unfilled.then_some(NOT_NULL_ADD_NOTE);
+            let d = t.draft(t.alter(&format!("ADD COLUMN {}", add_line(y))));
+            Some(d.notes(&note.into_iter().collect::<Vec<_>>()))
+        })
         .collect()
 }
 
