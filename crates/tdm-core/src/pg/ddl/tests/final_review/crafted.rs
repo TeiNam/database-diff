@@ -342,6 +342,8 @@ fn reserved_words_after_a_dot_never_execute() {
         ("integer DEFAULT 1. references s.u", "references s.u"),
         ("integer DEFAULT s.references", "s.references"),
         ("s.check", "s.check"),
+        // 괄호 종류가 맞지 않는 미룬 기본값 (psql 은 `(`·`)` 만 세어 뒤 문장을 이 문장에 붙인다)
+        ("integer DEFAULT (1]", "(1]"),
     ] {
         held(&t(Some(c), ""), "t", injected, &table_bases);
         held(&f(Some(c)), "f", injected, &foreign_bases);

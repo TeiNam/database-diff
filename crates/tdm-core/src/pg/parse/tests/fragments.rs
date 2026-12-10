@@ -119,6 +119,8 @@ fn column_fragments_cannot_add_clauses() {
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1, DROP COLUMN \"a\";",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT (1;",
         "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT 1);",
+        // 7차: 괄호는 종류까지 짝이 맞아야 한다 (psql 은 `(`·`)` 만 세어 문장을 나눈다)
+        "ALTER TABLE \"s\".\"t\" ALTER COLUMN \"b\" SET DEFAULT (1];",
     ] {
         assert_unread(&table("\"b\" integer", &foreign_keys(sql)), sql);
     }
@@ -128,6 +130,8 @@ fn column_fragments_cannot_add_clauses() {
         "integer)",
         "numeric(10",
         "a) STORED, \"x\" integer",
+        "(1]",
+        "([1)]",
     ] {
         assert!(
             relation::adds_clause(text, &relation::TYPE_CLAUSES),
@@ -268,6 +272,9 @@ fn partition_bounds_are_for_values_or_default() {
         child("FOR VALUES IN ('a') TO ('b')"),
         child("FOR VALUES"),
         child("VALUES IN (1)"),
+        // 7차: 괄호는 종류까지 짝이 맞아야 한다 (psql 은 `(`·`)` 만 세어 문장을 나눈다)
+        child("FOR VALUES IN (2]"),
+        child("FOR VALUES IN (2 [) , CONSTRAINT \"x\" CHECK (false) ]"),
     ];
     for statement in crafted {
         let parsed = parse(&statement);

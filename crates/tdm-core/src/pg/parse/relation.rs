@@ -401,31 +401,34 @@ const BOUNDS: [&[&str]; 4] = [
     &["FOR", "VALUES", "WITH", "()"],
 ];
 
-/// 경계 글의 괄호·인용 밖 토큰(낱말은 대소문자 무시, 괄호 묶음 `(…)` 은 하나)이 `BOUNDS` 의 한 꼴이고 괄호 짝이 맞는다 — 꾸민
-/// 원문이 `PARTITION OF` 의 경계 앞에 컬럼·제약 목록 `(…)` 을, 뒤에 절을 끼우지 못한다 (설계 §8.3). td-export 는 경계 뒤에
-/// ` PARTITION BY …`·` SERVER …` 만 내고, 그 둘은 `partition` 이 먼저 떼어 읽는다
+/// 경계 글의 괄호·인용 밖 토큰(낱말은 대소문자 무시, 주석은 건너뛰고, 괄호 묶음 `(…)` 은 하나)이 `BOUNDS` 의 한 꼴이고 괄호가
+/// 종류까지 짝이 맞는다 — 꾸민 원문이 `PARTITION OF` 의 경계 앞에 컬럼·제약 목록 `(…)` 을, 뒤에 절을 끼우지 못한다 (설계 §8.3).
+/// psql 은 `(`·`)` 만 세어 문장을 나누므로 `(2]` 는 뒤 문장을 이 문장에 붙인다. td-export 는 경계 뒤에 ` PARTITION BY …`·
+/// ` SERVER …` 만 내고, 그 둘은 `partition` 이 먼저 떼어 읽는다
 fn is_bound(s: &str) -> bool {
-    let mut depth = 0usize;
+    let mut open: Vec<&str> = Vec::new();
     let mut shape: Vec<String> = Vec::new();
     for t in tokens(s) {
         let piece = &s[t.start..t.end];
         match t.kind {
             TokenKind::Space | TokenKind::Comment => {}
             TokenKind::Punct if matches!(piece, "(" | "[") => {
-                if depth == 0 {
+                if open.is_empty() {
                     shape.push(if piece == "(" { "()" } else { piece }.to_owned());
                 }
-                depth += 1;
+                open.push(piece);
             }
-            TokenKind::Punct if matches!(piece, ")" | "]") => match depth.checked_sub(1) {
-                Some(d) => depth = d,
-                None => return false,
-            },
-            _ if depth > 0 => {}
+            TokenKind::Punct if matches!(piece, ")" | "]") => {
+                let opener = if piece == ")" { "(" } else { "[" };
+                if open.pop() != Some(opener) {
+                    return false;
+                }
+            }
+            _ if !open.is_empty() => {}
             _ => shape.push(piece.to_ascii_uppercase()),
         }
     }
-    depth == 0 && BOUNDS.iter().any(|b| b[..] == shape[..])
+    open.is_empty() && BOUNDS.iter().any(|b| b[..] == shape[..])
 }
 
 /// 컬럼 줄의 타입 뒤에 오는 절 (출력 순서: COLLATE → NOT NULL → identity → 생성식|DEFAULT)
@@ -513,26 +516,28 @@ fn expression(s: &str) -> Option<&str> {
 /// 인용한다 (ruleutils.c `quote_identifier`)
 const UNRESERVED: [&str; 3] = ["EXCLUDE", "GENERATED", "CASCADE"];
 
-/// 컬럼 정의 조각(타입·기본값·생성식 글)이 괄호·인용 밖에서 `words` 낱말(대소문자 무시)이나 `,` 를 쓰거나 괄호가 맞지 않는다 —
-/// 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 예약어는 `.` 뒤에서도 낱말로 센다 — `.` 앞
-/// 토큰을 PG 처럼 읽지 않아도 된다(PG16+ 는 `1_0.` 을 숫자 상수 하나로 읽는다). 한정 이름의 `.` 뒤 unreserved 낱말만 이름이고,
-/// 그 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다
+/// 컬럼 정의 조각(타입·기본값·생성식 글)이 괄호·인용 밖에서 `words` 낱말(대소문자 무시)이나 `,` 를 쓰거나 괄호가 종류까지
+/// 맞지 않는다 — 꾸민 원문이 ADD COLUMN·CREATE TABLE 의 컬럼 줄에 제약·절을 더한다 (설계 §8.3). 예약어는 `.` 뒤에서도 낱말로
+/// 센다 — `.` 앞 토큰을 PG 처럼 읽지 않아도 된다(PG16+ 는 `1_0.` 을 숫자 상수 하나로 읽는다). 한정 이름의 `.` 뒤 unreserved
+/// 낱말만 이름이고, 그 `.` 은 앞 토큰이 이름이나 `)`·`]` 일 때만이다
 pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
-    let mut depth = 0usize;
+    let mut open: Vec<&str> = Vec::new();
     let mut after_dot = false;
     let mut after_name = false;
     for t in tokens(s) {
         let piece = &s[t.start..t.end];
         match t.kind {
             TokenKind::Space | TokenKind::Comment => continue,
-            TokenKind::Punct if matches!(piece, "(" | "[") => depth += 1,
-            TokenKind::Punct if matches!(piece, ")" | "]") => match depth.checked_sub(1) {
-                Some(d) => depth = d,
-                None => return true,
-            },
-            TokenKind::Punct if piece == "," && depth == 0 => return true,
+            TokenKind::Punct if matches!(piece, "(" | "[") => open.push(piece),
+            TokenKind::Punct if matches!(piece, ")" | "]") => {
+                let opener = if piece == ")" { "(" } else { "[" };
+                if open.pop() != Some(opener) {
+                    return true;
+                }
+            }
+            TokenKind::Punct if piece == "," && open.is_empty() => return true,
             TokenKind::Word
-                if depth == 0
+                if open.is_empty()
                     && words.iter().any(|w| piece.eq_ignore_ascii_case(w))
                     && !(after_dot && UNRESERVED.iter().any(|w| piece.eq_ignore_ascii_case(w))) =>
             {
@@ -544,7 +549,7 @@ pub(super) fn adds_clause(s: &str, words: &[&str]) -> bool {
         after_name = matches!(t.kind, TokenKind::Word | TokenKind::QuotedIdent)
             || (t.kind == TokenKind::Punct && matches!(piece, ")" | "]"));
     }
-    depth != 0
+    !open.is_empty()
 }
 
 /// ` COLLATE x` (x 는 `pg_catalog."C"` 같은 한정 이름 원문)
