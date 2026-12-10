@@ -1,5 +1,6 @@
 //! 최종 리뷰 수정의 시험: 글로 만든 덤프·조작한 모델로 끼운 문장, 충돌 매핑, 묶음, 알림, 타입 순서를 본다
 use super::*;
+use crate::pg::model::PgPartition;
 
 /// 실행 문장(수동 확인이 아닌 것)의 SQL
 fn executable(stmts: &[Statement]) -> Vec<&str> {
@@ -456,4 +457,39 @@ fn types_follow_their_dependencies() {
     for (used, user) in [("c", "b"), ("d", "b"), ("e", "d"), ("d2", "r")] {
         assert!(dropped(user) < dropped(used), "{user} → {used}: {s:#?}");
     }
+}
+
+/// 최종 리뷰 B-C1 (하위 파티션): 새 하위 파티션의 경계 글에 끼운 문장은 PARTITION OF 문장 안에 남아 수동이고, 같은 하위 파티션의
+/// 다른 문장(코멘트 등)도 한 묶음이라 수동이다
+#[test]
+fn injected_partition_bound_holds_the_new_partition() {
+    let table = |parts: &str| {
+        dump(&format!(
+            "/* Table : ev */\nCREATE TABLE \"s\".\"ev\" (\n    \"id\" integer NOT NULL,\n    \"ts\" date NOT NULL\n) PARTITION BY RANGE (ts);\n{parts}\n\n"
+        ))
+    };
+    let one = "CREATE TABLE \"s\".\"ev_1\" PARTITION OF \"s\".\"ev\" FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');";
+    let two = "CREATE TABLE \"s\".\"ev_2\" PARTITION OF \"s\".\"ev\" FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');\nCOMMENT ON TABLE \"s\".\"ev_2\" IS '2월';";
+    let target = table(&format!("{one}\n{two}"));
+    let tables = (target.tables.iter().cloned())
+        .map(|t| {
+            let partitions = (t.partitions.iter().cloned())
+                .map(|p| match p.name.as_str() {
+                    "ev_2" => PgPartition {
+                        bound: format!("{}; DROP TABLE s.t; --", p.bound),
+                        ..p
+                    },
+                    _ => p,
+                })
+                .collect();
+            PgTable { partitions, ..t }
+        })
+        .collect();
+    let forged = PgSchemaModel { tables, ..target };
+    let s = generate_pg_ddl(&diff_pg_schemas(&table(one), &forged, &[]));
+    assert!(executable(&s).is_empty(), "{s:#?}");
+    assert!(
+        is_manual(find(&s, "COMMENT ON TABLE \"s\".\"ev_2\"")),
+        "{s:#?}"
+    );
 }

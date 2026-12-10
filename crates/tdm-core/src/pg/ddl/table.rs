@@ -483,13 +483,18 @@ fn index_adds(t: &Table) -> Vec<Draft> {
         .collect()
 }
 
+/// 새 하위 파티션의 문장 묶음 (PARTITION OF 가 수동이면 그 하위 파티션의 다른 문장도 수동이다)
+fn new_partition_key(t: &Table, p: &PgPartition) -> String {
+    t.key("new-partition", &p.name)
+}
+
 /// 새 하위 파티션(PARTITION OF·외부 컬럼 옵션·자체 제약·코멘트)과 경계 바꾸기(DETACH 뒤 ATTACH)
 fn partitions(t: &Table) -> Vec<Draft> {
     (t.d.partitions.iter())
         .flat_map(|c| match (c.op, &c.from, &c.to) {
             (Op::Add, _, Some(p)) => (without_semicolon(partition_statements(t.ctx.schema(), p))
                 .into_iter())
-            .map(|sql| t.draft(sql))
+            .map(|sql| t.draft(sql).in_bundle(&new_partition_key(t, p)))
             .collect(),
             (Op::Modify, Some(a), Some(b)) => partition_change(t, c, a, b),
             _ => vec![],
@@ -601,7 +606,8 @@ pub(super) fn fk_adds(ctx: &Ctx) -> Vec<Draft> {
                         quote_ident(&c.name),
                         c.def
                     );
-                    t.draft(sql).fk_adds(referenced(ctx, c, false))
+                    (t.draft(sql).fk_adds(referenced(ctx, c, false)))
+                        .in_bundle(&new_partition_key(t, p))
                 })
             });
         constraint_adds(t, true)
