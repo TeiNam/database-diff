@@ -15,10 +15,11 @@ mod columns;
 mod guard;
 mod objects;
 mod order;
+mod rekey;
 mod table;
 mod types;
 
-pub(crate) use table::fk_target;
+pub(crate) use rekey::fk_target;
 
 /// 가드 전의 문장과 가드가 보는 표시
 #[derive(Debug, Clone)]
