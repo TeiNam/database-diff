@@ -121,7 +121,7 @@ docker compose -f docker/compose.yaml exec -it app \
 
 - 이미지에는 Rust 서버 실행 파일(`tdm-server`)과 빌드된 웹만 들어 있습니다. 이전 Node.js 이미지와 같은 uid·gid 1000으로 실행하므로 기존 `tdm-data` 볼륨에도 그대로 씁니다.
 - 데이터(SQLite)는 `tdm-data` 볼륨의 `/data`에 저장됩니다.
-- 빌드된 이미지는 GHCR에도 올라갑니다: `docker pull ghcr.io/teinam/database-diff:latest`. 레포 이름을 바꾸면서 v0.2.2부터 이 이름으로 올립니다. 예전 이름 `ghcr.io/teinam/database-diff-manager`는 v0.2.1에서 멈추므로, 그 이름을 쓰던 서버는 이미지 주소를 새 이름으로 바꾸세요(데이터 볼륨은 그대로 씁니다).
+- 빌드된 이미지는 GHCR에도 올라갑니다: `docker pull ghcr.io/teinam/database-diff:latest`. 레포 이름을 바꾸면서 v0.2.2부터 이 이름으로 올립니다. 예전 이름 `ghcr.io/teinam/database-diff-manager`는 삭제했으므로, 그 이름을 쓰던 서버는 이미지 주소를 새 이름으로 바꾸세요(데이터 볼륨은 그대로 씁니다).
 - compose 파일은 포트를 `127.0.0.1`에만 열고, 이 호스트에서 HTTP로 직접 접속하도록 `COOKIE_SECURE=false`를 둡니다. LAN에 열려면 HTTPS 리버스 프록시를 앞에 두고 `COOKIE_SECURE`를 지운 뒤(기본 `true`), 필요하면 `TRUST_PROXY`를 설정하세요.
 - 브라우저는 core를 WebAssembly로 실행합니다. 서버의 Content-Security-Policy는 `script-src`의 `'wasm-unsafe-eval'`로 이를 허용합니다. 앞단 프록시가 이 값 없는 정책을 더하거나 바꾸면, 또는 브라우저에서 WebAssembly를 끄면 웹 화면이 뜨지 않습니다.
 
@@ -151,7 +151,7 @@ COOKIE_SECURE=false WEB_DIST=apps/web/dist cargo run --release -p tdm-server -- 
 
 ### 내려받기와 첫 실행
 
-[GitHub Releases](https://github.com/TeiNam/database-diff/releases)의 `desktop-vX.Y.Z` Release에서 설치 파일을 내려받습니다. 서버판 Release `vX.Y.Z`와 같은 커밋으로 빌드하며, latest로 표시하지 않습니다. 설치 파일에 서명이 없어 처음 실행할 때 OS가 경고합니다.
+[GitHub Releases](https://github.com/TeiNam/database-diff/releases)의 `desktop-vX.Y.Z` Release에서 설치 파일을 내려받습니다. 서버판 버전 `vX.Y.Z`(Docker 이미지)와 같은 커밋으로 빌드하며, 이 Release가 latest입니다. 설치 파일에 서명이 없어 처음 실행할 때 OS가 경고합니다.
 
 | OS | 파일 | 처음 실행 |
 |---|---|---|
@@ -257,11 +257,11 @@ TD_EXPORT=/path/to/td-export npm run test:pg -w @tdm/core   # 생성 DDL을 Post
 
 ## CI
 
-`main` 브랜치에 푸시할 때마다 GitHub Actions가 타입 검사·테스트·빌드를 거친 뒤 제품 버전을 계산하고, `linux/amd64` 이미지를 한 번 띄워 healthy가 되는지 확인한 다음 그 버전을 붙인 Docker 이미지(`linux/amd64`, `linux/arm64`)를 GHCR에 올리고, 마지막에 `vX.Y.N` 태그와 GitHub Release를 만듭니다. 같은 커밋을 다시 실행하면 그 커밋의 태그를 재사용하고, `latest`는 그 커밋이 아직 `main`의 HEAD일 때만 옮깁니다. `X.Y` 이미지 태그는 그 버전이 원격 `vX.Y.*` 태그 중 가장 큰 패치일 때만 옮기고, `X.Y.Z`와 짧은 SHA 태그는 항상 올립니다. 원격의 `vX.Y.Z` 태그가 다른 커밋을 가리키면(실패한 잡만 재실행하는 사이 다른 커밋이 그 버전을 먼저 출시한 경우) image·release 잡이 push 전에 실패하니, 워크플로 전체를 다시 실행해 버전을 새로 계산하세요. 다른 브랜치에서 `workflow_dispatch`로 실행하면 테스트만 돕니다. 문서(`*.md`, `docs/`)만 바뀐 푸시에는 실행하지 않습니다.
+`main` 브랜치에 푸시할 때마다 GitHub Actions가 타입 검사·테스트·빌드를 거친 뒤 제품 버전을 계산하고, `linux/amd64` 이미지를 한 번 띄워 healthy가 되는지 확인한 다음 그 버전을 붙인 Docker 이미지(`linux/amd64`, `linux/arm64`)를 GHCR에 올리고, 마지막에 `vX.Y.N` 태그를 만듭니다(GitHub Release는 데스크톱판만 만듭니다). 같은 커밋을 다시 실행하면 그 커밋의 태그를 재사용하고, `latest`는 그 커밋이 아직 `main`의 HEAD일 때만 옮깁니다. `X.Y` 이미지 태그는 그 버전이 원격 `vX.Y.*` 태그 중 가장 큰 패치일 때만 옮기고, `X.Y.Z`와 짧은 SHA 태그는 항상 올립니다. 원격의 `vX.Y.Z` 태그가 다른 커밋을 가리키면(실패한 잡만 재실행하는 사이 다른 커밋이 그 버전을 먼저 출시한 경우) image·태그 잡이 push 전에 실패하니, 워크플로 전체를 다시 실행해 버전을 새로 계산하세요. 다른 브랜치에서 `workflow_dispatch`로 실행하면 테스트만 돕니다. 문서(`*.md`, `docs/`)만 바뀐 푸시에는 실행하지 않습니다.
 
-**버전 규칙**: `major.minor`는 `apps/web/package.json`에서 가져오고, 패치 번호는 같은 `vX.Y.*` 태그 중 가장 큰 값 + 1입니다(처음은 0). 계산은 `scripts/next-version.mjs`가 합니다. 마이너·메이저를 올리려면 `apps/web/package.json`의 version을 바꾸면 됩니다. 상단·푸터에 보이는 버전은 빌드 때 넣은 값(`APP_VERSION`)이고, 로컬 빌드는 git 태그로 정합니다(`scripts/local-version.mjs`). 태그가 붙은 커밋이면 `0.1.2`, 태그 뒤로 커밋이 3개 더 있으면 `0.1.2-dev+3.44e9b27`(커밋하지 않은 변경이 있으면 끝에 `.dirty`), git이나 태그가 없으면(예: 로컬 `docker compose` 빌드) `<package.json 버전>-dev`로 표시됩니다. `v*` 태그를 직접 푸시하면(형식은 `vX.Y.Z`) 새 버전을 만들지 않고 그 태그 버전으로 이미지를 빌드하며, Release가 없으면 만듭니다.
+**버전 규칙**: `major.minor`는 `apps/web/package.json`에서 가져오고, 패치 번호는 같은 `vX.Y.*` 태그 중 가장 큰 값 + 1입니다(처음은 0). 계산은 `scripts/next-version.mjs`가 합니다. 마이너·메이저를 올리려면 `apps/web/package.json`의 version을 바꾸면 됩니다. 상단·푸터에 보이는 버전은 빌드 때 넣은 값(`APP_VERSION`)이고, 로컬 빌드는 git 태그로 정합니다(`scripts/local-version.mjs`). 태그가 붙은 커밋이면 `0.1.2`, 태그 뒤로 커밋이 3개 더 있으면 `0.1.2-dev+3.44e9b27`(커밋하지 않은 변경이 있으면 끝에 `.dirty`), git이나 태그가 없으면(예: 로컬 `docker compose` 빌드) `<package.json 버전>-dev`로 표시됩니다. `v*` 태그를 직접 푸시하면(형식은 `vX.Y.Z`) 새 버전을 만들지 않고 그 태그 버전으로 이미지를 빌드합니다.
 
-**데스크톱 앱**: `docker` 워크플로가 `main`(또는 푸시한 `v*` 태그)에서 서버판 Release를 만든 뒤 같은 버전으로 `desktop` 워크플로를 부르므로, 서버판을 릴리즈할 때마다 데스크톱판도 함께 릴리즈됩니다. `desktop` 워크플로는 웹을 한 번 빌드하고, 데스크톱 crate의 `cargo fmt --check`·clippy·테스트를 돌린 뒤(루트 workspace에 들어 있지 않음), macOS dmg는 `macos-26`에서, Windows 설치 파일은 `windows-latest`에서 빌드합니다. 두 파일은 `desktop-vX.Y.Z` Release에 올리고, 이 Release는 latest로 두지 않습니다. 다시 실행하면 파일을 바꿔 올립니다. 직접 실행(`workflow_dispatch`)할 수도 있습니다. `main`에서는 그 커밋의 `vX.Y.Z` 태그로 버전을 정하고(태그가 없으면 실패합니다), 다른 브랜치나 태그에서는 버전 `0.0.0`으로 빌드해 워크플로 아티팩트로만 남깁니다.
+**데스크톱 앱**: `docker` 워크플로가 `main`(또는 푸시한 `v*` 태그)에서 서버판 태그를 만든 뒤 같은 버전으로 `desktop` 워크플로를 부르므로, 서버판 버전이 나올 때마다 데스크톱판이 릴리즈됩니다. `desktop` 워크플로는 웹을 한 번 빌드하고, 데스크톱 crate의 `cargo fmt --check`·clippy·테스트를 돌린 뒤(루트 workspace에 들어 있지 않음), macOS dmg는 `macos-26`에서, Windows 설치 파일은 `windows-latest`에서 빌드합니다. 두 파일은 `desktop-vX.Y.Z` Release에 올리고, 이 Release를 latest로 둡니다. 다시 실행하면 파일을 바꿔 올립니다. 직접 실행(`workflow_dispatch`)할 수도 있습니다. `main`에서는 그 커밋의 `vX.Y.Z` 태그로 버전을 정하고(태그가 없으면 실패합니다), 다른 브랜치나 태그에서는 버전 `0.0.0`으로 빌드해 워크플로 아티팩트로만 남깁니다.
 
 ---
 
