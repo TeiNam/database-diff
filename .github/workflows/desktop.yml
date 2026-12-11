@@ -96,11 +96,11 @@ jobs:
           - os: macos-26
             bundle: dmg
             built: dmg/Database Diff_${{ needs.version.outputs.version }}_aarch64.dmg
-            asset: tdm-desktop-${{ needs.version.outputs.version }}-macos-arm64.dmg
+            asset: ddm-desktop-${{ needs.version.outputs.version }}-macos-arm64.dmg
           - os: windows-latest
             bundle: nsis
             built: nsis/Database Diff_${{ needs.version.outputs.version }}_x64-setup.exe
-            asset: tdm-desktop-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+            asset: ddm-desktop-${{ needs.version.outputs.version }}-windows-x64-setup.exe
     runs-on: ${{ matrix.os }}
     # Windows 에서도 bash 로 돌린다 (--config 의 따옴표, mv)
     defaults:

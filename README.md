@@ -155,8 +155,8 @@ Download the installer from the `desktop-vX.Y.Z` release on [GitHub Releases](ht
 
 | OS | File | First launch |
 |---|---|---|
-| macOS 13+ (Apple Silicon) | `tdm-desktop-X.Y.Z-macos-arm64.dmg` | Open the dmg and drag **Database Diff** to Applications. macOS does not open it the first time: close the warning, open **System Settings > Privacy & Security** and click **Open Anyway** next to the message about Database Diff (the button stays for about an hour after the attempt). Or run `xattr -dr com.apple.quarantine "/Applications/Database Diff.app"` once |
-| Windows 10/11 (x64) | `tdm-desktop-X.Y.Z-windows-x64-setup.exe` | SmartScreen shows **Windows protected your PC**: click **More info**, then **Run anyway**. On a PC with Smart App Control turned on, the installer is blocked and there is no per-app exception. It installs for the current user and needs no administrator rights |
+| macOS 13+ (Apple Silicon) | `ddm-desktop-X.Y.Z-macos-arm64.dmg` | Open the dmg and drag **Database Diff** to Applications. macOS does not open it the first time: close the warning, open **System Settings > Privacy & Security** and click **Open Anyway** next to the message about Database Diff (the button stays for about an hour after the attempt). Or run `xattr -dr com.apple.quarantine "/Applications/Database Diff.app"` once |
+| Windows 10/11 (x64) | `ddm-desktop-X.Y.Z-windows-x64-setup.exe` | SmartScreen shows **Windows protected your PC**: click **More info**, then **Run anyway**. On a PC with Smart App Control turned on, the installer is blocked and there is no per-app exception. It installs for the current user and needs no administrator rights |
 
 The Windows app needs the Microsoft Edge WebView2 Runtime. Windows 11 and most up-to-date Windows 10 PCs already have it; otherwise the installer downloads it, which needs internet access. On a PC without internet access, first install the WebView2 **Evergreen Standalone Installer** (x64) from [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
