@@ -155,8 +155,8 @@ COOKIE_SECURE=false WEB_DIST=apps/web/dist cargo run --release -p tdm-server -- 
 
 | OS | 파일 | 처음 실행 |
 |---|---|---|
-| macOS 13+ (Apple Silicon) | `tdm-desktop-X.Y.Z-macos-arm64.dmg` | dmg를 열고 **Database Diff**를 응용 프로그램(Applications) 폴더로 끌어 놓습니다. 처음에는 macOS가 열지 않습니다. 경고를 닫고 **시스템 설정 > 개인정보 보호 및 보안**에서 Database Diff 안내 옆의 **그래도 열기**를 누르세요(열려고 한 뒤 약 1시간 동안 보입니다). 또는 `xattr -dr com.apple.quarantine "/Applications/Database Diff.app"`을 한 번 실행합니다 |
-| Windows 10/11 (x64) | `tdm-desktop-X.Y.Z-windows-x64-setup.exe` | SmartScreen의 **Windows의 PC 보호** 창에서 **추가 정보**를 누른 뒤 **실행**을 누릅니다. 스마트 앱 컨트롤(Smart App Control)이 켜진 PC에서는 설치 파일이 막히고, 앱별로 허용할 방법이 없습니다. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없습니다 |
+| macOS 13+ (Apple Silicon) | `ddm-desktop-X.Y.Z-macos-arm64.dmg` | dmg를 열고 **Database Diff**를 응용 프로그램(Applications) 폴더로 끌어 놓습니다. 처음에는 macOS가 열지 않습니다. 경고를 닫고 **시스템 설정 > 개인정보 보호 및 보안**에서 Database Diff 안내 옆의 **그래도 열기**를 누르세요(열려고 한 뒤 약 1시간 동안 보입니다). 또는 `xattr -dr com.apple.quarantine "/Applications/Database Diff.app"`을 한 번 실행합니다 |
+| Windows 10/11 (x64) | `ddm-desktop-X.Y.Z-windows-x64-setup.exe` | SmartScreen의 **Windows의 PC 보호** 창에서 **추가 정보**를 누른 뒤 **실행**을 누릅니다. 스마트 앱 컨트롤(Smart App Control)이 켜진 PC에서는 설치 파일이 막히고, 앱별로 허용할 방법이 없습니다. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없습니다 |
 
 Windows 앱에는 Microsoft Edge WebView2 런타임이 필요합니다. Windows 11과 업데이트된 대부분의 Windows 10에는 이미 있고, 없으면 설치 파일이 내려받습니다(인터넷 연결 필요). 인터넷이 안 되는 PC에서는 먼저 [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/)의 **Evergreen Standalone Installer**(x64)로 WebView2를 설치하세요.
 
