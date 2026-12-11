@@ -1,8 +1,9 @@
-# main 푸시마다 테스트 → 제품 버전(vX.Y.N) 계산 → 그 버전으로 Docker 이미지를 빌드해 GHCR 에 올림 → 마지막에 태그·Release 생성.
+# main 푸시마다 테스트 → 제품 버전(vX.Y.N) 계산 → 그 버전으로 Docker 이미지를 빌드해 GHCR 에 올림 → 마지막에 태그 생성.
+# GitHub Release 는 데스크톱판(desktop-vX.Y.Z)만 만든다. 서버판은 GHCR 이미지로 배포한다.
 # 버전 규칙은 scripts/next-version.mjs 참고 (같은 커밋 재실행이면 그 커밋의 태그를 다시 쓴다).
 # image·release 잡은 원격 v<버전> 태그가 다른 커밋을 가리키면 실패한다 (다른 커밋이 먼저 출시한 버전을 덮어쓰지 않게).
 # 문서만 바뀐 푸시는 실행하지 않는다(paths-ignore). 사람이 직접 v* 태그를 푸시하면 그 태그 버전으로 빌드한다.
-# 기능 브랜치에서 workflow_dispatch 로 돌리면 test 잡만 돈다 (정식 태그·Release·이미지를 만들지 않는다).
+# 기능 브랜치에서 workflow_dispatch 로 돌리면 test 잡만 돈다 (정식 태그·이미지를 만들지 않는다).
 name: docker
 
 on:
@@ -283,7 +284,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # 이미지가 올라간 뒤에만 태그·Release 를 만든다. 재실행해도 이미 있는 태그·Release 는 건너뛴다
+  # 이미지가 올라간 뒤에만 태그를 만든다. 재실행해도 이미 있는 태그는 건너뛴다
   release:
     needs: [version, image]
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
@@ -308,15 +309,8 @@ jobs:
             git tag "v${VERSION}" "${GITHUB_SHA}"
             git push origin "v${VERSION}"
           fi
-      - name: Release 만들기 (이미 있으면 건너뜀)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          gh release view "v${VERSION}" > /dev/null 2>&1 \
-            || gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" --generate-notes
 
-  # 서버판 Release 가 생긴 뒤 같은 버전으로 데스크톱판(macOS dmg·Windows 설치 파일)을 빌드해 desktop-vX.Y.Z Release 에 올린다
+  # 서버판 태그가 생긴 뒤 같은 버전으로 데스크톱판(macOS dmg·Windows 설치 파일)을 빌드해 desktop-vX.Y.Z Release 에 올린다
   desktop:
     needs: [version, release]
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
