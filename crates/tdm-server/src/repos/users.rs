@@ -102,7 +102,7 @@ pub fn find_login_candidate(
 
 /// `isUniqueViolation`
 pub fn is_unique_violation(err: &rusqlite::Error) -> bool {
-    matches!(err, rusqlite::Error::SqliteFailure(e, _) if UNIQUE_ERRCODES.contains(&e.extended_code))
+    matches!(err, rusqlite::Error::SqliteFailure(e, _) if UNIQUE_ERRCODES.contains(&e.extended_code.get()))
 }
 
 /// `createUser`: 같은 이름(대소문자 무시)이 있으면 409 다
