@@ -15,7 +15,7 @@ ghash = "0.6.0"
 hostname = "0.4.2"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
-hyper-util = { version = "0.1.21", features = ["tokio", "service"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "service"] }
 # 데스크톱 LAN 의 접속 주소 목록 (3단계 계획 판정 D15)
 if-addrs = "0.16.0"
 # multipart boundary 검색 (이미 lock 에 있는 판)
@@ -28,7 +28,7 @@ subtle = "2.6.1"
 tdm-core = { path = "../tdm-core" }
 # 내보내기·가져오기의 요청별 임시 폴더 (Node mkdtempSync 자리, 0700)
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "sync", "macros", "fs"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "net", "signal", "sync", "macros", "fs"] }
 
 [dev-dependencies]
 aes-gcm = "0.11.1"
@@ -38,4 +38,4 @@ rusqlite = { version = "0.43.0", features = ["bundled", "trace"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [target."cfg(unix)".dependencies]
-rustix = { version = "1.1.6", features = ["termios"] }
+rustix = { version = "1.1.7", features = ["termios"] }
