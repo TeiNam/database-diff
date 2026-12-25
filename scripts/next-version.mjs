@@ -3,7 +3,7 @@
 // - 사람이 푸시한 태그(ref_type=tag): 그 태그 버전. vX.Y.Z 형식이 아니면 실패한다.
 // - 이 커밋(GITHUB_SHA)에 이미 vX.Y.Z 태그가 있으면(같은 커밋 재실행) 그 버전을 다시 쓴다 (멱등).
 // - 아니면 apps/web/package.json 의 major.minor 에서, 같은 major.minor 의 가장 큰 태그 다음 패치 번호. 해당 태그가 없으면 X.Y.0.
-// latest 이미지 태그는 main 브랜치 실행이면서 그 커밋이 지금 origin/main HEAD 일 때만 붙인다 (오래된 run 재실행이 latest 를 되돌리지 않게).
+// latest 이미지 태그는 그 커밋이 지금 origin/main HEAD 일 때만 붙인다 (오래된 run 재실행·옛 태그가 latest 를 되돌리지 않게).
 // :X.Y 이미지 태그는 이 버전이 원격 vX.Y.* 태그 중 가장 큰 패치 이상일 때만 붙인다 (옛 커밋 재실행이 :X.Y 를 되돌리지 않게).
 // 원격에 v<버전> 태그가 이미 있는데 다른 커밋을 가리키면 이미지 push·Release 전에 실패한다
 // (커밋 A 가 계산한 버전을 커밋 B 가 먼저 출시한 뒤 A 의 잡만 재실행하는 경우).
@@ -47,7 +47,7 @@ export function resolveVersion({ refType, refName, baseVersion, tags, tagsAtSha 
   return { version: nextVersion(baseVersion, tags), tagExists: false };
 }
 
-export const isLatest = ({ refType, refName, sha, mainHead }) => refType === 'branch' && refName === 'main' && sha === mainHead;
+export const isLatest = ({ sha, mainHead }) => sha === mainHead;
 
 // git ls-remote --tags 출력 → Map<태그명, 커밋 sha>. 주석 태그는 벗긴(^{}) 커밋을 쓴다
 export function parseRemoteTags(lines) {
@@ -96,15 +96,14 @@ function runSelfTest() {
   eq(show(resolveVersion({ ...base, refType: 'tag', refName: 'v2.0.5' })), '2.0.5/true'); // 사람이 푸시한 태그
   throws(() => resolveVersion({ ...base, refType: 'tag', refName: 'v2.0' }), /태그 형식/);
   throws(() => resolveVersion({ ...base, refType: 'tag', refName: 'v1.2.3-rc1' }), /태그 형식/);
-  eq(isLatest({ refType: 'branch', refName: 'main', sha: 'abc', mainHead: 'abc' }), true);
-  eq(isLatest({ refType: 'branch', refName: 'main', sha: 'abc', mainHead: 'def' }), false); // 오래된 run 재실행
-  eq(isLatest({ refType: 'tag', refName: 'v0.1.0', sha: 'abc', mainHead: 'abc' }), false);
+  eq(isLatest({ sha: 'abc', mainHead: 'abc' }), true);
+  eq(isLatest({ sha: 'abc', mainHead: 'def' }), false); // 오래된 run 재실행·옛 태그
   const remote = parseRemoteTags(['aaa\trefs/tags/v0.1.0', 'ttt\trefs/tags/v0.1.1', 'bbb\trefs/tags/v0.1.1^{}', 'ccc\trefs/heads/main', '']);
   eq([...remote].map(([k, v]) => `${k}=${v}`).join(','), 'v0.1.0=aaa,v0.1.1=bbb'); // 주석 태그는 가리키는 커밋
   eq(tagConflict({ version: '0.1.2', tagCommit: undefined, sha: 'aaa' }), undefined); // 아직 태그 없음
   eq(tagConflict({ version: '0.1.2', tagCommit: 'aaa', sha: 'aaa' }), undefined); // 같은 커밋 재실행
   eq(/버전 계산부터 다시/.test(tagConflict({ version: '0.1.2', tagCommit: 'bbbbbbbbb', sha: 'aaaaaaaaa' })), true); // 다른 커밋이 이미 출시
-  eq(isMinorLatest('0.1.3', ['v0.1.0', 'v0.1.2']), true); // 새 버전 (태그는 release 잡이 나중에 만든다)
+  eq(isMinorLatest('0.1.3', ['v0.1.0', 'v0.1.2']), true); // 새 버전 (태그는 아직 없다)
   eq(isMinorLatest('0.1.2', ['v0.1.0', 'v0.1.2']), true); // 최신 패치 재실행
   eq(isMinorLatest('0.1.1', ['v0.1.1', 'v0.1.2']), false); // 옛 패치 재실행: :0.1 을 되돌리지 않는다
   eq(isMinorLatest('0.1.1', ['v0.1.1', 'v0.2.5', 'v1.1.9']), true); // 다른 X.Y 는 보지 않는다
@@ -125,7 +124,7 @@ function printGithubOutput() {
     refType, refName, baseVersion: readBaseVersion(), tags: git('tag', '--list', 'v*'), tagsAtSha: git('tag', '--points-at', sha, '--list', 'v*'),
   });
   const mainHead = git('ls-remote', 'origin', 'refs/heads/main')[0]?.split(/\s+/)[0] ?? '';
-  console.log(`version=${version}\ntag_exists=${tagExists}\nlatest=${isLatest({ refType, refName, sha, mainHead })}`);
+  console.log(`version=${version}\ntag_exists=${tagExists}\nlatest=${isLatest({ sha, mainHead })}`);
 }
 
 // image·release 잡에서 쓴다. 원격 태그를 다시 읽어 판정한다 ("실패한 잡만 재실행" 때 앞선 잡의 판정이 낡았을 수 있음)

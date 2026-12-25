@@ -1,0 +1,64 @@
+# main 푸시마다 제품 버전(vX.Y.N)을 계산해 서버판 태그 vX.Y.N 과 데스크톱판 태그 desktop-vX.Y.N 을 붙인다.
+# 푸시 미러가 태그를 GitHub 로 보내면 .github/workflows/docker.yml 이 GHCR 이미지와 데스크톱 Release 를 만들고,
+# 여기서 그 Release 를 Gitea 로 복사한다. (Gitea 에 Windows 러너가 없고, 앱의 업데이트 확인도 GitHub Releases 를 본다)
+# 태그는 반드시 여기서 만든다 — GitHub 에만 있는 태그는 다음 미러 때 지워진다.
+# 버전 규칙은 scripts/next-version.mjs 참고. 저장소 시크릿 MIRROR_GITHUB_TOKEN 이 필요하다(GitHub API 조회용).
+name: release
+
+on:
+  push:
+    branches: [main]
+    # 문서만 바뀐 푸시는 버전을 내지 않는다
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - '.gitea/**'
+  # 재실행: 이 커밋에 태그가 있으면 새로 만들지 않고, 빠진 Release 만 복사한다
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: v
+        name: 버전 계산 (이 커밋에 태그가 있으면 재사용, 아니면 다음 패치)
+        run: |
+          node scripts/next-version.mjs --self-test
+          node scripts/next-version.mjs --github-output | tee -a "$GITHUB_OUTPUT"
+      - name: 태그 만들기 (이미 있으면 건너뜀)
+        if: steps.v.outputs.tag_exists != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          node scripts/next-version.mjs --check-tag
+          git tag "v${VERSION}" "${GITHUB_SHA}"
+          git tag "desktop-v${VERSION}" "${GITHUB_SHA}"
+          git push --atomic origin "v${VERSION}" "desktop-v${VERSION}"
+
+  # GitHub 가 만든 Release 를 기다렸다가 Gitea 로 복사한다. 앞서 빠진 것이 있으면 함께 채운다
+  sync:
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Release 복사
+        env:
+          MIRROR_REPOSITORY: TeiNam/database-diff
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.MIRROR_GITHUB_TOKEN }}
+        run: scripts/sync-github-releases.sh "desktop-v${{ needs.tag.outputs.version }}"

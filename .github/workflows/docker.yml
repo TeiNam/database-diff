@@ -1,214 +1,37 @@
-# main 푸시마다 테스트 → 제품 버전(vX.Y.N) 계산 → 그 버전으로 Docker 이미지를 빌드해 GHCR 에 올림 → 마지막에 태그 생성.
-# GitHub Release 는 데스크톱판(desktop-vX.Y.Z)만 만든다. 서버판은 GHCR 이미지로 배포한다.
-# 버전 규칙은 scripts/next-version.mjs 참고 (같은 커밋 재실행이면 그 커밋의 태그를 다시 쓴다).
-# image·release 잡은 원격 v<버전> 태그가 다른 커밋을 가리키면 실패한다 (다른 커밋이 먼저 출시한 버전을 덮어쓰지 않게).
-# 문서만 바뀐 푸시는 실행하지 않는다(paths-ignore). 사람이 직접 v* 태그를 푸시하면 그 태그 버전으로 빌드한다.
-# main 으로 가는 PR 과 기능 브랜치에서 workflow_dispatch 로 돌리면 test 잡만 돈다 (정식 태그·이미지를 만들지 않는다).
-# 테스트 3잡은 push(main·v* 태그)에서는 건너뛴다: main 룰셋이 최신 브랜치에서 이 검사를 통과한 PR 만 머지시키므로 같은 코드다.
-# 그래서 뒤 잡의 if 는 건너뛴 테스트를 실패로 보지 않게 !failure() && !cancelled() 로 시작한다 (workflow_dispatch 는 테스트를 다시 돈다).
+# GitHub 는 Gitea(원본)의 푸시 미러다. PR 검사와 버전·태그는 .gitea/workflows 가 맡고, 여기서는 미러된 태그로 빌드만 한다.
+# vX.Y.N 태그가 오면 그 버전으로 Docker 이미지를 빌드해 GHCR 에 올리고, 이어서 데스크톱판 Release(desktop-vX.Y.N)를 만든다.
+# 버전 규칙은 scripts/next-version.mjs 참고. image 잡은 원격 v<버전> 태그가 다른 커밋을 가리키면 실패한다.
 name: docker
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
-  # main 룰셋의 필수 검사(test·test-mysql·test-postgres). 문서만 바뀐 PR 도 검사가 있어야 머지되므로 paths-ignore 를 두지 않는다
-  pull_request:
-    branches: [main]
+  # 다시 빌드할 때는 태그를 골라 실행한다
   workflow_dispatch:
 
 # 기본은 읽기 전용. 쓰기 권한은 필요한 잡에서만 올린다
 permissions:
   contents: read
 
-# wasm-bindgen CLI: crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판과 같아야 한다 (바꿀 때 함께 바꾼다). 러너(x86_64 Linux)용 공식 릴리스 tar.gz 의 SHA256 으로 확인한다
-env:
-  WASM_BINDGEN_VERSION: '0.2.130'
-  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
-
-# main·태그 실행만 하나의 그룹으로 묶어 버전 계산·태그 생성이 겹치지 않게 한다.
-# (기능 브랜치 수동 실행은 test 만 돌므로 별도 그룹 — 대기 중인 릴리스 실행을 밀어내지 않게)
-# 실행 중인 것은 취소하지 않지만, 대기 실행은 그룹당 하나만 유지되어 연속 푸시 중 중간 것은 건너뛸 수 있다
+# 태그 실행을 하나씩 차례로 돌려 latest 판정이 겹치지 않게 한다
 concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'docker-release' || format('docker-{0}', github.ref) }}
+  group: docker-release
   cancel-in-progress: false
 
 jobs:
-  test:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
-      - name: Rust 툴체인 · wasm-bindgen 준비
-        run: |
-          rustup toolchain install --no-self-update
-          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
-          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
-          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
-          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
-      - run: cargo fmt --check
-      # --locked: Cargo.lock 과 다르게 의존성을 풀지 않는다
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-
-  # 생성 DDL 실증 테스트 (test:mysql): MySQL 8.0·8.4 service 컨테이너에 BASE 적용 → DDL 실행 → SHOW CREATE 가 TARGET 과 같은지 확인.
-  # 이미지 태그는 packages/core/docker-compose.test.yml 과 같게 둔다. compose 대신 service 컨테이너를 쓰므로 vitest 를 직접 실행한다
-  test-mysql:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    services:
-      mysql80:
-        image: mysql:8.0.46
-        env:
-          MYSQL_ROOT_PASSWORD: test
-        ports: ['127.0.0.1:33080:3306']
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
-          --health-interval 2s
-          --health-retries 60
-      mysql84:
-        image: mysql:8.4.11
-        env:
-          MYSQL_ROOT_PASSWORD: test
-        ports: ['127.0.0.1:33084:3306']
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptest"
-          --health-interval 2s
-          --health-retries 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
-      - name: Rust 툴체인 · wasm-bindgen 준비
-        run: |
-          rustup toolchain install --no-self-update
-          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
-          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
-          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
-          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
-      - run: npm run build:wasm
-      # 러너 이미지의 mysql 클라이언트로 DELIMITER·주석 경계 검사를 돌린다. 제품과 다른 유일한 독립 검사라 클라이언트가 없으면 잡이 실패한다
-      # (시험도 CI 에서는 클라이언트를 요구한다 — mysql.int.test.ts 'CI 실증 잡', 최종 리뷰 M-4)
-      - run: mysql --version
-      - name: test:mysql (MySQL 8.0 · 8.4)
-        working-directory: packages/core
-        env:
-          MYSQL_IT: '1'
-          MYSQL80_PORT: '33080'
-          MYSQL84_PORT: '33084'
-        run: npx vitest run test/mysql.int.test.ts test/apply.int.test.ts
-
-  # 생성 DDL 실증 테스트 (test:pg): PostgreSQL 13·17·18 service 컨테이너에 v1(역방향은 v1+v2 마이그레이션)을 만들고 → 생성 DDL 실행 →
-  # td-export 로 다시 내보내 TARGET 과 비교. 이미지 태그는 packages/core/docker-compose.test.yml 과 같게 둔다.
-  # SQL 은 컨테이너 안의 psql(서버와 같은 판)로 실행하므로 service 컨테이너 id 를 넘긴다
-  test-postgres:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    services:
-      pg13:
-        image: postgres:13.23
-        env:
-          POSTGRES_PASSWORD: test
-        ports: ['127.0.0.1:55613:5432']
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 2s
-          --health-retries 60
-      pg17:
-        image: postgres:17.12
-        env:
-          POSTGRES_PASSWORD: test
-        ports: ['127.0.0.1:55617:5432']
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 2s
-          --health-retries 60
-      pg18:
-        image: postgres:18.7
-        env:
-          POSTGRES_PASSWORD: test
-        ports: ['127.0.0.1:55618:5432']
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 2s
-          --health-retries 60
-    # td-export: testdata/pg 샘플을 만든 판. 리눅스 x86_64 릴리스 tar.gz 의 SHA256 으로 확인한다
-    env:
-      TD_EXPORT_VERSION: v0.1.59
-      TD_EXPORT_SHA256: 8dabe79d4cf4b339548ad88fd14f4dd5765ec59142a9b44fe5e310fcde1053a1
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      # Rust 툴체인은 rust-toolchain.toml 을 따른다 (러너의 rustup 이 설치한다)
-      - name: Rust 툴체인 · wasm-bindgen 준비
-        run: |
-          rustup toolchain install --no-self-update
-          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
-          curl -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz"
-          echo "${WASM_BINDGEN_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
-          install -m 0755 "${RUNNER_TEMP}/${name}/wasm-bindgen" "${HOME}/.cargo/bin/"
-      - run: npm run build:wasm
-      # tar.gz 에는 td-export 하나만 있다. 그 이름만 풀어 둔다
-      - name: td-export 내려받기
-        run: |
-          curl -fsSL -o "${RUNNER_TEMP}/td-export.tar.gz" "https://github.com/TeiNam/rdbms-table-definer/releases/download/${TD_EXPORT_VERSION}/td-export-linux-x86_64.tar.gz"
-          echo "${TD_EXPORT_SHA256}  ${RUNNER_TEMP}/td-export.tar.gz" | sha256sum -c -
-          mkdir "${RUNNER_TEMP}/td-export-bin"
-          tar -xzf "${RUNNER_TEMP}/td-export.tar.gz" -C "${RUNNER_TEMP}/td-export-bin" td-export
-          "${RUNNER_TEMP}/td-export-bin/td-export" --version
-      - name: test:pg (PostgreSQL 13 · 17 · 18)
-        working-directory: packages/core
-        env:
-          PG_IT: '1'
-          TD_EXPORT: ${{ runner.temp }}/td-export-bin/td-export
-          PG13_CONTAINER: ${{ job.services.pg13.id }}
-          PG17_CONTAINER: ${{ job.services.pg17.id }}
-          PG18_CONTAINER: ${{ job.services.pg18.id }}
-          PG13_PORT: '55613'
-          PG17_PORT: '55617'
-          PG18_PORT: '55618'
-        run: npx vitest run test/pg.int.test.ts
-
-  # 계산만 한다 (태그는 이미지가 올라간 뒤 release 잡에서 만든다)
+  # 태그에서 버전을 읽는다 (태그는 Gitea 의 .gitea/workflows/release.yml 이 만든다)
   version:
-    needs: [test, test-mysql, test-postgres]
-    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-      tag_exists: ${{ steps.v.outputs.tag_exists }}
       latest: ${{ steps.v.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: v
-        name: 버전 계산 (태그 푸시면 그 태그, 이 커밋에 태그가 있으면 재사용, 아니면 다음 패치)
+        name: 버전 읽기
         run: |
           node scripts/next-version.mjs --self-test
           out="$(node scripts/next-version.mjs --github-output)"
@@ -217,7 +40,6 @@ jobs:
 
   image:
     needs: version
-    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -292,36 +114,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # 이미지가 올라간 뒤에만 태그를 만든다. 재실행해도 이미 있는 태그는 건너뛴다
-  release:
-    needs: [version, image]
-    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: 버전 태그 검증 (다른 커밋에 있으면 중단)
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: node scripts/next-version.mjs --check-tag
-      - name: 태그 만들기 (이미 있으면 건너뜀)
-        if: needs.version.outputs.tag_exists != 'true'
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        # "실패한 잡만 재실행" 이면 앞선 시도에서 태그를 이미 푸시했을 수 있어 원격을 다시 확인한다
-        run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" > /dev/null; then
-            echo "v${VERSION} 태그가 이미 있습니다"
-          else
-            git tag "v${VERSION}" "${GITHUB_SHA}"
-            git push origin "v${VERSION}"
-          fi
-
-  # 서버판 태그가 생긴 뒤 같은 버전으로 데스크톱판(macOS dmg·Windows 설치 파일)을 빌드해 desktop-vX.Y.Z Release 에 올린다
+  # 이미지가 올라간 뒤 같은 버전으로 데스크톱판(macOS dmg·Windows 설치 파일)을 빌드해 desktop-vX.Y.Z Release 에 올린다
   desktop:
-    needs: [version, release]
-    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
+    needs: [version, image]
     permissions:
       contents: write
     uses: ./.github/workflows/desktop.yml

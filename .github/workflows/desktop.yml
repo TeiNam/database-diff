@@ -1,9 +1,8 @@
-# 데스크톱판(Tauri) 빌드·릴리즈 (3단계 계획 Task 5, 정찰 B9). docker.yml 이 서버판 태그를 만든 뒤 workflow_call 로 부르고(version 을 넘김),
-# 손으로 workflow_dispatch 해도 된다.
-# main 에서 돌리면 이 커밋의 서버판 태그(vX.Y.Z, docker.yml 이 만든다)와 같은 버전으로 macOS dmg·Windows 설치 파일을 빌드해
+# 데스크톱판(Tauri) 빌드·릴리즈. docker.yml 이 이미지를 올린 뒤 workflow_call 로 부르고(version 을 넘김), 손으로 workflow_dispatch 해도 된다.
+# main 에서 돌리면 이 커밋의 서버판 태그(vX.Y.Z)와 같은 버전으로 macOS dmg·Windows 설치 파일을 빌드해
 # desktop-vX.Y.Z Release 에 올리고 latest 로 둔다 (GitHub Release 는 데스크톱판만 만든다. 서버판은 GHCR 이미지).
+# 두 태그 모두 Gitea(원본)의 .gitea/workflows/release.yml 이 만들고, 이 Release 도 그쪽이 Gitea 로 복사한다.
 # 다른 브랜치는 버전 0.0.0 으로 빌드해 아티팩트로만 남긴다 (Release 를 만들지 않는다).
-# desktop-v* 태그는 docker.yml 의 tags: ['v*'] 와 next-version.mjs 의 vX.Y.Z 규칙에 걸리지 않는다
 name: desktop
 
 on:
@@ -137,7 +136,8 @@ jobs:
           path: ${{ matrix.asset }}
           if-no-files-found: error
 
-  # 재실행해도 된다: Release 가 있으면 만들지 않고, 파일은 --clobber 로 덮어쓴다
+  # 재실행해도 된다: Release 가 있으면 파일만 --clobber 로 덮어쓴다.
+  # 새로 만들 때는 파일을 함께 넘긴다(gh 가 다 올린 뒤 공개한다) — Gitea 가 파일 없는 Release 를 복사하지 않는다
   release:
     needs: [version, build]
     if: github.ref == 'refs/heads/main' || inputs.version != ''
@@ -145,6 +145,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # 릴리즈 노트에 이전 태그부터의 커밋을 적는다
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-*
@@ -157,7 +161,15 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           tag="desktop-v${VERSION}"
-          gh release view "${tag}" > /dev/null 2>&1 \
-            || gh release create "${tag}" --target "${GITHUB_SHA}" --title "${tag}" --latest --generate-notes \
-              --notes "Desktop app for server v${VERSION} (unsigned). See https://github.com/${GITHUB_REPOSITORY}#desktop-app"
-          gh release upload "${tag}" assets/* --clobber
+          if gh release view "${tag}" > /dev/null 2>&1; then
+            gh release upload "${tag}" assets/* --clobber
+            exit 0
+          fi
+          prev="$(git tag -l 'desktop-v*' --sort=-v:refname | grep -vx "${tag}" | head -1)"
+          {
+            echo "Desktop app for server v${VERSION} (unsigned). See https://github.com/${GITHUB_REPOSITORY}#desktop-app"
+            printf "\n## What's Changed\n"
+            git log --no-merges --pretty='- %s' "${prev:+${prev}..}${GITHUB_SHA}"
+            printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "${GITHUB_REPOSITORY}" "${prev}" "${tag}"
+          } > notes.md
+          gh release create "${tag}" assets/* --verify-tag --title "${tag}" --latest --notes-file notes.md
