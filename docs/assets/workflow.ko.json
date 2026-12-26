@@ -1,0 +1,164 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "추출한 스키마에서 검토한 DDL 까지",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "ko.html"
+  },
+  "lanes": [
+    {
+      "id": "db",
+      "label": "내 DB"
+    },
+    {
+      "id": "app",
+      "label": "Database Diff"
+    },
+    {
+      "id": "you",
+      "label": "사람이 결정"
+    }
+  ],
+  "mainPath": [
+    "export",
+    "save",
+    "compare",
+    "ddl",
+    "review",
+    "run"
+  ],
+  "nodes": [
+    {
+      "id": "export",
+      "lane": "db",
+      "col": 0,
+      "type": "database",
+      "icon": "database",
+      "label": "스키마 추출",
+      "sublabel": "td-export 로"
+    },
+    {
+      "id": "save",
+      "lane": "app",
+      "col": 0,
+      "type": "backend",
+      "icon": "active",
+      "label": "버전 저장",
+      "sublabel": "내용이 같으면 생략"
+    },
+    {
+      "id": "compare",
+      "lane": "app",
+      "col": 1,
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "비교",
+      "sublabel": "아무 두 버전이나"
+    },
+    {
+      "id": "ddl",
+      "lane": "app",
+      "col": 2,
+      "type": "backend",
+      "icon": "active",
+      "label": "DDL 생성",
+      "sublabel": "적용용과 되돌리기용"
+    },
+    {
+      "id": "rename",
+      "lane": "you",
+      "col": 1,
+      "type": "external",
+      "icon": "decision",
+      "label": "이름 변경 확정",
+      "sublabel": "아니면 삭제 후 추가"
+    },
+    {
+      "id": "review",
+      "lane": "you",
+      "col": 3,
+      "type": "external",
+      "icon": "person",
+      "label": "DDL 검토",
+      "sublabel": "수동 확인 주석"
+    },
+    {
+      "id": "run",
+      "lane": "db",
+      "col": 3,
+      "type": "database",
+      "icon": "database",
+      "label": "직접 실행",
+      "sublabel": "앱은 실행하지 않음"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "export",
+      "to": "save",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": ".sql 파일",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "save",
+      "to": "compare",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e3",
+      "from": "compare",
+      "to": "ddl",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e4",
+      "from": "compare",
+      "to": "rename",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "이름이 바뀌었나?",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "rename",
+      "to": "ddl",
+      "label": "확정",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "ddl",
+      "to": "review",
+      "fromSide": "right",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e7",
+      "from": "review",
+      "to": "run",
+      "fromSide": "right",
+      "toSide": "right",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e8",
+      "from": "run",
+      "to": "export",
+      "label": "다시 추출해 다음 버전으로",
+      "variant": "dashed",
+      "role": "return"
+    }
+  ]
+}

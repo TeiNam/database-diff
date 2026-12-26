@@ -1,0 +1,165 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "From exported schema to reviewed DDL",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "en.html"
+  },
+  "lanes": [
+    {
+      "id": "db",
+      "label": "Your database"
+    },
+    {
+      "id": "app",
+      "label": "Database Diff"
+    },
+    {
+      "id": "you",
+      "label": "You decide"
+    }
+  ],
+  "mainPath": [
+    "export",
+    "save",
+    "compare",
+    "ddl",
+    "review",
+    "run"
+  ],
+  "nodes": [
+    {
+      "id": "export",
+      "lane": "db",
+      "col": 0,
+      "type": "database",
+      "icon": "database",
+      "label": "Export schema",
+      "sublabel": "with td-export"
+    },
+    {
+      "id": "save",
+      "lane": "app",
+      "col": 0,
+      "type": "backend",
+      "icon": "active",
+      "label": "Save a version",
+      "sublabel": "skips duplicates"
+    },
+    {
+      "id": "compare",
+      "lane": "app",
+      "col": 1,
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "Compare",
+      "sublabel": "any two versions"
+    },
+    {
+      "id": "ddl",
+      "lane": "app",
+      "col": 2,
+      "type": "backend",
+      "icon": "active",
+      "label": "Generate DDL",
+      "sublabel": "apply and roll back"
+    },
+    {
+      "id": "rename",
+      "lane": "you",
+      "col": 1,
+      "type": "external",
+      "icon": "decision",
+      "label": "Confirm renames",
+      "sublabel": "else drop and add"
+    },
+    {
+      "id": "review",
+      "lane": "you",
+      "col": 3,
+      "type": "external",
+      "icon": "person",
+      "label": "Review the DDL",
+      "sublabel": "manual-check notes"
+    },
+    {
+      "id": "run",
+      "lane": "db",
+      "col": 3,
+      "type": "database",
+      "icon": "database",
+      "label": "Run it yourself",
+      "sublabel": "never run by the app"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "export",
+      "to": "save",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": ".sql file",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "save",
+      "to": "compare",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e3",
+      "from": "compare",
+      "to": "ddl",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e4",
+      "from": "compare",
+      "to": "rename",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "name changed?",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "rename",
+      "to": "ddl",
+      "label": "renamed",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "ddl",
+      "to": "review",
+      "fromSide": "right",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e7",
+      "from": "review",
+      "to": "run",
+      "fromSide": "right",
+      "toSide": "right",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e8",
+      "from": "run",
+      "to": "export",
+      "label": "export again for the next version",
+      "variant": "dashed",
+      "role": "return"
+    }
+  ]
+}

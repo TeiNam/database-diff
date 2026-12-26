@@ -60,7 +60,7 @@ const sql = renderDdl(generateDdl(diff), diff.partial);
 
 ## Testing
 
-Run `npm run build:wasm` from the repository root first: it builds the Rust core into `packages/core/wasm` and needs Rust and wasm-bindgen-cli (see the root README). The root `npm test` and `npm run typecheck` run it for you.
+Run `npm run build:wasm` from the repository root first: it builds the Rust core into `packages/core/wasm` and needs Rust and wasm-bindgen-cli (see [Running the server](../../docs/server.md)). The root `npm test` and `npm run typecheck` run it for you.
 
 ```bash
 npm test -w @tdm/core        # unit and golden tests

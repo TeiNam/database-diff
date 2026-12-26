@@ -60,7 +60,7 @@ const sql = renderDdl(generateDdl(diff), diff.partial);
 
 ## 테스트
 
-먼저 저장소 루트에서 `npm run build:wasm`을 실행한다. Rust core를 `packages/core/wasm`으로 빌드하며 Rust와 wasm-bindgen-cli가 필요하다(루트 README 참고). 루트의 `npm test`와 `npm run typecheck`는 알아서 실행한다.
+먼저 저장소 루트에서 `npm run build:wasm`을 실행한다. Rust core를 `packages/core/wasm`으로 빌드하며 Rust와 wasm-bindgen-cli가 필요하다([서버 운영](../../docs/server.ko.md) 참고). 루트의 `npm test`와 `npm run typecheck`는 알아서 실행한다.
 
 ```bash
 npm test -w @tdm/core        # 단위·골든 테스트

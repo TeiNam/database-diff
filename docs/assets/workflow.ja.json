@@ -1,0 +1,164 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "抽出したスキーマからレビュー済みDDLまで",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    },
+    "output": "ja.html"
+  },
+  "lanes": [
+    {
+      "id": "db",
+      "label": "自分のDB"
+    },
+    {
+      "id": "app",
+      "label": "Database Diff"
+    },
+    {
+      "id": "you",
+      "label": "人が判断"
+    }
+  ],
+  "mainPath": [
+    "export",
+    "save",
+    "compare",
+    "ddl",
+    "review",
+    "run"
+  ],
+  "nodes": [
+    {
+      "id": "export",
+      "lane": "db",
+      "col": 0,
+      "type": "database",
+      "icon": "database",
+      "label": "スキーマ抽出",
+      "sublabel": "td-export で"
+    },
+    {
+      "id": "save",
+      "lane": "app",
+      "col": 0,
+      "type": "backend",
+      "icon": "active",
+      "label": "バージョン保存",
+      "sublabel": "同じ内容なら省略"
+    },
+    {
+      "id": "compare",
+      "lane": "app",
+      "col": 1,
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "比較",
+      "sublabel": "任意の2バージョン"
+    },
+    {
+      "id": "ddl",
+      "lane": "app",
+      "col": 2,
+      "type": "backend",
+      "icon": "active",
+      "label": "DDL生成",
+      "sublabel": "適用用と復元用"
+    },
+    {
+      "id": "rename",
+      "lane": "you",
+      "col": 1,
+      "type": "external",
+      "icon": "decision",
+      "label": "名前変更を確定",
+      "sublabel": "しなければ削除と追加"
+    },
+    {
+      "id": "review",
+      "lane": "you",
+      "col": 3,
+      "type": "external",
+      "icon": "person",
+      "label": "DDLを確認",
+      "sublabel": "手動確認コメント"
+    },
+    {
+      "id": "run",
+      "lane": "db",
+      "col": 3,
+      "type": "database",
+      "icon": "database",
+      "label": "自分で実行",
+      "sublabel": "アプリは実行しない"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "export",
+      "to": "save",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": ".sqlファイル",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "save",
+      "to": "compare",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e3",
+      "from": "compare",
+      "to": "ddl",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e4",
+      "from": "compare",
+      "to": "rename",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "名前が変わった?",
+      "role": "branch"
+    },
+    {
+      "id": "e5",
+      "from": "rename",
+      "to": "ddl",
+      "label": "確定",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "role": "branch"
+    },
+    {
+      "id": "e6",
+      "from": "ddl",
+      "to": "review",
+      "fromSide": "right",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e7",
+      "from": "review",
+      "to": "run",
+      "fromSide": "right",
+      "toSide": "right",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e8",
+      "from": "run",
+      "to": "export",
+      "label": "再抽出して次のバージョンへ",
+      "variant": "dashed",
+      "role": "return"
+    }
+  ]
+}
