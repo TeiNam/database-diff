@@ -10,7 +10,7 @@
 [![License: PolyForm Noncommercial or Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%7C%20Internal%20Use-orange)](#라이선스)
 [![Platform: Docker, macOS on Apple Silicon, Windows x64](https://img.shields.io/badge/platform-Docker%20%7C%20macOS%20arm64%20%7C%20Windows%20x64-lightgrey)](#quick-start)
 
-![Rust](https://img.shields.io/badge/Rust-1.100-000000?logo=rust&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-1.101-000000?logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19.3-61DAFB?logo=react&logoColor=black)
 ![Tauri](https://img.shields.io/badge/Tauri-2.13-24C8DB?logo=tauri&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-4479A1?logo=mysql&logoColor=white)

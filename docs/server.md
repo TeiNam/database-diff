@@ -25,7 +25,7 @@ The README's Quick Start runs the published image with `docker run`. This sectio
 The server (`tdm-server`) and the core are written in Rust. The web app runs the core as WebAssembly (`@tdm/core`), and Node.js only builds and tests the web app. A local build needs:
 
 - Rust, installed with [rustup](https://rustup.rs). The toolchain version is pinned in `rust-toolchain.toml`, and rustup installs it on first use (or run `rustup toolchain install` in the repository).
-- wasm-bindgen-cli at the version pinned in `crates/tdm-core-wasm/Cargo.toml`: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
+- wasm-bindgen-cli at the version pinned in `crates/tdm-core-wasm/Cargo.toml`: `cargo install wasm-bindgen-cli --version 0.2.131 --locked`
 
 ```bash
 npm install

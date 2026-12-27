@@ -20,8 +20,8 @@ permissions:
 
 # wasm-bindgen CLI: docker.yml 과 같다 (crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판과 함께 바꾼다)
 env:
-  WASM_BINDGEN_VERSION: '0.2.130'
-  WASM_BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+  WASM_BINDGEN_VERSION: '0.2.131'
+  WASM_BINDGEN_SHA256: 98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862
 
 jobs:
   version:

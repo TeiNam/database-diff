@@ -3,7 +3,7 @@
 # RUN 은 모두 빌드 머신 플랫폼($BUILDPLATFORM)에서 돈다. 서버는 대상 플랫폼으로 교차 컴파일하고, 웹·WASM 은 결과가 플랫폼과 무관해
 # 한 번만 만든다. 실행 이미지 단계에는 RUN 이 없어 amd64·arm64 이미지를 QEMU 없이 만든다
 
-# 0) Rust 툴체인과 작업 공간. 툴체인은 rust-toolchain.toml 을 따른다 (이미지와 같은 1.100.1 에 wasm32 대상을 더한다)
+# 0) Rust 툴체인과 작업 공간. 툴체인은 rust-toolchain.toml 을 따른다 (1.101.0 공식 이미지가 아직 없어 1.100.1 이미지에 rustup 으로 설치한다)
 FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie AS toolchain
 WORKDIR /app
 COPY rust-toolchain.toml ./
@@ -17,11 +17,11 @@ FROM --platform=$BUILDPLATFORM node:26-trixie-slim AS node-host
 FROM toolchain AS wasm
 ARG BUILDARCH
 COPY --from=node-host /usr/local/bin/node /usr/local/bin/node
-# wasm-bindgen CLI: crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판(0.2.130)과 같아야 한다 (바꿀 때 함께 바꾼다). 공식 릴리스 tar.gz 를 SHA256 으로 확인한다
-ADD --checksum=sha256:9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f \
-    https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz /tmp/wasm-bindgen/amd64.tar.gz
-ADD --checksum=sha256:99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d \
-    https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz /tmp/wasm-bindgen/arm64.tar.gz
+# wasm-bindgen CLI: crates/tdm-core-wasm/Cargo.toml 의 wasm-bindgen 판(0.2.131)과 같아야 한다 (바꿀 때 함께 바꾼다). 공식 릴리스 tar.gz 를 SHA256 으로 확인한다
+ADD --checksum=sha256:98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862 \
+    https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl.tar.gz /tmp/wasm-bindgen/amd64.tar.gz
+ADD --checksum=sha256:7fee020e871fe4dc66dbda572e7a12f3d7d8178e026f7f287802d0c44daf5b42 \
+    https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/wasm-bindgen-0.2.131-aarch64-unknown-linux-musl.tar.gz /tmp/wasm-bindgen/arm64.tar.gz
 RUN tar -xzf "/tmp/wasm-bindgen/${BUILDARCH}.tar.gz" -C /tmp/wasm-bindgen \
     && install -m 0755 /tmp/wasm-bindgen/wasm-bindgen-*/wasm-bindgen /usr/local/bin/ \
     && rm -rf /tmp/wasm-bindgen

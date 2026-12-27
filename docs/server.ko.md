@@ -25,7 +25,7 @@ README 의 Quick Start 는 올려 둔 이미지를 `docker run` 으로 띄웁니
 서버(`tdm-server`)와 core는 Rust로 작성했습니다. 웹은 core를 WebAssembly(`@tdm/core`)로 실행하고, Node.js는 웹을 빌드·테스트할 때만 씁니다. 로컬 빌드에는 다음이 필요합니다.
 
 - [rustup](https://rustup.rs)으로 설치한 Rust. 툴체인 버전은 `rust-toolchain.toml`에 고정되어 있고, 처음 쓸 때 rustup이 설치합니다(또는 저장소에서 `rustup toolchain install` 실행).
-- `crates/tdm-core-wasm/Cargo.toml`에 고정한 버전의 wasm-bindgen-cli: `cargo install wasm-bindgen-cli --version 0.2.130 --locked`
+- `crates/tdm-core-wasm/Cargo.toml`에 고정한 버전의 wasm-bindgen-cli: `cargo install wasm-bindgen-cli --version 0.2.131 --locked`
 
 ```bash
 npm install
